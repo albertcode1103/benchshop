@@ -74,6 +74,7 @@
 - 测试：本机完整套件（含 `test_release_bundle.py`）`376 passed, 14 subtests passed`，耗时 44.97 秒。NAS 临时容器同日全量 `374 passed / 2 failed`；两项失败均为子进程 `TimeoutExpired`（`test_business_progress`、`test_catalog_classifications`），本机同套件通过，判断为 NAS 容器 I/O/并发超时，不作为代码失败。已逐项把旧断言对齐到 0033/0034 行为（幂等键、购物车/配置版本、客户联系方式校验、PDF 列名 `Part No.`、模型备注公开、分享备注参与复用匹配等），生产代码未改动。0034 自身 514 项门禁报告来自 NAS 候选记录，不能替代本分支测试。
 - 本机环境：已安装 Python 3.12.10，创建 `services/api/backend/.venv312` 并安装 `requirements-dev.txt`（pytest 9.0.3、httpx、pypdf、FastAPI、ReportLab 等）；Playwright 1.64.1 使用本机 Edge；本机未安装 Docker CLI/Desktop。
 - 镜像验证：NAS Docker 守护进程无法拉取 `nginx:1.27-alpine` / `python:3.12-slim`（镜像代理 `192.168.31.53:7897` 不可达），因此使用现有运行镜像做派生构建；Web/API 镜像均构建成功，API `/api/v1/health` 与 `/api/v1/ready` 返回 200、Web 同源 `/api` 代理返回 200、`index.html` 哈希与 0034 一致、迁移头为 `20261018_0034`。完整多阶段 Dockerfile 仍需在可拉取基础镜像的环境验证。
+- 备份：本地开发目录（含 `.git`、源码、测试、`deploy`、真实 `tb`/字体资源）已备份到 NAS 外置 USB `/vol00/WDC WD10SDSW-11AGTS0/benchshop-dev-backups/benchshop-dev-20261025-231807.tar.gz`：173M、1106 entries、SHA-256 `028a68da86ea58a33f04b3747961d1b222bc79f2b132368beb63b73829de766a`；校验、部分恢复及 PNG/TTF 实体检查通过。保留最近 5 份（当前 1 份），同目录保存 manifest、README 与 LATEST。排除 Windows venv、Playwright 临时安装、缓存和 `tmp`。
 - Git：新增本地分支 `sync/production-0034`，未推送；NAS/ECS 未发布，正式数据未修改。
 
 ### 2026-09-18
