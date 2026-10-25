@@ -71,7 +71,7 @@
 - 源码导入：从 NAS API/Web 容器提取完整 0034 源码，按 monorepo 布局整理为 `apps/web` + `services/api` + `deploy/ops`；加入 0031–0034 迁移与 `cart_requests`、`customer_profile_repository`、`image_variants`、`reauth_service`、`quote_integrity_audit` 等模块。
 - 一致性：后端、前端、`deploy/ops` 与 0034 容器文件逐文件 SHA-256 一致；排除数据库、密钥、上传目录、`50x.html`、`debug-environment.js` 和生成型图片变体。
 - 静态验证：JS/JSON 语法检查通过，Python `compileall` 通过，Alembic head 为 `20261018_0034`，monorepo 路径解析（`REPO_ROOT`、`WEB_ROOT`、`WEB_DIR`）通过。
-- 测试：旧 0030 测试套件在 NAS 临时容器运行至约 75% 后因整套过慢中断；pytest 缓存记录 22 项失败：11 项 `test_admin_frontend_contract` 旧前端契约、8 项 `test_backend` 旧流程/PDF 断言、2 项目录备注、1 项报价历史。没有收集、导入或路径失败；`test_deployment_dependency_constraints` 通过，前端契约 48/59 通过；`test_backend::test_alembic_upgrade_on_empty_database` 的旧 0030 版本断言已在本分支改为 `20261018_0034`，未单独复跑；`test_release_bundle.py` 因临时容器无法安装 git CLI 未运行。0034 自身 514 项门禁报告来自 NAS 候选记录，不能替代本分支测试。
+- 测试：旧 0030 套件全量执行（不含 `test_release_bundle.py`）：`360 passed, 1 failed, 14 subtests passed`，耗时 18:40。唯一失败 `test_share_snapshot_reuse.py` 因 0034 分享备注参与复用匹配而按新语义更新，单独复跑通过；未再跑第二遍全量。`test_release_bundle.py` 在补 git 的测试容器中 15 项通过。已逐项把旧断言对齐到 0033/0034 行为（幂等键、购物车/配置版本、客户联系方式校验、PDF 列名 `Part No.`、模型备注公开等），生产代码未改动。0034 自身 514 项门禁报告来自 NAS 候选记录，不能替代本分支测试。
 - Git：新增本地分支 `sync/production-0034`，未推送；NAS/ECS 未发布，正式数据未修改。
 
 ### 2026-09-18

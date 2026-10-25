@@ -28,8 +28,8 @@ def save(title="First", **kwargs):
 
 
 def test_save_apply_conflict_and_delivery_immutability(isolated):
-    first = save()
-    second = save("Second", quote_id=first["id"], expected_version=first["version"])
+    first = save(customer_email="customer@example.invalid")
+    second = save("Second", quote_id=first["id"], expected_version=first["version"], customer_email="customer@example.invalid")
     history = quote_history(first["id"], "a")
     assert [r["event"] for r in history["revisions"]] == ["saved", "created"]
     original = get_quote_revision(history["revisions"][-1]["id"])

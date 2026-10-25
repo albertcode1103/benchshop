@@ -707,7 +707,11 @@ class BackendWorkflowTests(unittest.TestCase):
             self.assertEqual("application/pdf", pdf.headers["content-type"])
             self.assertTrue(pdf.content.startswith(b"%PDF"))
 
-            archived = client.post("/api/v1/configs/batch-archive", headers=headers, json={"config_ids": config_ids, "lang": "zh"})
+            expected_versions = {
+                first_config["id"]: changed_after_share.json()["version"],
+                second.json()["id"]: second.json()["version"],
+            }
+            archived = client.post("/api/v1/configs/batch-archive", headers=headers, json={"config_ids": config_ids, "expected_versions": expected_versions, "lang": "zh"})
             self.assertEqual(200, archived.status_code, archived.text)
             self.assertEqual(2, archived.json()["archived_count"])
             self.assertEqual([], client.get("/api/v1/configs", headers=headers).json()["items"])
@@ -1301,7 +1305,7 @@ class BackendWorkflowTests(unittest.TestCase):
                 removed = client.put(
                     "/api/v1/cart/catalog-options/{}".format(option["id"]),
                     headers=headers,
-                    json={"quantity": 0, "lang": "zh"},
+                    json={"quantity": 0, "lang": "zh", "expected_versions": {active_items[0]["id"]: active_items[0]["version"]}},
                 )
                 self.assertEqual(204, removed.status_code, removed.text)
                 self.assertEqual([], client.get("/api/v1/cart/catalog-items", headers=headers).json()["items"])
@@ -1355,6 +1359,7 @@ class BackendWorkflowTests(unittest.TestCase):
         staff_headers = {"Authorization": "Bearer {}".format(create_session(staff)["token"])}
         admin_headers = {"Authorization": "Bearer {}".format(create_session(admin)["token"])}
         saved_ids = []
+        saved_items = []
         share_id = None
         quote_id = None
         catalog_quote_id = None
@@ -1367,15 +1372,16 @@ class BackendWorkflowTests(unittest.TestCase):
                     )
                     self.assertEqual(201, response.status_code, response.text)
                     saved_ids.append(response.json()["id"])
+                    saved_items.append(response.json())
 
                 refs = [
-                    {"item_type": "accessory", "id": saved_ids[1]},
-                    {"item_type": "device_config", "id": config["id"]},
-                    {"item_type": "tool", "id": saved_ids[0]},
+                    {"item_type": "accessory", "id": saved_ids[1], "version": saved_items[1]["version"]},
+                    {"item_type": "device_config", "id": config["id"], "version": config["version"]},
+                    {"item_type": "tool", "id": saved_ids[0], "version": saved_items[0]["version"]},
                 ]
                 denied = client.post(
                     "/api/v1/cart/batch-archive", headers=customer_headers,
-                    json={"items": refs + [{"item_type": "device_config", "id": other_config["id"]}]},
+                    json={"items": refs + [{"item_type": "device_config", "id": other_config["id"], "version": other_config["version"]}]},
                 )
                 self.assertEqual(403, denied.status_code, denied.text)
                 self.assertEqual(1, len(client.get("/api/v1/configs", headers=customer_headers).json()["items"]))
@@ -1875,7 +1881,7 @@ class BackendWorkflowTests(unittest.TestCase):
                 self.assertEqual(inquiry_id, converted.json()["quote"]["source_document_id"])
                 converted_quote = converted.json()["quote"]
                 self.assertRegex(converted_quote["quote_number"], r"^BTQ-\d{8}-\d{4}$")
-                self.assertEqual("13800000000", converted_quote["customer_phone"])
+                self.assertEqual("+8613800000000", converted_quote["customer_phone"])
                 self.assertEqual("Kunshan Matang Road 108", converted_quote["customer_address"])
                 product_line = next(item for item in converted_quote["items"] if item["kind"] == "product")
                 self.assertTrue(product_line["locked"])
@@ -2056,7 +2062,7 @@ class BackendWorkflowTests(unittest.TestCase):
             with TestClient(app) as client:
                 created = client.post(
                     "/api/v1/quotes", headers=sales_headers,
-                    json={"title": "Lifecycle quote", "items": [{"kind": "product", "code": "CR1016", "name": "Test bench", "quantity": 1, "price": 100}], "total_price": 0, "currency": "USD"},
+                    json={"title": "Lifecycle quote", "customer_email": "quote-history-customer@example.com", "items": [{"kind": "product", "code": "CR1016", "name": "Test bench", "quantity": 1, "price": 100}], "total_price": 0, "currency": "USD"},
                 )
                 self.assertEqual(201, created.status_code, created.text)
                 quote_id = created.json()["id"]
@@ -2065,7 +2071,7 @@ class BackendWorkflowTests(unittest.TestCase):
                     "/api/v1/quotes", headers=sales_headers,
                     json={
                         "quote_id": quote_id, "version": created.json()["version"],
-                        "title": "Lifecycle quote updated",
+                        "title": "Lifecycle quote updated", "customer_email": "quote-history-customer@example.com",
                         "items": [{"kind": "product", "code": "CR1016", "name": "Test bench", "quantity": 1, "price": 101}],
                         "total_price": 0, "currency": "USD",
                     },
@@ -2172,8 +2178,8 @@ class BackendWorkflowTests(unittest.TestCase):
         try:
             with TestClient(app) as client:
                 payload = {"title": "Address snapshot", "customer_address": "Original address",
-                           "customer_name": "Original customer", "customer_email": "original@example.test",
-                           "customer_phone": "+8613800000000",
+                           "customer_name": "Original customer", "customer_email": "address-customer@example.com",
+                           "customer_phone": "",
                            "items": [{"kind": "product", "name": "Device", "quantity": 1, "price": 100}],
                            "total_price": 100}
                 created = client.post("/api/v1/quotes", headers=staff_headers, json=payload)
@@ -2556,7 +2562,7 @@ class BackendWorkflowTests(unittest.TestCase):
         self.assertIn("Configuration List", config_text)
         self.assertIn("123456", config_text)
         self.assertIn("PDF Customer", config_text)
-        self.assertIn("Code", config_text)
+        self.assertIn("Part No.", config_text)
         self.assertNotIn("Unit Price", config_text)
         self.assertLess(config_text.index("BOTEN CR1016"), config_text.index("Service Tools"))
         self.assertLess(config_text.index("Service Tools"), config_text.index("Accessories"))
