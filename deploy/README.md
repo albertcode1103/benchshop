@@ -1,5 +1,7 @@
 # Docker / NAS 部署指南
 
+2026-10-23：源码已迁移为 `apps/web` + `services/api` monorepo；以下历史示例中的旧扁平路径仅代表当时状态，实际以仓库根目录和 `deploy/` 当前文件为准。
+
 当前执行约定以 [项目执行规则](../docs/project-execution-rules.md) 为准；以下历史路径示例必须与实际目标核对。
 
 ## 2026-09-17 工作台与目录待部署交接
@@ -101,13 +103,13 @@ NAS 与 ECS 必须分别有目标配置、备份和同步结果，不得把服�
 在本机项目根目录执行（不访问或修改 NAS/ECS）：
 
 ```powershell
-.\backend\.venv312\Scripts\python.exe -m deploy.release_bundle --check --database backend/boten.db --uploads uploads/catalog
+.\services\api\backend\.venv312\Scripts\python.exe -m deploy.release_bundle --check --database backend/boten.db --uploads uploads/catalog
 ```
 
 预检没有阻断项、相关代码与图片经用户授权提交，且暂停源端编辑后，使用一个不存在的私有输出目录生成发布包：
 
 ```powershell
-.\backend\.venv312\Scripts\python.exe -m deploy.release_bundle --database backend/boten.db --uploads uploads/catalog --output tmp/release-NEW-ID
+.\services\api\backend\.venv312\Scripts\python.exe -m deploy.release_bundle --database backend/boten.db --uploads uploads/catalog --output tmp/release-NEW-ID
 ```
 
 输出 `release.tar.gz`、`manifest.json` 和数据库快照。归档内 `code/` 为代码与静态资源，`data/boten.db` 为在线备份，`data/uploads/catalog/` 为上传目录；数据库和上传图片不得复制到 Web 静态根目录。包含账号等私有信息，发布包不能进入 Git、公共共享链接或公开站点。
@@ -151,7 +153,7 @@ BOTEN_DATA_DIR=./data
 BOTEN_CORS_ORIGINS=http://192.168.31.69:8080
 
 # 默认使用随镜像内嵌的 HarmonyOS Sans SC；仅在需要替换 PDF 字体时修改。
-BOTEN_PDF_FONT_PATH=/app/assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf
+BOTEN_PDF_FONT_PATH=/app/apps/web/assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf
 ```
 
 Compose 明确设置 `BOTEN_ENV=production`。必须替换示例域名；空值、`null`、通配符、含路径或凭据的地址会拒绝启动。来源不带末尾斜杠。NAS IP 改变时同步更新此配置。本机直接运行且不设置生产环境时保留开发规则。

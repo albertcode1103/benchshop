@@ -9,6 +9,7 @@ from io import BytesIO
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
+WEB_DIR = PROJECT_DIR / "apps" / "web"
 API_HOST = "192.168.31.69"
 API_PORT = 8080
 MODE = 'nas'
@@ -31,18 +32,18 @@ class DevelopmentHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(PROJECT_DIR), **kwargs)
+        super().__init__(*args, directory=str(WEB_DIR), **kwargs)
 
     def send_head(self):
         path = Path(self.translate_path(self.path)).resolve()
         try:
-            relative = path.relative_to(PROJECT_DIR.resolve())
+            relative = path.relative_to(WEB_DIR.resolve())
         except ValueError:
             self.send_error(404)
             return None
         if path.is_dir():
             path = (path / 'index.html').resolve()
-        if not path.is_relative_to(PROJECT_DIR.resolve()):
+        if not path.is_relative_to(WEB_DIR.resolve()):
             self.send_error(404)
             return None
         allowed_roots = {'admin', 'account', 'css', 'js', 'assets', 'tb'}

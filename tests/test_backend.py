@@ -2718,7 +2718,7 @@ class BackendWorkflowTests(unittest.TestCase):
             environment = os.environ.copy()
             environment["BOTEN_DATABASE_PATH"] = str(database_path)
             process = subprocess.run(
-                [sys.executable, "-m", "alembic", "-c", "alembic.ini", "upgrade", "head"],
+                [sys.executable, "-m", "alembic", "-c", "services/api/alembic.ini", "upgrade", "head"],
                 cwd=Path(__file__).resolve().parents[1],
                 env=environment,
                 check=True,
@@ -2746,7 +2746,7 @@ class BackendWorkflowTests(unittest.TestCase):
             finally:
                 connection.close()
             self.assertIsNotNone(version_row, process.stdout + process.stderr)
-            self.assertEqual("20260911_0030", version_row[0])
+            self.assertEqual("20261018_0034", version_row[0])
             self.assertIn("address", user_columns)
             self.assertIn("customer_address", quote_columns)
             self.assertTrue({"products", "options", "users", "quotes", "audit_logs", "product_motor_prices", "product_specifications", "config_share_items", "product_base_option_groups", "product_base_options", "product_price_variants", "saved_catalog_items", "commerce_shares", "commerce_share_items", "commerce_quotes", "share_imports", "quote_deliveries"}.issubset(tables))

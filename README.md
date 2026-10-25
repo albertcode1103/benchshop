@@ -57,7 +57,7 @@
 
 ### 本机启动入口（2026-09-13 已切换）
 
-默认只启动前端代理：`.\backend\.venv312\Scripts\python.exe -m deploy.local_dev_server`，访问 `http://127.0.0.1:8082/`。API（含上传/PDF）转发至 `http://192.168.31.69:8080`，不启动本机后端、不访问本机数据库；正式数据写入受 NAS 账号权限约束，页面显示 NAS 可写提示，断连返回 502、不重试或回退。
+默认只启动前端代理：`.\services\api\backend\.venv312\Scripts\python.exe -m deploy.local_dev_server`，访问 `http://127.0.0.1:8082/`。API（含上传/PDF）转发至 `http://192.168.31.69:8080`，不启动本机后端、不访问本机数据库；正式数据写入受 NAS 账号权限约束，页面显示 NAS 可写提示，断连返回 502、不重试或回退。
 
 NAS 模式使用新的 8082 origin，避免读取原 8081 登录和草稿；需要重新登录 NAS 账号。默认仅本机访问；手机调试需显式增加 `--bind 0.0.0.0` 并仅对可信局域网开放防火墙。只读验证不代替真实登录、上传和 PDF 验收。
 
@@ -146,7 +146,7 @@ PDF模板最新本机更新：所有文件页眉统一Logo及公司名称/地址
 - 设备与配置目录的双语字段已从本地安全备份恢复并验证 API 输出；修复脚本可重复执行，默认先预览差异再写入。
 - 设备目录的 Excel 导入、导出入口目前已从后台界面屏蔽，待完整的预览、校验、确认导入流程验收后再开放；相关 API 不作为日常操作入口。
 
-数据库文件由 `BOTEN_DATABASE_PATH` 指定；未设置时使用 `backend/boten.db`。`js/data.js` 只保留初始化导入资料和用户端本地相册资源，不再作为产品文字的离线回退；API 不可用时页面会明确报错，避免显示过期或语言错误的数据。
+数据库文件由 `BOTEN_DATABASE_PATH` 指定；未设置时使用仓库根目录下的 `backend/boten.db`。`apps/web/js/data.js` 只保留初始化导入资料和用户端本地相册资源，不再作为产品文字的离线回退；API 不可用时页面会明确报错，避免显示过期或语言错误的数据。
 
 用户端不显示或接收任何设备、配置、工具和附件价格；用户端及后台导出的配置清单、分享配置 PDF、询价 PDF 同样不含价格。价格数据继续保存在数据库和历史快照中，仅供管理员/业务员在报价编辑和报价 PDF 中使用。当前执行状态见 [2026-09-11 工作计划](docs/2026-09-11-task-plan.md)，旧检查点仅作历史记录。
 
@@ -165,34 +165,37 @@ PDF模板最新本机更新：所有文件页眉统一Logo及公司名称/地址
 - API：FastAPI + Uvicorn
 - 数据库：SQLite + Alembic 版本迁移
 - 认证：Bearer 会话令牌，PBKDF2-SHA256 密码散列
-- 字体：用户端、管理后台和 PDF 统一使用项目内嵌的 HarmonyOS Sans；浏览器和 NAS 不依赖系统字体。字体授权见 `assets/fonts/harmonyos-sans/LICENSE.txt`。
+- 字体：用户端、管理后台和 PDF 统一使用项目内嵌的 HarmonyOS Sans；浏览器和 NAS 不依赖系统字体。字体授权见 `apps/web/assets/fonts/harmonyos-sans/LICENSE.txt`。
 - PDF：ReportLab 后端生成，优先使用项目内嵌的 HarmonyOS Sans SC，缺失时回退系统中文字体或内置中文字体
 
 ## 本地运行
 
-当前依赖与回归基线为 Python 3.12，Docker API 镜像同样使用 Python 3.12；不再使用旧 Python 3.8 环境安装本批依赖。所有命令都应在项目根目录执行。
+2026-10-23 起源码采用 monorepo 布局：前端在 `apps/web`，后端在 `services/api`。以下命令已按新路径更新；历史段落中的旧路径仅代表当时状态。
+
+当前依赖与回归基线为 Python 3.12，Docker API 镜像同样使用 Python 3.12；不再使用旧 Python 3.8 环境安装本批依赖。所有命令都应在项目根目录执行，并让 `services/api` 进入 `PYTHONPATH`。
 
 首次安装：
 
 ```powershell
-Set-Location E:\Project\CC-Project\benchshop
-py -3.12 -m venv backend\.venv312
-.\backend\.venv312\Scripts\python.exe -m pip install -r .\backend\requirements-dev.txt -c .\backend\constraints-py312.txt
-.\backend\.venv312\Scripts\python.exe -m pip check
+Set-Location <仓库根目录>
+$env:PYTHONPATH = (Join-Path $PWD 'services\api')
+py -3.12 -m venv services\api\backend\.venv312
+.\services\api\backend\.venv312\Scripts\python.exe -m pip install -r .\services\api\backend\requirements-dev.txt -c .\services\api\backend\constraints-py312.txt
+.\services\api\backend\.venv312\Scripts\python.exe -m pip check
 ```
 
 仅当创建全新的空数据库时，才执行初始化导入：
 
 ```powershell
-.\backend\.venv312\Scripts\python.exe -m backend.seed
+.\services\api\backend\.venv312\Scripts\python.exe -m backend.seed
 ```
 
-> `backend.seed` 会读取 `js/data.js` 并覆盖同编号的基础目录字段。已经通过后台维护过 `backend/boten.db` 后，不要把它当作日常启动命令反复执行。部署或迁移前应先备份数据库。
+> `backend.seed` 会读取 `apps/web/js/data.js` 并覆盖同编号的基础目录字段。已经通过后台维护过 `backend/boten.db` 后，不要把它当作日常启动命令反复执行。部署或迁移前应先备份数据库。
 
 如数据库中还没有管理员账号：
 
 ```powershell
-.\backend\.venv312\Scripts\python.exe -m backend.create_admin --email admin@example.com --name Administrator
+.\services\api\backend\.venv312\Scripts\python.exe -m backend.create_admin --email admin@example.com --name Administrator
 ```
 
 日常启动需要两个 PowerShell 窗口。
@@ -200,15 +203,16 @@ py -3.12 -m venv backend\.venv312
 窗口 1，启动 API（8001）：
 
 ```powershell
-Set-Location E:\Project\CC-Project\benchshop
-.\backend\.venv312\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8001
+Set-Location <仓库根目录>
+$env:PYTHONPATH = (Join-Path $PWD 'services\api')
+.\services\api\backend\.venv312\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8001
 ```
 
 窗口 2，启动带静态白名单和同源 API 代理的网站（8081）：
 
 ```powershell
-Set-Location E:\Project\CC-Project\benchshop
-.\backend\.venv312\Scripts\python.exe -m deploy.local_dev_server --mode isolated --port 8081
+Set-Location <仓库根目录>
+.\services\api\backend\.venv312\Scripts\python.exe -m deploy.local_dev_server --mode isolated --port 8081
 ```
 
 访问地址：
@@ -227,41 +231,40 @@ Set-Location E:\Project\CC-Project\benchshop
 
 ```powershell
 # 运行自动化测试
-.\backend\.venv312\Scripts\python.exe -m pytest -q
+.\services\api\backend\.venv312\Scripts\python.exe -m pytest -q
 
 # 备份并保留最近 30 份
-.\backend\.venv312\Scripts\python.exe -m backend.database_maintenance backup --keep 30
+.\services\api\backend\.venv312\Scripts\python.exe -m backend.database_maintenance backup --keep 30
 
 # 检查目录翻译、价格、图片和映射
-.\backend\.venv312\Scripts\python.exe -m backend.audit_catalog
+.\services\api\backend\.venv312\Scripts\python.exe -m backend.audit_catalog
 
 # 预览孤立上传图片（默认不删除）；核对后增加 --apply 执行清理
-.\backend\.venv312\Scripts\python.exe -m backend.media_maintenance cleanup
-.\backend\.venv312\Scripts\python.exe -m backend.media_maintenance cleanup --apply
+.\services\api\backend\.venv312\Scripts\python.exe -m backend.media_maintenance cleanup
+.\services\api\backend\.venv312\Scripts\python.exe -m backend.media_maintenance cleanup --apply
 ```
 
 ## 项目结构
 
 ```text
 .
-├── index.html                 用户选配入口
-├── admin/                    管理员/业务员后台
-├── css/                      用户端样式、响应式和打印样式
-├── js/
-│   ├── runtime-config.js     API 地址配置
-│   ├── catalog-api.js        后台目录加载与语言参数
-│   ├── data.js               首次导入数据和本地相册资源
-│   ├── language.js           用户端静态界面短文本翻译
-│   ├── auth.js               注册、登录和会话
-│   ├── cart.js               已保存配置、购物车和分享
-│   └── ...                   状态、渲染、价格和 PDF 下载逻辑
-├── backend/                  FastAPI、SQLite、仓储及维护脚本
-├── tests/                    后端自动化测试
-├── alembic.ini               数据库迁移配置
-├── backups/                  本地数据库备份（不会提交到 Git）
+├── apps/web/                 用户端与管理端静态站（Nginx 根目录）
+│   ├── index.html            用户选配入口
+│   ├── admin/                管理员/业务员后台
+│   ├── account/              个人中心
+│   ├── css/                  用户端样式、响应式和打印样式
+│   ├── js/                   状态、渲染、购物车、分享、价格和 PDF 下载逻辑
+│   ├── assets/               图标、字体和响应式图片资源
+│   └── tb/                   设备图片、配置图片、Excel/PDF 资料
+├── services/api/             FastAPI、SQLite、仓储及维护脚本
+│   ├── alembic.ini           数据库迁移配置
+│   └── backend/              后端包与 migrations
+├── deploy/                   Docker、Nginx、NAS 发布与运维脚本
+├── docs/                     规则、计划、实施记录和更新日志
+├── tests/                    后端与浏览器自动化测试
+├── backend/                  本地运行时数据库/备份目录（不会提交）
 ├── uploads/                  后台上传的目录图片（不会提交到 Git）
-├── tb/                       原始设备图片、配置图片、Excel/PDF 资料
-├── codex.md                  历史开发与问题处理记录
+├── conftest.py               让 pytest 从仓库根目录导入 services/api
 └── README.md
 ```
 
@@ -309,7 +312,7 @@ Set-Location E:\Project\CC-Project\benchshop
 6. 将 `js/runtime-config.js` 的 API 地址改为生产地址；同域反向代理时可设为空字符串。
 7. 每天运行 `python -m backend.cleanup` 关闭过期分享码，并监控磁盘、日志和 API 健康状态。
 
-更详细的后端和接口说明见 [backend/README.md](backend/README.md)。
+更详细的后端和接口说明见 [services/api/backend/README.md](services/api/backend/README.md)。
 
 ## 已知限制与建议路线
 

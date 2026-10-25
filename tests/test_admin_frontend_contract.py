@@ -3,25 +3,27 @@ from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-ADMIN_JS = (PROJECT_ROOT / "admin" / "admin.js").read_text(encoding="utf-8")
-ADMIN_CATALOG_V2 = (PROJECT_ROOT / "admin" / "catalog-v2.js").read_text(encoding="utf-8")
-ADMIN_HTML = (PROJECT_ROOT / "admin" / "index.html").read_text(encoding="utf-8")
-ADMIN_CSS = (PROJECT_ROOT / "admin" / "admin.css").read_text(encoding="utf-8")
-CUSTOMER_HTML = (PROJECT_ROOT / "index.html").read_text(encoding="utf-8")
-CUSTOMER_RENDERER = (PROJECT_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
-CUSTOMER_PRICE = (PROJECT_ROOT / "js" / "price.js").read_text(encoding="utf-8")
-CUSTOMER_CART = (PROJECT_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
-CUSTOMER_SCROLL_RESET = (PROJECT_ROOT / "js" / "scroll-reset.js").read_text(encoding="utf-8")
-CUSTOMER_LANGUAGE = (PROJECT_ROOT / "js" / "language.js").read_text(encoding="utf-8")
-CUSTOMER_MARKETPLACE = (PROJECT_ROOT / "js" / "catalog-marketplace.js").read_text(encoding="utf-8")
-CUSTOMER_NAVIGATION_DRAWER = (PROJECT_ROOT / "js" / "navigation-drawer.js").read_text(encoding="utf-8")
-CUSTOMER_SHARE_VIEWER = (PROJECT_ROOT / "js" / "share-viewer.js").read_text(encoding="utf-8")
-CUSTOMER_DATA = (PROJECT_ROOT / "js" / "data.js").read_text(encoding="utf-8")
-CUSTOMER_LAYOUT_CSS = (PROJECT_ROOT / "css" / "layout.css").read_text(encoding="utf-8")
-CUSTOMER_COMPONENTS_CSS = (PROJECT_ROOT / "css" / "components.css").read_text(encoding="utf-8")
-ACCOUNT_HTML = (PROJECT_ROOT / "account" / "index.html").read_text(encoding="utf-8")
-ACCOUNT_JS = (PROJECT_ROOT / "account" / "account.js").read_text(encoding="utf-8")
-ACCOUNT_CSS = (PROJECT_ROOT / "account" / "account.css").read_text(encoding="utf-8")
+WEB_ROOT = PROJECT_ROOT / "apps" / "web"
+BACKEND_ROOT = PROJECT_ROOT / "services" / "api" / "backend"
+ADMIN_JS = (WEB_ROOT / "admin" / "admin.js").read_text(encoding="utf-8")
+ADMIN_CATALOG_V2 = (WEB_ROOT / "admin" / "catalog-v2.js").read_text(encoding="utf-8")
+ADMIN_HTML = (WEB_ROOT / "admin" / "index.html").read_text(encoding="utf-8")
+ADMIN_CSS = (WEB_ROOT / "admin" / "admin.css").read_text(encoding="utf-8")
+CUSTOMER_HTML = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+CUSTOMER_RENDERER = (WEB_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
+CUSTOMER_PRICE = (WEB_ROOT / "js" / "price.js").read_text(encoding="utf-8")
+CUSTOMER_CART = (WEB_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
+CUSTOMER_SCROLL_RESET = (WEB_ROOT / "js" / "scroll-reset.js").read_text(encoding="utf-8")
+CUSTOMER_LANGUAGE = (WEB_ROOT / "js" / "language.js").read_text(encoding="utf-8")
+CUSTOMER_MARKETPLACE = (WEB_ROOT / "js" / "catalog-marketplace.js").read_text(encoding="utf-8")
+CUSTOMER_NAVIGATION_DRAWER = (WEB_ROOT / "js" / "navigation-drawer.js").read_text(encoding="utf-8")
+CUSTOMER_SHARE_VIEWER = (WEB_ROOT / "js" / "share-viewer.js").read_text(encoding="utf-8")
+CUSTOMER_DATA = (WEB_ROOT / "js" / "data.js").read_text(encoding="utf-8")
+CUSTOMER_LAYOUT_CSS = (WEB_ROOT / "css" / "layout.css").read_text(encoding="utf-8")
+CUSTOMER_COMPONENTS_CSS = (WEB_ROOT / "css" / "components.css").read_text(encoding="utf-8")
+ACCOUNT_HTML = (WEB_ROOT / "account" / "index.html").read_text(encoding="utf-8")
+ACCOUNT_JS = (WEB_ROOT / "account" / "account.js").read_text(encoding="utf-8")
+ACCOUNT_CSS = (WEB_ROOT / "account" / "account.css").read_text(encoding="utf-8")
 
 
 class AdminFrontendContractTests(unittest.TestCase):
@@ -71,7 +73,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('id="account-share-entry" role="menuitem"', CUSTOMER_HTML)
         self.assertIn('id="account-logout" class="account-menu-logout" role="menuitem"', CUSTOMER_HTML)
         self.assertIn('.account-menu-anchor { position: relative; }', CUSTOMER_COMPONENTS_CSS)
-        self.assertIn('event.key === "Escape"', (PROJECT_ROOT / "js" / "auth.js").read_text(encoding="utf-8"))
+        self.assertIn('event.key === "Escape"', (WEB_ROOT / "js" / "auth.js").read_text(encoding="utf-8"))
 
     def test_profile_is_a_separate_hierarchical_page(self) -> None:
         self.assertIn('data-account-panel="profile"', ACCOUNT_HTML)
@@ -123,7 +125,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn("window.addEventListener('pageshow'", CUSTOMER_SCROLL_RESET)
         self.assertIn("window.botenRememberLanguageScroll", CUSTOMER_SCROLL_RESET)
         self.assertIn("if (event.persisted) stop()", CUSTOMER_SCROLL_RESET)
-        customer_main = (PROJECT_ROOT / "js" / "main.js").read_text(encoding="utf-8")
+        customer_main = (WEB_ROOT / "js" / "main.js").read_text(encoding="utf-8")
         self.assertIn('requestAnimationFrame(window.botenResetReloadScroll)', customer_main)
 
     def test_sales_can_open_catalog_navigation(self) -> None:
@@ -200,8 +202,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('host.appendChild(toast)', ADMIN_JS)
 
     def test_auth_ui_uses_country_selected_phone_inputs(self) -> None:
-        customer_html = (PROJECT_ROOT / "index.html").read_text(encoding="utf-8")
-        customer_auth = (PROJECT_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
+        customer_html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        customer_auth = (WEB_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
         self.assertIn('data-auth-identifier="email"', customer_html)
         self.assertIn('id="auth-country"', customer_html)
         self.assertIn('id="auth-calling-code"', customer_html)
@@ -214,7 +216,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('email: document.getElementById("auth-email").value.trim().toLowerCase() || null', customer_auth)
 
     def test_auth_failure_releases_submit_and_uses_structured_translation(self) -> None:
-        customer_auth = (PROJECT_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
+        customer_auth = (WEB_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
         self.assertIn('let authSubmitting = false', customer_auth)
         self.assertIn('submit.setAttribute("aria-busy", "true")', customer_auth)
         self.assertIn('submit.removeAttribute("aria-busy")', customer_auth)
@@ -225,8 +227,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('NETWORK_UNAVAILABLE', customer_auth)
 
     def test_staff_can_enter_admin_with_their_customer_session(self) -> None:
-        customer_html = (PROJECT_ROOT / "index.html").read_text(encoding="utf-8")
-        customer_auth = (PROJECT_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
+        customer_html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        customer_auth = (WEB_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
         self.assertIn('id="account-admin-entry"', customer_html)
         self.assertIn('sessionStorage.setItem(ADMIN_TOKEN_KEY, token)', customer_auth)
         self.assertIn('window.open("./admin/", "_blank")', customer_auth)
@@ -235,7 +237,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('sessionStorage.getItem(CUSTOMER_TOKEN_KEY)', ADMIN_JS)
 
     def test_color_editor_uses_bilingual_names_and_image_preview(self) -> None:
-        customer_api = (PROJECT_ROOT / "js" / "catalog-api.js").read_text(encoding="utf-8")
+        customer_api = (WEB_ROOT / "js" / "catalog-api.js").read_text(encoding="utf-8")
         self.assertIn('data-color-field="name_zh"', ADMIN_CATALOG_V2)
         self.assertIn('data-color-field="name_en"', ADMIN_CATALOG_V2)
         self.assertIn('data-color-field="display_color"', ADMIN_CATALOG_V2)
@@ -249,9 +251,9 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('colorNames[color.code] = color.name || color.code', customer_api)
 
     def test_customer_catalog_v2_sales_contact_and_independent_catalog(self) -> None:
-        customer_api = (PROJECT_ROOT / "js" / "catalog-api.js").read_text(encoding="utf-8")
-        customer_price = (PROJECT_ROOT / "js" / "price.js").read_text(encoding="utf-8")
-        runtime_config = (PROJECT_ROOT / "js" / "runtime-config.js").read_text(encoding="utf-8")
+        customer_api = (WEB_ROOT / "js" / "catalog-api.js").read_text(encoding="utf-8")
+        customer_price = (WEB_ROOT / "js" / "price.js").read_text(encoding="utf-8")
+        runtime_config = (WEB_ROOT / "js" / "runtime-config.js").read_text(encoding="utf-8")
         self.assertIn('window.BOTEN_API_BASE = "";', runtime_config)
         self.assertNotIn('window.location.port', runtime_config)
         self.assertNotIn(':8001', runtime_config)
@@ -288,8 +290,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('overflow-wrap: anywhere;', page_description_rule)
 
     def test_saved_cart_requests_current_catalog_language(self) -> None:
-        customer_cart = (PROJECT_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
-        customer_price = (PROJECT_ROOT / "js" / "price.js").read_text(encoding="utf-8")
+        customer_cart = (WEB_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
+        customer_price = (WEB_ROOT / "js" / "price.js").read_text(encoding="utf-8")
         self.assertIn('/configs?lang=${cartLanguage()}', customer_cart)
         self.assertIn('/cart/catalog-items?lang=${cartLanguage()}', customer_cart)
         self.assertIn('/cart/share', customer_cart)
@@ -300,9 +302,9 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertNotIn('Green 绿色', customer_price)
 
     def test_customer_cart_uses_device_tool_accessory_order(self) -> None:
-        catalog_repository = (PROJECT_ROOT / "backend" / "catalog_cart_repository.py").read_text(encoding="utf-8")
-        config_repository = (PROJECT_ROOT / "backend" / "config_repository.py").read_text(encoding="utf-8")
-        commerce_repository = (PROJECT_ROOT / "backend" / "commerce_repository.py").read_text(encoding="utf-8")
+        catalog_repository = (BACKEND_ROOT / "catalog_cart_repository.py").read_text(encoding="utf-8")
+        config_repository = (BACKEND_ROOT / "config_repository.py").read_text(encoding="utf-8")
+        commerce_repository = (BACKEND_ROOT / "commerce_repository.py").read_text(encoding="utf-8")
         self.assertIn("function compareCartChronology", CUSTOMER_CART)
         self.assertIn("function compareCatalogSystemOrder", CUSTOMER_CART)
         self.assertIn("function orderCartItems(items)", CUSTOMER_CART)
@@ -549,8 +551,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('scrollbar-gutter: stable;', CUSTOMER_COMPONENTS_CSS)
 
     def test_cart_actions_and_share_filters_are_exposed(self) -> None:
-        customer_html = (PROJECT_ROOT / "index.html").read_text(encoding="utf-8")
-        customer_state = (PROJECT_ROOT / "js" / "state.js").read_text(encoding="utf-8")
+        customer_html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        customer_state = (WEB_ROOT / "js" / "state.js").read_text(encoding="utf-8")
         self.assertNotIn('id="share-current"', customer_html)
         self.assertNotIn('id="export-print"', customer_html)
         for element_id in ("cart-share", "cart-pdf", "cart-inquiry", "config-edit-status", "cart-operation-status"):
@@ -565,9 +567,9 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('/shares/${button.dataset.closeShare}/status', ADMIN_JS)
 
     def test_customer_price_boundary_and_unified_top_selector_are_explicit(self) -> None:
-        backend_routes = (PROJECT_ROOT / "backend" / "config_routes.py").read_text(encoding="utf-8")
-        pdf_service = (PROJECT_ROOT / "backend" / "pdf_service.py").read_text(encoding="utf-8")
-        customer_renderer = (PROJECT_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
+        backend_routes = (BACKEND_ROOT / "config_routes.py").read_text(encoding="utf-8")
+        pdf_service = (BACKEND_ROOT / "pdf_service.py").read_text(encoding="utf-8")
+        customer_renderer = (WEB_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
         self.assertIn('user=Depends(staff_user)', backend_routes)
         self.assertIn('without_prices({"items": list_public_catalog_items', backend_routes)
         self.assertGreaterEqual(backend_routes.count('include_prices=False'), 2)
@@ -578,8 +580,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('window.botenShowDeviceSelection', customer_renderer)
 
     def test_inquiry_workflow_is_separate_from_shares_and_exposed_to_staff(self) -> None:
-        backend_routes = (PROJECT_ROOT / "backend" / "config_routes.py").read_text(encoding="utf-8")
-        inquiry_repository = (PROJECT_ROOT / "backend" / "inquiry_repository.py").read_text(encoding="utf-8")
+        backend_routes = (BACKEND_ROOT / "config_routes.py").read_text(encoding="utf-8")
+        inquiry_repository = (BACKEND_ROOT / "inquiry_repository.py").read_text(encoding="utf-8")
         self.assertIn('data-view="inquiries"', ADMIN_HTML)
         self.assertIn('data-view-panel="inquiries"', ADMIN_HTML)
         self.assertIn('/api/v1/staff/inquiries?', ADMIN_JS)
@@ -624,8 +626,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('def inquiry_quote_items(', inquiry_repository)
 
     def test_customer_page_restores_visible_device_or_first_in_catalog_order(self) -> None:
-        customer_state = (PROJECT_ROOT / "js" / "state.js").read_text(encoding="utf-8")
-        customer_renderer = (PROJECT_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
+        customer_state = (WEB_ROOT / "js" / "state.js").read_text(encoding="utf-8")
+        customer_renderer = (WEB_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
         self.assertIn('sessionStorage.getItem("boten-page-device-state")', customer_state)
         self.assertIn('configData.models.filter((model) => model.navigationVisible !== false)', customer_state)
         self.assertIn('visibleModels.find((model) => model.id === preferredModelId)', customer_state)

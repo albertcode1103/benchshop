@@ -20,13 +20,20 @@ from reportlab.pdfbase.ttfonts import TTFError, TTFont
 
 IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp', '.svg', '.ico'}
 RASTER_IMAGE_EXTENSIONS = {'.png', '.jpg', '.jpeg', '.webp'}
+WEB_ROOT = 'apps/web'
+API_ROOT = 'services/api'
 REQUIRED_RELEASE_ASSETS = {
-    'tb/site/BOTEN.png',
-    'assets/fonts/harmonyos-sans/HarmonyOS_Sans.ttf',
-    'assets/fonts/harmonyos-sans/HarmonyOS_Sans_Italic.ttf',
-    'assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf',
-    'assets/fonts/harmonyos-sans/LICENSE.txt',
+    WEB_ROOT + '/tb/site/BOTEN.png',
+    WEB_ROOT + '/assets/fonts/harmonyos-sans/HarmonyOS_Sans.ttf',
+    WEB_ROOT + '/assets/fonts/harmonyos-sans/HarmonyOS_Sans_Italic.ttf',
+    WEB_ROOT + '/assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf',
+    WEB_ROOT + '/assets/fonts/harmonyos-sans/LICENSE.txt',
 }
+
+
+def web_asset_path(reference):
+    """Map a database static reference (tb/..., assets/...) into apps/web."""
+    return WEB_ROOT + '/' + reference.lstrip('/')
 PRIVATE_PARTS = {'.git', '.venv', '.venv312', 'tmp', 'data', 'backups', 'migration-backups', 'uploads', '__pycache__', 'output', 'outputs'}
 CSS_URL_PATTERN = re.compile(r"url\(\s*(['\"]?)(.*?)\1\s*\)", re.IGNORECASE)
 
@@ -161,11 +168,12 @@ def inspect(root, database, uploads):
                 validate_raster_image(path)
         except ValueError as error:
             blockers.append(str(error))
-    if (root / 'alembic.ini').is_file():
+    api_ini = root / API_ROOT / 'alembic.ini'
+    if api_ini.is_file():
         from alembic.config import Config
         from alembic.script import ScriptDirectory
-        config = Config(str(root / 'alembic.ini'))
-        config.set_main_option('script_location', str(root / 'backend/migrations'))
+        config = Config(str(api_ini))
+        config.set_main_option('script_location', str(root / API_ROOT / 'backend/migrations'))
         if {version} != set(ScriptDirectory.from_config(config).get_heads()):
             blockers.append('Database migration does not match release code')
     files = {}
@@ -202,14 +210,15 @@ def inspect(root, database, uploads):
         elif ref.startswith('uploads/'):
             blockers.append('Unsupported legacy upload path; explicit mapping required: ' + ref)
         else:
-            candidate = safe_path(root, ref)
-            if ref not in tracked: blockers.append('Untracked referenced static asset: ' + ref)
+            relative = web_asset_path(ref)
+            candidate = safe_path(root, relative)
+            if relative not in tracked: blockers.append('Untracked referenced static asset: ' + relative)
             try:
-                validate_path_case(root, ref)
+                validate_path_case(root, relative)
             except ValueError as error:
                 blockers.append(str(error))
                 continue
-            if not candidate.is_file(): blockers.append('Missing static asset: ' + ref)
+            if not candidate.is_file(): blockers.append('Missing static asset: ' + relative)
             else:
                 try: validate_raster_image(candidate)
                 except ValueError as error: blockers.append(str(error))
@@ -229,7 +238,7 @@ def inspect(root, database, uploads):
 
 def build(root, database, uploads, output):
     if output.exists(): raise ValueError('Output exists; refusing overwrite')
-    if any(output.resolve().is_relative_to(root / part) for part in ('admin','account','assets','tb','css','js')):
+    if any(output.resolve().is_relative_to(root / WEB_ROOT / part) for part in ('admin','account','assets','tb','css','js')):
         raise ValueError('Release database must not be stored in a public asset directory')
     report, files = inspect(root, database, uploads)
     if report['blockers']: raise ValueError('\n'.join(report['blockers']))
@@ -244,7 +253,7 @@ def build(root, database, uploads, output):
     if snapshot_refs != current_refs:
         raise ValueError('Image references changed while packaging; retry after stopping source editing')
     for ref in snapshot_refs:
-        name = 'data/uploads/catalog/' + ref[len('api/v1/media/'):] if ref.startswith('api/v1/media/') else 'code/' + ref
+        name = 'data/uploads/catalog/' + ref[len('api/v1/media/'):] if ref.startswith('api/v1/media/') else 'code/' + web_asset_path(ref)
         if name not in files:
             raise ValueError('Snapshot image absent from release: ' + ref)
     files['data/boten.db'] = snapshot

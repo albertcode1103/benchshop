@@ -14,17 +14,17 @@ from deploy.release_bundle import build, database_info, digest, inspect, safe_pa
 @pytest.fixture
 def release_source(tmp_path):
     root = tmp_path / 'repo'; root.mkdir()
-    (root / 'tb/site').mkdir(parents=True)
-    (root / 'assets/fonts/harmonyos-sans').mkdir(parents=True)
+    (root / 'apps/web/tb/site').mkdir(parents=True)
+    (root / 'apps/web/assets/fonts/harmonyos-sans').mkdir(parents=True)
     png = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGNgYGBgAAAABQABpfZFQAAAAABJRU5ErkJggg==')
-    (root / 'tb/site/BOTEN.png').write_bytes(png)
-    source_fonts = Path(release_bundle.__file__).resolve().parents[1] / 'assets/fonts/harmonyos-sans'
+    (root / 'apps/web/tb/site/BOTEN.png').write_bytes(png)
+    source_fonts = Path(release_bundle.__file__).resolve().parents[1] / 'apps/web/assets/fonts/harmonyos-sans'
     for name in ('HarmonyOS_Sans.ttf', 'HarmonyOS_Sans_Italic.ttf', 'HarmonyOS_Sans_SC.ttf', 'LICENSE.txt'):
         source = source_fonts / ('HarmonyOS_Sans.ttf' if name.endswith('.ttf') else name)
-        shutil.copyfile(source, root / 'assets/fonts/harmonyos-sans' / name)
-    (root / 'index.html').write_text('<html>fixture</html>')
+        shutil.copyfile(source, root / 'apps/web/assets/fonts/harmonyos-sans' / name)
+    (root / 'apps/web/index.html').write_text('<html>fixture</html>')
     subprocess.run(['git','init',str(root)],check=True,capture_output=True)
-    subprocess.run(['git','-C',str(root),'add','index.html','tb/site/BOTEN.png','assets'],check=True,capture_output=True)
+    subprocess.run(['git','-C',str(root),'add','apps/web/index.html','apps/web/tb/site/BOTEN.png','apps/web/assets'],check=True,capture_output=True)
     subprocess.run(['git','-C',str(root),'-c','user.name=Test','-c','user.email=test@example.com','commit','-m','fixture'],check=True,capture_output=True)
     database = tmp_path / 'source.db'
     with sqlite3.connect(database) as db:
@@ -44,11 +44,11 @@ def test_private_bundle_contains_verified_snapshot_and_uploads(release_source,tm
     assert not report['blockers']
     with tarfile.open(output/'release.tar.gz') as tar:
         assert set(tar.getnames()) == {
-            'code/index.html', 'code/tb/site/BOTEN.png',
-            'code/assets/fonts/harmonyos-sans/HarmonyOS_Sans.ttf',
-            'code/assets/fonts/harmonyos-sans/HarmonyOS_Sans_Italic.ttf',
-            'code/assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf',
-            'code/assets/fonts/harmonyos-sans/LICENSE.txt',
+            'code/apps/web/index.html', 'code/apps/web/tb/site/BOTEN.png',
+            'code/apps/web/assets/fonts/harmonyos-sans/HarmonyOS_Sans.ttf',
+            'code/apps/web/assets/fonts/harmonyos-sans/HarmonyOS_Sans_Italic.ttf',
+            'code/apps/web/assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf',
+            'code/apps/web/assets/fonts/harmonyos-sans/LICENSE.txt',
             'data/boten.db', 'data/uploads/catalog/historical.png',
         }
     with pytest.raises(ValueError,match='overwrite'): build(root,database,uploads,output)
@@ -56,7 +56,7 @@ def test_private_bundle_contains_verified_snapshot_and_uploads(release_source,tm
 
 def test_missing_untracked_images_and_dirty_code_block_publication(release_source,tmp_path):
     root,database,uploads=release_source
-    (root/'index.html').write_text('changed')
+    (root/'apps/web/index.html').write_text('changed')
     with sqlite3.connect(database) as db:
         db.execute("INSERT INTO records VALUES ('/tb/missing.png')")
     report,_=inspect(root,database,uploads)
@@ -68,15 +68,15 @@ def test_missing_untracked_images_and_dirty_code_block_publication(release_sourc
 
 def test_lfs_pointer_is_not_a_publishable_image(release_source):
     root,database,uploads=release_source
-    (root/'tb/site/BOTEN.png').write_text('version https://git-lfs.github.com/spec/v1\noid sha256:missing\nsize 100\n')
+    (root/'apps/web/tb/site/BOTEN.png').write_text('version https://git-lfs.github.com/spec/v1\noid sha256:missing\nsize 100\n')
     report,_=inspect(root,database,uploads)
     assert any('Missing LFS entity' in item for item in report['blockers'])
 
 
 def test_missing_font_or_corrupt_referenced_image_blocks_publication(release_source):
     root,database,uploads=release_source
-    (root/'assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf').unlink()
-    (root/'tb/site/BOTEN.png').write_bytes(b'not a PNG')
+    (root/'apps/web/assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf').unlink()
+    (root/'apps/web/tb/site/BOTEN.png').write_bytes(b'not a PNG')
     report,_=inspect(root,database,uploads)
     assert any('Missing required release asset' in item for item in report['blockers'])
     assert any('Unreadable static asset' in item for item in report['blockers'])
@@ -84,7 +84,7 @@ def test_missing_font_or_corrupt_referenced_image_blocks_publication(release_sou
 
 def test_nonempty_corrupt_font_and_historical_upload_block_publication(release_source):
     root,database,uploads=release_source
-    (root/'assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf').write_bytes(b'not a font')
+    (root/'apps/web/assets/fonts/harmonyos-sans/HarmonyOS_Sans_SC.ttf').write_bytes(b'not a font')
     (uploads/'historical.png').write_bytes(b'not a PNG')
     report,_=inspect(root,database,uploads)
     assert any('Unreadable required font' in item for item in report['blockers'])
@@ -93,20 +93,20 @@ def test_nonempty_corrupt_font_and_historical_upload_block_publication(release_s
 
 def test_path_case_mismatch_blocks_publication(release_source):
     root,database,uploads=release_source
-    (root/'tb/site/BOTEN.png').rename(root/'tb/site/boten.png')
+    (root/'apps/web/tb/site/BOTEN.png').rename(root/'apps/web/tb/site/boten.png')
     report,_=inspect(root,database,uploads)
-    assert any('Path casing mismatch: tb/site/BOTEN.png' == item for item in report['blockers'])
+    assert any('Path casing mismatch: apps/web/tb/site/BOTEN.png' == item for item in report['blockers'])
 
 
 def test_missing_or_case_mismatched_css_resource_blocks_publication(release_source):
     root,database,uploads=release_source
-    (root/'css').mkdir()
-    (root/'css/site.css').write_text("@font-face { src: url('../assets/fonts/harmonyos-sans/harmonyos_sans.ttf'); }\n.icon { background: url('../tb/missing.png'); }")
-    subprocess.run(['git','-C',str(root),'add','css/site.css'],check=True,capture_output=True)
+    (root/'apps/web/css').mkdir()
+    (root/'apps/web/css/site.css').write_text("@font-face { src: url('../assets/fonts/harmonyos-sans/harmonyos_sans.ttf'); }\n.icon { background: url('../tb/missing.png'); }")
+    subprocess.run(['git','-C',str(root),'add','apps/web/css/site.css'],check=True,capture_output=True)
     subprocess.run(['git','-C',str(root),'-c','user.name=Test','-c','user.email=test@example.com','commit','-m','css fixture'],check=True,capture_output=True)
     report,_=inspect(root,database,uploads)
-    assert any('Path casing mismatch: assets/fonts/harmonyos-sans/harmonyos_sans.ttf' == item for item in report['blockers'])
-    assert any('Missing CSS resource: css/site.css -> ../tb/missing.png' == item for item in report['blockers'])
+    assert any('Path casing mismatch: apps/web/assets/fonts/harmonyos-sans/harmonyos_sans.ttf' == item for item in report['blockers'])
+    assert any('Missing CSS resource: apps/web/css/site.css -> ../tb/missing.png' == item for item in report['blockers'])
 
 
 def test_source_change_during_archive_is_rejected(release_source, tmp_path, monkeypatch):
@@ -115,7 +115,7 @@ def test_source_change_during_archive_is_rejected(release_source, tmp_path, monk
     calls = {'index': 0}
     def mutate_before_final_recheck(path):
         path = Path(path)
-        if path == root / 'index.html':
+        if path == root / 'apps/web/index.html':
             calls['index'] += 1
             if calls['index'] == 2:
                 path.write_text('changed during archive')
@@ -156,7 +156,7 @@ def test_receiver_rejects_tampering_before_restore_and_restores_verified_snapsho
     assert version == report['migration']
     assert counts == report['table_counts']
     assert references == {'tb/site/BOTEN.png'}
-    assert digest(restored / 'code/tb/site/BOTEN.png') == report['files']['code/tb/site/BOTEN.png']
+    assert digest(restored / 'code/apps/web/tb/site/BOTEN.png') == report['files']['code/apps/web/tb/site/BOTEN.png']
 
 
 def test_missing_upload_blocks_snapshot_release(release_source):

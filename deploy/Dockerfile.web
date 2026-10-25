@@ -1,12 +1,12 @@
 FROM nginx:1.27-alpine AS static-assets
 
-COPY index.html /site/index.html
-COPY admin /site/admin
-COPY account /site/account
-COPY css /site/css
-COPY js /site/js
-COPY assets /site/assets
-COPY tb /site/tb
+COPY apps/web/index.html /site/index.html
+COPY apps/web/admin /site/admin
+COPY apps/web/account /site/account
+COPY apps/web/css /site/css
+COPY apps/web/js /site/js
+COPY apps/web/assets /site/assets
+COPY apps/web/tb /site/tb
 # Only browser assets enter the final image, including its layers.
 RUN find /site -type f ! \( -iname '*.html' -o -iname '*.css' -o -iname '*.js' \
     -o -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \

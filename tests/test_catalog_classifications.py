@@ -12,7 +12,7 @@ from alembic import command
 from alembic.config import Config
 from backend.database import get_connection
 from backend.database_upgrade import upgrade_database
-command.upgrade(Config("alembic.ini"), "20260911_0027")
+command.upgrade(Config("services/api/alembic.ini"), "20260911_0027")
 with get_connection() as db:
     for ident, code, category, deleted in [
         ("repair", "BT-WB", "catalog-tools", None),

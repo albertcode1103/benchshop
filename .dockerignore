@@ -1,7 +1,7 @@
 .git/
 .venv/
-backend/.venv/
-backend/.venv312/
+services/api/backend/.venv/
+services/api/backend/.venv312/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -15,8 +15,7 @@ backups/
 **/*.sqlite3
 uploads/
 data/
-backend/*.db
-backend/*.db-*
+backend/
 output/
 outputs/
 tmp/
@@ -27,6 +26,7 @@ migration-snapshot/
 **/*.zip
 **/*.pdf
 tests/
+docs/
 codex.md
 .env
 .env.*

@@ -1,3 +1,11 @@
+FROM python:3.12-slim AS public-assets
+
+COPY apps/web /public
+# Keep public raster assets only; private/source documents never enter final layers.
+RUN find /public -type l -delete \
+    && find /public -type f ! \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.gif' \) -delete \
+    && chmod -R a+rX /public
+
 FROM python:3.12-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -10,16 +18,18 @@ WORKDIR /app
 # no system CJK font is available. Avoid an external APT download during NAS
 # builds so deployment does not depend on Debian mirror connectivity.
 
-COPY backend/requirements.txt /app/backend/requirements.txt
-COPY backend/constraints-py312.txt /app/backend/constraints-py312.txt
+COPY services/api/backend/requirements.txt /app/backend/requirements.txt
+COPY services/api/backend/constraints-py312.txt /app/backend/constraints-py312.txt
 RUN python -m pip install --no-cache-dir pip==26.2.1 \
     && python -m pip install --no-cache-dir -r /app/backend/requirements.txt -c /app/backend/constraints-py312.txt \
     && python -m pip check
 
-COPY alembic.ini /app/alembic.ini
-COPY backend /app/backend
-COPY assets/fonts /app/assets/fonts
-COPY tb/site/BOTEN.png /app/tb/site/BOTEN.png
+COPY services/api/alembic.ini /app/alembic.ini
+COPY services/api/backend /app/backend
+RUN chmod -R a+rX /app/backend
+COPY apps/web/assets/fonts /app/apps/web/assets/fonts
+COPY --from=public-assets /public/ /app/apps/web/
+RUN python -c "from backend.pdf_service import _load_logo; _load_logo().getRGBData()"
 COPY deploy/api-entrypoint.sh /app/deploy/api-entrypoint.sh
 RUN chmod 755 /app/deploy/api-entrypoint.sh
 
