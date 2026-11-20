@@ -6,6 +6,7 @@ let authIdentifierMode = localStorage.getItem("boten-language") === "en" ? "emai
 let pendingAuthenticatedAction = null;
 const authSubscribers = [];
 let phoneCountries = [];
+const countryLists = new Map();
 let authSubmitting = false;
 const authText = (key, zh, en) => {
   const translated = window.botenI18n?.t(key);
@@ -147,6 +148,7 @@ function setAuthMode(mode) {
     : `${isEnglish ? "New here?" : "还没有账号？"}<button class="auth-link" type="button" data-auth-mode="register">${authText("register", "注册", "Register")}</button>`;
   refreshAuthIdentifierFields();
   document.getElementById("auth-error").hidden = true;
+  window.botenWechatAuth?.refresh();
 }
 
 function setAuthIdentifierMode(mode) {
@@ -182,18 +184,36 @@ function authIdentifier() {
   return authIdentifierMode === "email" ? document.getElementById("auth-email").value.trim().toLowerCase() : "";
 }
 
-function updateCallingCode(prefix = "auth") {
+function updateCallingCode(prefix = "auth", empty = "—") {
   const country = phoneCountries.find((item) => item.code === document.getElementById(`${prefix}-country`)?.value);
   const output = document.getElementById(`${prefix}-calling-code`);
-  if (output) output.textContent = country?.calling_code || "—";
+  if (output) output.textContent = country?.calling_code || empty;
+}
+
+function requestPhoneCountries(language) {
+  if (!countryLists.has(language)) {
+    const request = authRequest(`/auth/countries?lang=${language}`).then(body => {
+      const items = body?.items;
+      if (!Array.isArray(items) || !items.length || !items.every(item =>
+        typeof item?.code === "string" && /^[A-Z]{2}$/.test(item.code) &&
+        typeof item.name === "string" && item.name.trim() &&
+        typeof item.calling_code === "string" && /^\+\d{1,3}$/.test(item.calling_code))) {
+        throw new Error("Invalid country list");
+      }
+      return items;
+    }).catch(error => {
+      countryLists.delete(language);
+      throw error;
+    });
+    countryLists.set(language, request);
+  }
+  return countryLists.get(language);
 }
 
 async function loadPhoneCountries() {
   const language = localStorage.getItem("boten-language") === "en" ? "en" : "zh";
   try {
-    const response = await fetch(`${CATALOG_API_BASE}/api/v1/auth/countries?lang=${language}`);
-    if (!response.ok) throw new Error("country list failed");
-    phoneCountries = (await response.json()).items || [];
+    phoneCountries = await requestPhoneCountries(language);
   } catch (_) {
     phoneCountries = [{ code: "CN", name: language === "en" ? "China" : "中国", calling_code: "+86" }];
   }
@@ -201,7 +221,8 @@ async function loadPhoneCountries() {
     const select = document.getElementById(`${prefix}-country`);
     if (!select) return;
     const previous = select.value || localStorage.getItem("boten-phone-country") || "CN";
-    select.innerHTML = `<option value="">${language === "en" ? "Select country" : "请选择国家"}</option>` + phoneCountries.map((item) => `<option value="${item.code}">${item.name}</option>`).join("");
+    select.replaceChildren(new Option(language === "en" ? "Select country" : "请选择国家", ""));
+    phoneCountries.forEach(({ name, code }) => select.add(new Option(name, code)));
     select.value = phoneCountries.some((item) => item.code === previous) ? previous : "";
     updateCallingCode(prefix);
   });
@@ -308,7 +329,9 @@ async function submitAuth(event) {
       payload.phone_country = parsedPhone.country;
       payload.phone = parsedPhone.phone;
     }
-    const result = await authRequest(`/auth/${authMode}`, { method: "POST", body: JSON.stringify(payload) });
+    const result = window.botenWechatAuth?.pending()
+      ? await window.botenWechatAuth.submit(authMode, payload)
+      : await authRequest(`/auth/${authMode}`, { method: "POST", body: JSON.stringify(payload) });
     sessionStorage.setItem(USER_TOKEN_KEY, result.session.token);
     currentUser = result.user;
     notifyAuth();
@@ -333,6 +356,7 @@ async function submitAuth(event) {
     submit.disabled = false;
     submit.removeAttribute("aria-busy");
     submit.textContent = authMode === "register" ? authText("registerContinue", "注册并继续", "Register") : authText("login", "登录", "Sign in");
+    window.botenWechatAuth?.refresh();
   }
 }
 
@@ -362,12 +386,16 @@ function formatAuthError(error, context = "login") {
 }
 
 async function initAuth() {
-  document.getElementById("account-toggle")?.addEventListener("click", toggleAccountMenu);
+  document.getElementById("account-toggle")?.addEventListener("click", () => {
+    if (currentUser?.role === "customer" && window.openAccountQuotes) window.openAccountQuotes();
+    else toggleAccountMenu();
+  });
   document.getElementById("auth-close")?.addEventListener("click", () => document.getElementById("auth-dialog").close());
   document.getElementById("auth-dialog")?.addEventListener("close", () => {
     // A restored action must only survive the successful-login path above.
     // Closing, cancelling, or abandoning the dialog never submits an inquiry.
     pendingAuthenticatedAction = null;
+    window.botenWechatAuth?.cancel();
   });
   document.getElementById("account-logout")?.addEventListener("click", logoutUser);
   document.getElementById("account-profile-entry")?.addEventListener("click", () => { closeAccountMenu(); window.location.assign("./account/#profile"); });
@@ -412,6 +440,7 @@ async function initAuth() {
     catch (_) { sessionStorage.removeItem(USER_TOKEN_KEY); currentUser = null; }
   }
   notifyAuth();
+  await window.botenWechatAuth?.init();
   const pageUrl = new URL(window.location.href);
   if (!currentUser && pageUrl.searchParams.get("auth") === "login") {
     pageUrl.searchParams.delete("auth");

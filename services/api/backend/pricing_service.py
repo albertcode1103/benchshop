@@ -11,6 +11,21 @@ def _minor_to_decimal_string(value: int) -> str:
     return format(Decimal(int(value or 0)) / Decimal(100), ".2f")
 
 
+def round_money(value: Any) -> float:
+    """Round a major-unit amount to cents with ROUND_HALF_UP for the whole chain.
+
+    Values beyond Decimal's precision limits (for example overflow probes)
+    pass through unchanged so callers can apply their own bounds checks.
+    """
+    try:
+        return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, ValueError, TypeError):
+        try:
+            return float(value)
+        except (TypeError, ValueError):
+            raise ValueError("金额格式不正确")
+
+
 def _major_to_minor(value: Any) -> int:
     try:
         amount = Decimal(str(value or 0)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
@@ -25,6 +40,33 @@ def _localized(row: Dict[str, Any], language: str, zh_key: str, en_key: str) -> 
     if language == "en":
         return str(row.get(en_key) or "")
     return str(row.get(zh_key) or "")
+
+
+def calculate_standalone_kit_price(product_id: str, option_id: str, *, currency: str) -> Dict[str, Any]:
+    """Price a mapped optional kit without selecting or charging a device."""
+    selected_currency = currency.upper()
+    if selected_currency not in ("CNY", "USD"):
+        raise CatalogValidationError("CATALOG_CURRENCY_INVALID", "currency")
+    with get_connection() as db:
+        row = db.execute(
+            """SELECT o.price, o.price_usd, po.price_override
+               FROM product_options po
+               JOIN products p ON p.id = po.product_id
+               JOIN options o ON o.id = po.option_id
+               JOIN categories c ON c.id = o.category_id
+               WHERE po.product_id = ? AND po.option_id = ? AND po.enabled = 1
+                 AND p.enabled = 1 AND o.enabled = 1 AND o.deleted_at IS NULL
+                 AND c.enabled = 1 AND c.catalog_type = 'optional'""",
+            (product_id, option_id),
+        ).fetchone()
+    if row is None:
+        raise CatalogValidationError("CATALOG_OPTION_NOT_AVAILABLE", "option_id")
+    amount = row["price_usd"] if selected_currency == "USD" else (
+        row["price_override"] if row["price_override"] is not None else row["price"]
+    )
+    minor = _major_to_minor(amount)
+    return {"currency": selected_currency, "amount": _minor_to_decimal_string(minor),
+            "price_confirmed": minor > 0}
 
 
 def calculate_product_price(

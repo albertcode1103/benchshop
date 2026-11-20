@@ -7,7 +7,8 @@ from backend.config import DATABASE_PATH
 
 
 config = context.config
-config.set_main_option("sqlalchemy.url", "sqlite:///{}".format(DATABASE_PATH.resolve().as_posix()))
+path = config.attributes.get("database_path", DATABASE_PATH)
+config.set_main_option("sqlalchemy.url", "sqlite:///{}".format(path.resolve().as_posix()))
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 

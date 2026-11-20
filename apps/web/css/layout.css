@@ -7,9 +7,14 @@
   top: 0;
   z-index: 100;
   height: var(--header-height);
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: saturate(180%) blur(12px);
+  background: rgba(255, 255, 255, 0.96);
+  -webkit-backdrop-filter: saturate(180%) blur(18px);
+  backdrop-filter: saturate(180%) blur(18px);
   border-bottom: 1px solid var(--color-border);
+}
+
+@supports ((-webkit-backdrop-filter: blur(1px)) or (backdrop-filter: blur(1px))) {
+  .site-header { background: rgba(255, 255, 255, 0.76); }
 }
 
 .drawer-backdrop {
@@ -96,6 +101,16 @@ body:not([data-selection-view="device"]) [data-device-content] {
 }
 
 .stage-heading { min-width: 0; }
+body[data-purchase-mode="kits"] :is(#preview-area, .device-overview, #color-section, #motor-section, #voltage-section, #channel-section, #config-section, #summary-panel, #summary-toggle) { display: none !important; }
+body:not([data-purchase-mode="kits"]) #standalone-kit-section,
+body:not([data-purchase-mode="kits"]) #kit-summary-panel { display: none !important; }
+body:not([data-selection-view="device"]) #kit-summary-panel { display: none !important; }
+#kit-summary-panel { display: none; }
+body[data-purchase-mode="kits"] #kit-summary-panel { display: block; }
+@media (max-width: 1023px) {
+  body[data-purchase-mode="kits"] #kit-summary-panel:not(.open) { display: none !important; }
+}
+@media (max-width: 600px) { .stage-header { flex-direction: column-reverse; align-items: stretch; } }
 .stage-catalog-toggle { flex: 0 0 auto; margin-top: 2px; white-space: nowrap; }
 
 .page-title {
@@ -296,10 +311,17 @@ body:not([data-selection-view="device"]) [data-device-content] {
 }
 
 .config-sticky-header.is-sticky .spec-chips {
-  max-height: 120px;
+  max-height: 64px;
   opacity: 1;
-  margin-bottom: var(--space-md);
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scrollbar-width: thin;
+  padding: 2px 0 4px;
+  margin-bottom: var(--space-sm);
 }
+.config-sticky-header.is-sticky .spec-chip { flex: 0 0 auto; }
 
 .options-panel {
   min-height: 200px;
@@ -345,6 +367,7 @@ body:not([data-selection-view="device"]) [data-device-content] {
 .site-footer-logo { display: block; width: 140px; height: auto; filter: brightness(0) invert(1); }
 .site-footer .site-footer-company { font-size: 16px; font-weight: 600; color: #f3f5f7; }
 .site-footer-sales { display: grid; gap: var(--space-sm); }
+#site-footer-contact { font-weight: 700; }
 .site-footer-sales > a { color: #f3f5f7; font-size: 16px; }
 .site-footer-bottom { display: flex; flex-wrap: wrap; justify-content: space-between; gap: var(--space-sm) var(--space-xl); border-top: 1px solid #46505d; padding-top: var(--space-lg); }
 .site-footer a { color: inherit; text-underline-offset: 3px; }
@@ -353,6 +376,12 @@ body:not([data-selection-view="device"]) [data-device-content] {
 @media (max-width: 639px) {
   .site-footer-main { grid-template-columns: minmax(0, 1fr); }
   .site-footer-bottom { flex-direction: column; }
+}
+
+@media (max-width: 360px) {
+  .site-header .header-inner { padding-inline: 10px; }
+  .header-leading, .header-actions { gap: 4px; }
+  .site-header .brand-logo { width: 60px; height: auto; flex: 0 0 auto; }
 }
 @media (max-width: 1023px) {
   body[data-selection-view^="catalog:"] .site-footer,

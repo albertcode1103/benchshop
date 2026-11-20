@@ -216,3 +216,8 @@ a {
     -webkit-mask: url("../assets/icons/translate.svg") center / contain no-repeat;
   }
 }
+
+#language-switcher { display: inline-flex; flex: none; width: auto; height: auto; padding: 0; border: 0; background: transparent; overflow: visible; }
+#language-switcher button { display: flex; align-items: center; justify-content: center; width: 44px; height: 44px; min-height: 0; padding: 0; border: 1px solid var(--color-border); border-radius: 50%; color: var(--color-text); background: var(--color-surface); cursor: pointer; }
+#language-switcher button:hover { background: var(--color-bg); }
+#language-switcher button::after { content: ""; width: 22px; height: 22px; background-color: currentColor; mask: url("../assets/icons/translate.svg") center / contain no-repeat; -webkit-mask: url("../assets/icons/translate.svg") center / contain no-repeat; }

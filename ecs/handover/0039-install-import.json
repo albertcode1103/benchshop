@@ -1,0 +1,104 @@
+{
+  "generated_at": "2026-11-20T11:48:00+08:00",
+  "status": "not_completed_state_mismatch",
+  "reported_by_project_side": "2026-11-20T11:32+08:00: user reported install/import/staging complete; project side could not confirm.",
+  "actual_state_checked_at": "2026-11-20T11:47:29+08:00",
+  "host": {
+    "ssh_alias": "benchshop-root",
+    "instance_id_metadata": "iZbp1dg94h9byumxg3zldqZ",
+    "instance_id_from_project_side": "i-bp1dg94h9byumxg3zldq",
+    "instance_suffix_matches": true,
+    "hostname": "iZbp1dg94h9byumxg3zldqZ",
+    "region_zone_metadata": "HTTP 403 from 100.100.100.200; not available in this check",
+    "ssh_host_key_ed25519": "SHA256:+996TO1q2pMzTAS7gQQUEj+6PTYa63RRInDrzcuKx0Y",
+    "ssh_host_key_matches_project": true
+  },
+  "entry": {
+    "expected_candidate": {
+      "entry_sha256": "fc3c8b656724841887be004cf341a5c46241114518eae803eb5c9fb94e3c436a",
+      "helper_sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb"
+    },
+    "actual_installed": {
+      "entry_path": "/usr/local/bin/benchshop-release",
+      "entry_sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+      "entry_owner_mode": "root:root 0755",
+      "helper_path": "/usr/local/lib/benchshop/release_handover.py",
+      "helper_sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+      "helper_owner_mode": "root:root 0755"
+    },
+    "installed_candidate_match": false,
+    "backups": {
+      "directory": "/opt/benchshop-handover/verification/0039-entry-backups",
+      "directory_owner_mode": "root:root 0700",
+      "entry_backup": "benchshop-release.a65044ec.bak",
+      "entry_backup_sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+      "helper_backup": "release_handover.py.existing.bak",
+      "helper_backup_sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+      "file_mode": "0600 root:root"
+    }
+  },
+  "images": {
+    "expected": {
+      "0039_api": "benchshop-candidate:api-0039-nasr20261120b / sha256:269266bee24260884e9a6d97083f081da11599705d39fce93194e003fdb08a15",
+      "0039_web": "benchshop-candidate:web-0039-nasr20261120b / sha256:db3bcdfa0dd6384f401cf483e38193559bb5fb245d33856424c1c5174a04e8a4",
+      "0038_api": "benchshop-candidate:api-0038-nasr20261120b / sha256:c486c744aa43ebaf8e060c6891352b15c23653bc10dfd3b383f543c141716ac3",
+      "0038_web": "benchshop-candidate:web-0038-nasr20261120b / sha256:ecddebedb7e230aa2fbee5b9c0b853c4ca9a94a20e2590348fc226544e9416e8",
+      "tls": "benchshop-candidate:tls-0039-nasr20261120c / sha256:52df8f09204204e2dbd91b6c92e2c3e0e0dad6e0138c2a5515bda447a2fc3e14"
+    },
+    "actual_present_0039_0038_tags": [],
+    "actual_present_only": [
+      "benchshop-candidate:api-0038-20261116 / ec3647edc459",
+      "benchshop-candidate:web-0038-20261116 / 2062276f0ade"
+    ],
+    "new_import_receipts": [],
+    "existing_import_receipts": [
+      "20261117T103507637057Z-api.json",
+      "20261117T103636028796Z-web.json",
+      "20261112T071100Z-api.json",
+      "20261112T071120Z-web.json"
+    ],
+    "imported": false
+  },
+  "template_and_plan": {
+    "templates_directory": "/opt/benchshop-production/releases/templates",
+    "templates_directory_exists": false,
+    "0039_template_staged": false,
+    "current_compose_path": "/opt/benchshop-production/releases/compose.ecs.yml",
+    "current_compose_sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "latest_plan": "20261117T111539Z",
+    "new_0039_plan": false
+  },
+  "tls": {
+    "active_proxy_pass": {
+      "/": "http://web:8080",
+      "/api/": "http://api:8001"
+    },
+    "network": "benchshop-production_default",
+    "host_config_path": "/opt/benchshop-tls/default.conf",
+    "host_config_mode": "0644 root:root",
+    "host_config_sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+    "container_config_sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+    "loaded_current": true,
+    "certificate_permissions": {
+      "chain": "0600 root:root",
+      "key": "0600 root:root"
+    },
+    "certificate_expiry": "reported by project side as 2027-01-03; not independently re-opened in this check",
+    "public": {
+      "home": 200,
+      "admin": 200,
+      "ready": 200,
+      "wechat": 200,
+      "wechat_enabled": false
+    }
+  },
+  "difference_summary": [
+    "The reviewed 0039 entry/helper were NOT installed; actual hashes remain a65044ec/0862a058.",
+    "None of the four expected 0039/0038 NAS-rebuilt image tags are present; no new import receipts exist.",
+    "The 0039 template directory was not created and no 0039 plan was generated.",
+    "The host SSH fingerprint matches the project-side known fingerprint; the metadata instance ID uses the legacy iZ...Z format while the project side recorded i-bp1...; the suffix matches.",
+    "No write was performed by this verification; installation/import/staging did not persist on this host."
+  ],
+  "action": "paused; no install/import/staging/plan changes; awaiting user confirmation or correction of the host/operation record",
+  "scope": "read-only verification; no ECS service change, no TLS change, WeChat disabled"
+}

@@ -20,3 +20,6 @@ Dockerfile* text eol=lf
 *.xlsx filter=lfs diff=lfs merge=lfs -text
 *.ttf filter=lfs diff=lfs merge=lfs -text
 *.zip filter=lfs diff=lfs merge=lfs -text
+
+# Operations receipts and patch copies have recorded byte-level checksums.
+ecs/** -text

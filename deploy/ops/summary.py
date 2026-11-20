@@ -84,7 +84,7 @@ def refresh():
         lines.append("| " + local_date(record["at"]) + " | " + " | ".join(str(round(sample[k], 2)) + "%" if sample.get(k) is not None else "缺测" for k in ("cpu_pct_including_iowait", "memory_pct", "disk_pct")) + " | " + str(record.get("latest", {}).get("backup", {}).get("time", "缺测")) + " |")
     lines += ["", "## 近期事件", ""]
     lines.extend("- " + event["at"] + " " + event["key"] + " " + event["transition"] + " " + event["severity"] for event in events[-20:])
-    lines += ["", "## 运行安排与边界", "", "NAS每分钟采集、每5分钟服务检查、每小时图片抽测；完整备份每72小时，普通归档及运行日志保留30天。最后一份验证备份始终保护。",
+    lines += ["", "## 运行安排与边界", "", "NAS每分钟采集、每5分钟服务检查、每小时图片抽测；完整备份每48小时，普通归档及运行日志保留30天。最后一份验证备份始终保护。",
               "每日12点Codex巡检仅提醒新异常、升级或恢复；NAS采集独立运行，提醒依赖本机在线。",
               "原始记录：NAS私有备份目录logs/；本文件为摘要，日摘要是检查时点值，不是全天平均或峰值。",
               "私有配置仅保存恢复清单；正式恢复需人工确认。NAS图片测量不代表手机蜂窝验收。", ""]

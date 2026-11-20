@@ -69,6 +69,37 @@ def main():
     else:
         raise RuntimeError('HTTPS Web/API readiness timeout')
     assert b'<html' in request('/').lower()
+    # Release configuration is part of recovery: a successful API probe alone
+    # cannot detect an incomplete frontend bundle or an HTML fallback for images.
+    manifest_text = request('/js/image-manifest.js').decode()
+    manifest = json.loads(re.fullmatch(r'\s*window\.BenchShopStaticImages\s*=\s*(\{.*\})\s*;?\s*', manifest_text, re.S)[1])
+    static_count = 0
+    from PIL import Image
+    for entry in {item['url']: item for entries in manifest.values() for item in entries}.values():
+        with opener.open('https://restore.test' + entry['url'], timeout=20) as response:
+            assert response.headers.get_content_type() == 'image/webp'
+            assert 'max-age=31536000' in response.headers.get('Cache-Control', '')
+            assert 'immutable' in response.headers.get('Cache-Control', '')
+            assert response.headers.get('X-Content-Type-Options') == 'nosniff'
+            assert response.headers.get('X-Frame-Options') == 'SAMEORIGIN'
+            with Image.open(io.BytesIO(response.read())) as derivative:
+                assert derivative.format == 'WEBP' and derivative.width == entry['width']
+                derivative.load()
+        static_count += 1
+    for path in ('/', '/index.html', '/js/auth.js', '/js/cart.js'):
+        with opener.open('https://restore.test' + path, timeout=20) as response:
+            assert 'no-cache' in response.headers.get('Cache-Control', ''), path
+    with opener.open('https://restore.test/assets/fonts/harmonyos-sans/HarmonyOS_Sans.ttf', timeout=20) as response:
+        assert response.headers.get_content_type() == 'font/ttf'
+        assert 'max-age=604800' in response.headers.get('Cache-Control', '')
+    for path in ('/assets/image-variants/missing.webp', '/assets/image-variants/' + '0' * 64 + '-v2-160.webp',
+                 '/.env', '/deploy/.env', '/data/boten.db', '/backend/main.py', '/tb/private.xlsx'):
+        try:
+            request(path)
+        except urllib.error.HTTPError as error:
+            assert error.code == 404, path
+        else:
+            raise AssertionError('Private/missing resource returned success: ' + path)
     assert business_projection('/data/boten.db') == json.loads(Path('/drill/pre-migration.json').read_text()), 'Migration changed original business rows'
     # Migration is deliberately candidate entrypoint's real migration, never stamp.
     with sqlite3.connect('/data/boten.db') as db:
@@ -164,6 +195,7 @@ def main():
         assert db.execute('PRAGMA quick_check').fetchone()[0] == 'ok'
         assert not db.execute('PRAGMA foreign_key_check').fetchall()
     print(json.dumps({'https_ca_verified': True, 'web_api_proxy': True, 'revision': revision,
+        'static_variants_verified': static_count, 'static_cache_mime_and_404': True,
         'original_business_projection_preserved': True,
         'copied_sessions_removed': True, 'copied_accounts_disabled': True, 'synthetic_login': True,
         'quote_save_reopen_deliver_customer_view': True, 'zero_quantity_delete_requires_versions': True,

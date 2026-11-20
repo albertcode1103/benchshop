@@ -1,0 +1,124 @@
+{
+  "schema": 1,
+  "plan_id": "REPLACE_WITH_APPROVED_PLAN_ID",
+  "host": "benchshop.boten-diesel.com",
+  "window": {
+    "start": "REPLACE_WITH_APPROVED_START_WITH_OFFSET",
+    "end": "REPLACE_WITH_APPROVED_END_WITH_OFFSET"
+  },
+  "certificate_expires_at": "REPLACE_WITH_VERIFIED_CERTIFICATE_EXPIRY",
+  "previous_revision": "REPLACE_PREVIOUS_REVISION",
+  "revision": "REPLACE_CANDIDATE_REVISION",
+  "wechat_enabled": false,
+  "maintenance_marker": "REPLACE-MAINTENANCE-MARKER",
+  "executors": {
+    "application": [
+      "root"
+    ],
+    "tls": [
+      "root"
+    ]
+  },
+  "images": {
+    "previous": {
+      "api": "sha256:REPLACE_WITH_VERIFIED_RUNTIME_IMAGE_ID",
+      "web": "sha256:REPLACE_WITH_VERIFIED_RUNTIME_IMAGE_ID"
+    },
+    "candidate": {
+      "api": "sha256:REPLACE_WITH_VERIFIED_RUNTIME_IMAGE_ID",
+      "web": "sha256:REPLACE_WITH_VERIFIED_RUNTIME_IMAGE_ID"
+    }
+  },
+  "artifacts": {
+    "plan": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_PLAN_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "api_import": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_API_IMPORT_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "web_import": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_WEB_IMPORT_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "source_verification": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_SOURCE_VERIFICATION_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "compose": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_COMPOSE_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "web_nginx": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_WEB_NGINX_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "web_site": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_WEB_SITE_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "tls_maintenance": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_TLS_MAINTENANCE_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "tls_private": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_TLS_PRIVATE_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "tls_switch": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_TLS_SWITCH_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "tls_rollback": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_TLS_ROLLBACK_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "previous_compose": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_PREVIOUS_COMPOSE_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "previous_release_entry": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_PREVIOUS_RELEASE_ENTRY_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "release_entry": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_RELEASE_ENTRY_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "renewal_receipt": {
+      "path": "/opt/benchshop-production/releases/REPLACE_WITH_RENEWAL_RECEIPT_PATH",
+      "sha256": "REPLACE_WITH_VERIFIED_SHA256",
+      "owner": "root",
+      "mode": "0600"
+    }
+  }
+}

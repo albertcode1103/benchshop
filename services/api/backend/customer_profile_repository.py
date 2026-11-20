@@ -3,6 +3,7 @@
 import json
 import sqlite3
 import uuid
+from contextlib import nullcontext
 from typing import Any, Dict, Optional
 
 from .database import get_connection
@@ -64,10 +65,14 @@ def _write_history(db, profile_id: str, changed_by: str, event: str) -> None:
     )
 
 
-def create_customer_profile(*, created_by: str, display_name: Any, email: Any = "", phone: Any = "", address: Any = "", linked_user_id: Any = None) -> Dict[str, Any]:
+def create_customer_profile(*, created_by: str, display_name: Any, email: Any = "", phone: Any = "", address: Any = "", linked_user_id: Any = None, _db=None) -> Dict[str, Any]:
     profile_id = uuid.uuid4().hex
-    with get_connection() as db:
+    with (nullcontext(_db) if _db is not None else get_connection()) as db:
+        from .customer_ownership import check_customer_owner
+        if not db.in_transaction:
+            db.execute("BEGIN IMMEDIATE")
         values = _validate_profile(db, display_name, email, phone, address, linked_user_id)
+        check_customer_owner(db, values["linked_user_id"], created_by)
         _write_profile(db,
             """INSERT INTO customer_profiles
                (id, linked_user_id, display_name, email, phone, address, created_by, updated_by, owner_id)
@@ -85,16 +90,26 @@ def get_customer_profile(profile_id: str, *, viewer_id: Optional[str] = None, is
     return _decode(row)
 
 
-def list_customer_profiles(*, query: str = "", page: int = 1, page_size: int = 50, linked_user_id: Optional[str] = None, viewer_id: Optional[str] = None, is_admin: bool = False) -> Dict[str, Any]:
+def list_customer_profiles(*, query: str = "", page: int = 1, page_size: int = 50, linked_user_id: Optional[str] = None,
+                           viewer_id: Optional[str] = None, is_admin: bool = False, mine: bool = False,
+                           source: str = "mine", ownership: str = "all") -> Dict[str, Any]:
     clean_query = _text(query, 200).casefold()
-    clauses = []
+    clauses = ["archived_at IS NULL"]
     parameters = []
     if linked_user_id is not None:
         clauses.append("linked_user_id = ?")
         parameters.append(linked_user_id)
-    if viewer_id is not None and not is_admin:
+    if viewer_id is not None and (not is_admin or mine):
         clauses.append("owner_id = ?")
         parameters.append(viewer_id)
+    claimed_profile = "EXISTS (SELECT 1 FROM customer_claims c WHERE c.profile_id = customer_profiles.id)"
+    if source == "created":
+        clauses.extend(["created_by = ?", f"NOT {claimed_profile}"])
+        parameters.append(viewer_id)
+    if source == "claimed" or ownership == "claimed":
+        clauses.append(claimed_profile)
+    if ownership == "unclaimed":
+        clauses.append(f"NOT {claimed_profile}")
     if clean_query:
         pattern = "%{}%".format(clean_query)
         clauses.append("(lower(display_name) LIKE ? OR lower(email) LIKE ? OR phone LIKE ?)")
@@ -120,10 +135,17 @@ def update_customer_profile(profile_id: str, *, updated_by: str, display_name: A
     if expected_version is None:
         raise ValueError("Customer profile version required")
     with get_connection() as db:
-        existing = db.execute("SELECT id FROM customer_profiles WHERE id = ?{}".format("" if is_admin else " AND owner_id = ?"), (profile_id,) if is_admin else (profile_id, updated_by)).fetchone()
+        from .customer_ownership import check_customer_owner, customer_claim
+        db.execute("BEGIN IMMEDIATE")
+        existing = db.execute("SELECT * FROM customer_profiles WHERE id = ? AND archived_at IS NULL{}".format("" if is_admin else " AND owner_id = ?"), (profile_id,) if is_admin else (profile_id, updated_by)).fetchone()
         if existing is None:
             raise ValueError("Customer profile not found")
         values = _validate_profile(db, display_name, email, phone, address, linked_user_id)
+        if values["linked_user_id"] != existing["linked_user_id"]:
+            claim = customer_claim(db, existing["linked_user_id"])
+            if claim and claim["profile_id"] == profile_id:
+                raise AccountError("CUSTOMER_TRANSFER_REQUIRED", status_code=409)
+            check_customer_owner(db, values["linked_user_id"], existing["owner_id"], is_admin)
         cursor = _write_profile(db,
             """UPDATE customer_profiles
                SET linked_user_id = ?, display_name = ?, email = ?, phone = ?, address = ?, updated_by = ?,

@@ -1,0 +1,40 @@
+{
+  "generated_at": "2026-11-20T12:48:00+08:00",
+  "status": "candidate_not_installed",
+  "purpose": "Candidate apply extension for template-bound 0039 plans; project review and separate installation authorization are required.",
+  "candidate": {
+    "entry_path": "D:/Project/benchshop/ecs/requirements/2026-11-20-apply-extension/benchshop-release",
+    "entry_sha256": "ce3cd990594ffeba8e4626d6367d3f56ba02db30d3472625dec9492e78d88cd4",
+    "helper_path": "D:/Project/benchshop/ecs/requirements/2026-11-20-apply-extension/release_handover.py",
+    "helper_sha256": "044ade50ee3da2f06bbf526b9d63b5b68a0e8bf1660f5712b44875a426a82dca",
+    "entry_patch_sha256": "c3bc1594d27d9644dd02b5de443abc4914bd15d3d28217410aabcd262918b97e",
+    "helper_patch_sha256": "df4b1c74fce5620d26133c4bf8d501a2c5ff21304b90c1031f2af06bd279f891",
+    "readme_sha256": "994902494f4bd2e792caa938072dbd59834f13fabd62354e0b601bc352fb4301"
+  },
+  "baseline_installed": {
+    "entry_path": "/usr/local/bin/benchshop-release",
+    "entry_sha256": "fe37833050b1af05122a4d49e3c4e91c6e90c716a620d154f3d5677752123a01",
+    "helper_path": "/usr/local/lib/benchshop/release_handover.py",
+    "helper_sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb"
+  },
+  "behavior": {
+    "apply": "uses plan.compose_ecs_path; only active 0038 compose or a protected releases/templates/ path",
+    "helper_apply_gate": "accepts the plan template path and verifies it plus the 0038 previous baseline path/digest",
+    "active_compose_unchanged": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "candidate_compose": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34"
+  },
+  "tests": {
+    "entry_bash_n": "passed",
+    "entry_regression": "12 PASS (test_entry.py)",
+    "helper_compile": "passed",
+    "helper_suite": "59 passed (test_release_handover.py)",
+    "full_ecs_apply": "not executed; needs project import/plan/maintenance authorization"
+  },
+  "current_state": {
+    "plan": "20261120T043125Z registered and read-only verified; current ECS still previous 0038",
+    "production": "0038 healthy; WeChat disabled",
+    "tls": "candidate not imported",
+    "installed_candidate": false
+  },
+  "next": "Project review; then user-authorized installation of entry ce3cd990 and helper 044ade50, followed by a maintenance-window apply authorization."
+}

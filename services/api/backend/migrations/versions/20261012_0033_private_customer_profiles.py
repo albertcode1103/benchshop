@@ -20,7 +20,10 @@ def _check_private_schema(connection):
     definition = connection.exec_driver_sql(
         "SELECT sql FROM sqlite_master WHERE type='index' AND name='idx_customer_profiles_owner_account'"
     ).fetchone()
-    predicate_ok = bool(definition and "".join(definition[0].lower().split()).endswith("wherelinked_user_idisnotnull"))
+    predicates = ["wherelinked_user_idisnotnull"]
+    if "archived_at" in _columns(connection, "customer_profiles"):
+        predicates.append("wherelinked_user_idisnotnullandarchived_atisnull")
+    predicate_ok = bool(definition and "".join(definition[0].lower().split()).endswith(tuple(predicates)))
     if not scoped or not scoped[2] or not scoped[4] or columns != ["owner_id", "linked_user_id"] or not predicate_ok:
         raise RuntimeError("Unrecognized private customer profile schema")
     for index in indexes:

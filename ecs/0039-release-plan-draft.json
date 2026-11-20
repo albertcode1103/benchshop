@@ -1,0 +1,252 @@
+{
+  "schema": "benchshop-isolated-release-review/v1",
+  "prepared_at": "2026-11-20T10:53:28+08:00",
+  "revision": "20261118_0039",
+  "status": "isolated_passed_pending_ecs_approval_and_import",
+  "executable": false,
+  "build": {
+    "independent_host": false,
+    "environment": "NAS shared host",
+    "approval_scope": "this run only",
+    "builder": "shared NAS Docker 28.5.2, legacy local-base transport",
+    "fallback_transport": "cached verified base images and signed Alpine APKs pinned by SHA-256",
+    "tls_config_mode": "0644",
+    "source_inputs_sha256": {
+      "0039": "65635b4e6eafdde8acc4a6a63278981c6b6969b5435b39bda8094a5782ee0015",
+      "0039_security_overlay": "c13d5184f527a65f69b523a2c0dd4901c7cb2e06b9d554a7d6c2864095aedffd",
+      "0038_rollback": "c71a5dddca89a50a5bacd51f1e1f3d6cff60cb1764a766649276a30ef4446d8e"
+    }
+  },
+  "previous_live_baseline": {
+    "plan": "20261117T111539Z",
+    "revision": "20261115_0038",
+    "compose_sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "api_image_id": "sha256:ec3647edc459414343bc802bc30398d0593fe156ef61ab9504779f0665b84f02",
+    "web_image_id": "sha256:2062276f0ade48f278289163ebbb322e48cc068019ada2fa33a636d476605cd9",
+    "source": "previous verified ECS handover and readonly baseline"
+  },
+  "candidate": {
+    "compose_sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+    "web_mounts_sha256": {
+      "nginx.conf": "849f3634cd7b33cbf8dcc0527cff5bc7a9e9a95f30ded26e6f0e372ab3e61554",
+      "site.conf": "00fa4f2b4c778003de4363abc5036796410cac969f5c2b3fb9ab2769204744a9"
+    },
+    "api": {
+      "tag": "benchshop-candidate:api-0039-nasr20261120b",
+      "isolation_tag": "benchshop-review:api-0039-r20261120b",
+      "platform": "linux/amd64",
+      "docker_image_id": "sha256:269266bee24260884e9a6d97083f081da11599705d39fce93194e003fdb08a15",
+      "oci_archive_manifest": "sha256:710d726e1f36570b67910b2df1c68cfba01ab42b753d035e0f6386edc90f8110",
+      "archive_static_verification": "passed",
+      "archive": "artifacts/api-0039-nasr20261120b.tar.gz",
+      "archive_bytes": 188910069,
+      "archive_sha256": "34f16d7d2ada4308a89a3c3247fd74f180e23eb8459d6e9962465015c7028efe",
+      "scan": "scan/api-0039.json",
+      "scan_sha256": "41a5ab1d05ed0cc7bab11a60cec61dc8d4fafce8f23ea697e243cbbadc78cf03",
+      "scan_targets": [
+        "alpine",
+        "python-pkg"
+      ],
+      "vulnerabilities": {}
+    },
+    "web": {
+      "tag": "benchshop-candidate:web-0039-nasr20261120b",
+      "isolation_tag": "benchshop-review:web-0039-r20261120b",
+      "platform": "linux/amd64",
+      "docker_image_id": "sha256:db3bcdfa0dd6384f401cf483e38193559bb5fb245d33856424c1c5174a04e8a4",
+      "oci_archive_manifest": "sha256:698244c1e5a4f29cc1d363ed08ad7c353b57c205a60f048e0a25a2df0d09a46e",
+      "archive_static_verification": "passed",
+      "archive": "artifacts/web-0039-nasr20261120b.tar.gz",
+      "archive_bytes": 256606029,
+      "archive_sha256": "90523aea07d31e5da28ce4beccdf87da0f4939f32359f899145c219067c9a0e3",
+      "scan": "scan/web-0039.json",
+      "scan_sha256": "d149109e5a051796de0f43026a73879deb09731c493f69aa0cfcc10591092c72",
+      "scan_targets": [
+        "alpine"
+      ],
+      "vulnerabilities": {}
+    }
+  },
+  "rollback": {
+    "kind": "full_stack",
+    "revision": "20261115_0038",
+    "compose_sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "web_mounts_sha256": {
+      "nginx.conf": "849f3634cd7b33cbf8dcc0527cff5bc7a9e9a95f30ded26e6f0e372ab3e61554",
+      "site.conf": "00fa4f2b4c778003de4363abc5036796410cac969f5c2b3fb9ab2769204744a9"
+    },
+    "api": {
+      "tag": "benchshop-candidate:api-0038-nasr20261120b",
+      "isolation_tag": "benchshop-review:api-0038-r20261120b",
+      "platform": "linux/amd64",
+      "docker_image_id": "sha256:c486c744aa43ebaf8e060c6891352b15c23653bc10dfd3b383f543c141716ac3",
+      "oci_archive_manifest": "sha256:687674e683f5f7cc59c3fa1561f432760284bed7ef51e1e6ab9cfddac475934a",
+      "archive_static_verification": "passed",
+      "archive": "artifacts/api-0038-nasr20261120b.tar.gz",
+      "archive_bytes": 188896151,
+      "archive_sha256": "c48e2defb025d03239a706a1b91712dd6db442e988a39e106e5c49b169d4c3ec",
+      "scan": "scan/api-0038.json",
+      "scan_sha256": "bad5acf8d0726ae223d2d46763b56a57690ce94a047c4881d4d62a664761072b",
+      "scan_targets": [
+        "alpine",
+        "python-pkg"
+      ],
+      "vulnerabilities": {}
+    },
+    "web": {
+      "tag": "benchshop-candidate:web-0038-nasr20261120b",
+      "isolation_tag": "benchshop-review:web-0038-r20261120b",
+      "platform": "linux/amd64",
+      "docker_image_id": "sha256:ecddebedb7e230aa2fbee5b9c0b853c4ca9a94a20e2590348fc226544e9416e8",
+      "oci_archive_manifest": "sha256:f38089b89d19c6762f5e34807ab1f108ddc2d990bf5e7d4b3c486f02ad20c924",
+      "archive_static_verification": "passed",
+      "archive": "artifacts/web-0038-nasr20261120b.tar.gz",
+      "archive_bytes": 256554650,
+      "archive_sha256": "0fbdfc6eaebe4ded82c3e8a7009b231faa9945af3e94dfbb55b6e08748431206",
+      "scan": "scan/web-0038.json",
+      "scan_sha256": "530402345eee5ca21f1ba6a2f25f7670bea116e81687233da9e971bb73f76557",
+      "scan_targets": [
+        "alpine"
+      ],
+      "vulnerabilities": {}
+    },
+    "maintenance_window_final_backup_receipt": null
+  },
+  "tls": {
+    "config_sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+    "web_upstream": "web:8080",
+    "api_upstream": "api:8001",
+    "image": {
+      "tag": "benchshop-candidate:tls-0039-nasr20261120c",
+      "isolation_tag": "benchshop-review:tls-0039-r20261120c",
+      "platform": "linux/amd64",
+      "docker_image_id": "sha256:52df8f09204204e2dbd91b6c92e2c3e0e0dad6e0138c2a5515bda447a2fc3e14",
+      "oci_archive_manifest": "sha256:8cfe98c84ba454200af26cf1912b1435be936d9944d47c3246c5da848a5c8af7",
+      "archive_static_verification": "passed",
+      "archive": "artifacts/tls-0039-nasr20261120c.tar.gz",
+      "archive_bytes": 32900540,
+      "archive_sha256": "a756ad7757cebd632c1ef48349b2e89c4578a371c741716997ccd194c07690b9",
+      "scan": "scan/tls-0039.json",
+      "scan_sha256": "ac2c89004aa0d8368aa14ff613f174a22ab44f24882455088152ddcf5e2e590e",
+      "scan_targets": [
+        "alpine"
+      ],
+      "vulnerabilities": {}
+    },
+    "verification": "isolated_synthetic_certificate",
+    "production_certificate_dns_edge_receipt": null
+  },
+  "entry": {
+    "review_package_sha256": "bef65135bd3c596f891cc99f99c693cb57e109bf6661f29f049e832364bd3327",
+    "entry_sha256": "fc3c8b656724841887be004cf341a5c46241114518eae803eb5c9fb94e3c436a",
+    "helper_sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb",
+    "installed_receipt": null
+  },
+  "verification": {
+    "evidence_root_on_nas": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-shared-review-20261120a",
+    "artifact_receipt_sha256": "b6abcf33a20619a08726dce17584be05c1b4c722be31c12182bd41032b72f1cc",
+    "joint_receipt_sha256": "dbda11523465f3474eaab380e146030a02ca99cc2c62e48f5bd49602e75c1e42",
+    "joint_receipt": {
+      "independent_host": false,
+      "published_ports": [],
+      "snapshot": "20261119T145519448954Z",
+      "snapshot_sha256": "17e134fa3085d7156a7ff0e67dab8fb792761486d90aca658294f0536c52af82",
+      "images": {
+        "0039-api": "sha256:269266bee24260884e9a6d97083f081da11599705d39fce93194e003fdb08a15",
+        "0039-web": "sha256:db3bcdfa0dd6384f401cf483e38193559bb5fb245d33856424c1c5174a04e8a4",
+        "0039-tls": "sha256:52df8f09204204e2dbd91b6c92e2c3e0e0dad6e0138c2a5515bda447a2fc3e14",
+        "0038-api": "sha256:c486c744aa43ebaf8e060c6891352b15c23653bc10dfd3b383f543c141716ac3",
+        "0038-web": "sha256:ecddebedb7e230aa2fbee5b9c0b853c4ca9a94a20e2590348fc226544e9416e8"
+      },
+      "tls_config_sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+      "baseline": {
+        "home": 200,
+        "admin": 200,
+        "readiness": 200,
+        "redirect": 301,
+        "wechat": false,
+        "home_sha256": "e4da9fc02808b619fed3868024b45af0073581da2628da9d4fc5421314db470c",
+        "admin_sha256": "0d274e67db167c2ea7e1157872b7e56d9e6e5a556cea9a7cf4cae08b4012f2bb",
+        "webp_assets_verified": 440
+      },
+      "candidate": {
+        "home": 200,
+        "admin": 200,
+        "readiness": 200,
+        "redirect": 301,
+        "wechat": false,
+        "home_sha256": "cee66c2eecb3292375d80fb600bf6984977d455781c105c336ce84d8c3e528c1",
+        "admin_sha256": "9ae5424054a697050a4c1c7b56359e028fed08c446321508f1d1b6b49d743285",
+        "webp_assets_verified": 440,
+        "customer_pdf": {
+          "zh": 54716,
+          "en": 45308
+        },
+        "pagination": {
+          "zh": 6,
+          "en": 6
+        },
+        "inquiry_replay": true,
+        "changed_payload_conflict": true,
+        "quote_recipient_matches_login": true,
+        "manual_tool_price_saved_and_reopened": true,
+        "draft_and_received_total": 2500.0
+      },
+      "rollback": {
+        "home": 200,
+        "admin": 200,
+        "readiness": 200,
+        "redirect": 301,
+        "wechat": false,
+        "home_sha256": "e4da9fc02808b619fed3868024b45af0073581da2628da9d4fc5421314db470c",
+        "admin_sha256": "0d274e67db167c2ea7e1157872b7e56d9e6e5a556cea9a7cf4cae08b4012f2bb",
+        "webp_assets_verified": 440
+      },
+      "old_revision": "20261115_0038",
+      "candidate_revision": "20261118_0039",
+      "rollback_revision": "20261115_0038",
+      "preserved_tables": 40,
+      "restored_uploads": 804,
+      "startup_backup_verified": true,
+      "status": "passed"
+    },
+    "nas_8080": {
+      "unchanged": true,
+      "final_http": {
+        "/": 200,
+        "/api/v1/ready": 200
+      },
+      "observations": 50,
+      "first_observation": "2026-11-20T10:34:38+08:00",
+      "last_observation": "2026-11-20T10:47:34+08:00",
+      "isolated_containers_remaining": 0,
+      "isolated_networks_remaining": 0,
+      "web_configs_sha256": {
+        "0038": {
+          "nginx.conf": "849f3634cd7b33cbf8dcc0527cff5bc7a9e9a95f30ded26e6f0e372ab3e61554",
+          "site.conf": "00fa4f2b4c778003de4363abc5036796410cac969f5c2b3fb9ab2769204744a9"
+        },
+        "0039": {
+          "nginx.conf": "849f3634cd7b33cbf8dcc0527cff5bc7a9e9a95f30ded26e6f0e372ab3e61554",
+          "site.conf": "00fa4f2b4c778003de4363abc5036796410cac969f5c2b3fb9ab2769204744a9"
+        }
+      }
+    },
+    "trivy_version": "Version: 0.76.2",
+    "trivy_database": {
+      "Version": 2,
+      "NextUpdate": "2026-11-20T13:02:29.533007307Z",
+      "UpdatedAt": "2026-11-19T13:02:29.533007734Z",
+      "DownloadedAt": "2026-11-19T15:53:39.044000591Z"
+    },
+    "trivy_database_sha256": "923c9ac4d894e62da8020926c64e7bbff80f2562944708ac6804388eb1debec9"
+  },
+  "pending_ecs": [
+    "approval for installation and imports",
+    "approved application and rollback import receipts",
+    "TLS insertion approval and protected verification of production certificate and actual routing",
+    "refresh vulnerability database and recheck exact identities if the scan is stale",
+    "ECS native protected plan, final drained write-free backup and maintenance window authorization"
+  ],
+  "wechat_enabled": false
+}

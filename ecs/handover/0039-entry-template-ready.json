@@ -1,0 +1,117 @@
+{
+  "generated_at": "2026-11-20T12:15:00+08:00",
+  "status": "entry_template_plan_binding_ready_apply_restricted",
+  "scope": "Install reviewed 0039 entry/helper, stage frozen 0039 Compose at a protected independent path; no candidate start, import, stop-write, migration or TLS change.",
+  "host": {
+    "ssh_alias": "benchshop-root",
+    "instance_id_metadata": "iZbp1dg94h9byumxg3zldqZ",
+    "instance_id_project_side": "i-bp1dg94h9byumxg3zldq",
+    "instance_suffix_matches": true,
+    "hostname": "iZbp1dg94h9byumxg3zldqZ",
+    "ssh_host_key_ed25519": "SHA256:+996TO1q2pMzTAS7gQQUEj+6PTYa63RRInDrzcuKx0Y",
+    "ssh_host_key_matches_project": true,
+    "region_zone_metadata": "HTTP 403 from 100.100.100.200; not available",
+    "operation_time": "2026-11-20T12:05:15+08:00",
+    "authorization": "current user directly confirmed install of fc3c8b65.../509f3d05... and 0039 template staging; no import/candidate start/stop-write/migration/TLS change"
+  },
+  "backups": {
+    "directory": "/opt/benchshop-handover/verification/0039-entry-backups",
+    "directory_owner_mode": "root:root 0700",
+    "entry": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.a65044ec.bak",
+      "sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+      "owner_mode": "root:root 0600"
+    },
+    "helper": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/release_handover.py.existing.bak",
+      "sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+      "owner_mode": "root:root 0600"
+    },
+    "reviewed_entry": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.fc3c8b65.bak",
+      "sha256": "fc3c8b656724841887be004cf341a5c46241114518eae803eb5c9fb94e3c436a",
+      "owner_mode": "root:root 0600"
+    }
+  },
+  "installed": {
+    "entry": {
+      "path": "/usr/local/bin/benchshop-release",
+      "sha256": "fe37833050b1af05122a4d49e3c4e91c6e90c716a620d154f3d5677752123a01",
+      "owner_mode": "root:root 0755",
+      "project_account_can_write": false
+    },
+    "helper": {
+      "path": "/usr/local/lib/benchshop/release_handover.py",
+      "sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb",
+      "owner_mode": "root:root 0755",
+      "project_account_can_write": false
+    },
+    "help_check": "passed"
+  },
+  "template": {
+    "path": "/opt/benchshop-production/releases/templates/compose.ecs.0039.yml",
+    "sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+    "owner_mode": "root:root 0600",
+    "directory": "/opt/benchshop-production/releases/templates",
+    "directory_owner_mode": "root:root 0700",
+    "project_account_can_write": false
+  },
+  "active_0038_compose": {
+    "path": "/opt/benchshop-production/releases/compose.ecs.yml",
+    "sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "owner_mode": "root:root 0600",
+    "unchanged": true
+  },
+  "plan_binding": {
+    "status": "ready_for_plan_registration",
+    "entry_command": "sudo -n /usr/local/bin/benchshop-release plan <manifest> --compose-template /opt/benchshop-production/releases/templates/compose.ecs.0039.yml",
+    "verify_command": "sudo -n /usr/local/bin/benchshop-release verify <plan-id>",
+    "fields": [
+      "compose_ecs_path",
+      "compose_ecs_sha256",
+      "previous_compose_ecs_path",
+      "previous_compose_ecs_sha256"
+    ],
+    "apply_guard": "template-bound plans are refused with exit 12 until a separate reviewed apply extension is installed",
+    "template_path": "/opt/benchshop-production/releases/templates/compose.ecs.0039.yml",
+    "template_sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+    "plan_generated": false
+  },
+  "images": {
+    "imported": false,
+    "handoff": "Project side will transfer/validate the four API/Web archives and import via the existing benchshop-image-import entry."
+  },
+  "tls": {
+    "changed": false,
+    "status": "independent TLS candidate remains pending; current TLS container/config unchanged",
+    "active_config_sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f"
+  },
+  "production": {
+    "api_health": "healthy",
+    "readiness": "OK",
+    "db_revision": "20261115_0038",
+    "compose_sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "public_home": 200,
+    "public_admin": 200,
+    "public_ready": 200,
+    "wechat_enabled": false,
+    "verify_0038": {
+      "source_evidence": true,
+      "compose_match": true,
+      "rc": 0
+    }
+  },
+  "pending": [
+    "Project-side import of four API/Web archives",
+    "Project-side 0039 plan registration with --compose-template",
+    "Separate reviewed apply extension",
+    "Independent TLS archive import",
+    "Maintenance window/final backup/six-stage authorization"
+  ],
+  "tests": {
+    "bash_n": "passed",
+    "entry_regression": "12 PASS (test_entry.py)",
+    "existing_0038_plan_verify": "source_evidence=True, compose_match=True, rc=0",
+    "full_template_plan": "not executed; requires imported candidate images and project-side plan registration"
+  }
+}

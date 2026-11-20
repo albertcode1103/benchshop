@@ -1,16 +1,19 @@
 # Docker / NAS 部署指南
 
+> NAS 运维现行约定（2026-11-01）：ECS 为唯一正式源；NAS 每日 04:00 汇总持续采集与过去 24 小时问题，完整业务备份每 48 小时。8080 为可写模拟调试入口，内网访问及用户已配置的 Lucky 外网映射保留，可使用最新已核验备份的独立副本。现有调试数据不随自动备份被覆盖；刷新时先保留调试现场并隔离真实会话/账号和公开分享。详情见[执行规则](../docs/project-execution-rules.md)“NAS 三项固定职责”。下文旧 NAS“正式”表述为历史上下文，不覆盖现行分工。
+
+
 2026-10-23：源码已迁移为 `apps/web` + `services/api` monorepo；以下历史示例中的旧扁平路径仅代表当时状态，实际以仓库根目录和 `deploy/` 当前文件为准。
 
 当前执行约定以 [项目执行规则](../docs/project-execution-rules.md) 为准；以下历史路径示例必须与实际目标核对。
 
 ## 2026-09-17 工作台与目录待部署交接
 
-本轮涉及用户端目录备注过滤、报价每次保存留存快照及历史详情接口，以及工作台备注、询价布局和历史预览/应用界面。复用现有表，无本轮新增迁移；先更新兼容 API，再发布前端。8082 连接 NAS 旧 API 时，前端可更新但接口过滤与完整历史功能不会自动生效。功能范围、既有测试证据及发布后检查见 [本轮汇总](../docs/2026-09-17-workbench-update.md)。未记录本轮 NAS 部署完成，发布前仍需确认完整候选差异并遵守下方门禁。
+本轮涉及用户端目录备注过滤、报价每次保存留存快照及历史详情接口，以及工作台备注、询价布局和历史预览/应用界面。复用现有表，无本轮新增迁移；先更新兼容 API，再发布前端。8082 连接 NAS 旧 API 时，前端可更新但接口过滤与完整历史功能不会自动生效。功能范围、既有测试证据及发布后检查见 [本轮汇总](../docs/archive/2026-09/2026-09-17-workbench-update.md)。未记录本轮 NAS 部署完成，发布前仍需确认完整候选差异并遵守下方门禁。
 
 ## 2026-09-14 分享与 PDF 待部署交接
 
-本批由用户单独部署，当前未记录部署或 NAS 验收完成。涉及 Web 备注行与导出入口、API 分享列表 `note` 响应扩展，以及三类 PDF 的备注模块和双行时间页脚；无本批新增迁移或依赖。仅更新前端不能启用 NAS 新 PDF 排版。文件范围、兼容行为、测试证据和部署后检查见 [分享与 PDF 更新记录](../docs/2026-09-14-share-pdf-update.md)。实际发布仍须比较目标基线，确认是否包含其他尚未发布的变化。
+本批由用户单独部署，当前未记录部署或 NAS 验收完成。涉及 Web 备注行与导出入口、API 分享列表 `note` 响应扩展，以及三类 PDF 的备注模块和双行时间页脚；无本批新增迁移或依赖。仅更新前端不能启用 NAS 新 PDF 排版。文件范围、兼容行为、测试证据和部署后检查见 [分享与 PDF 更新记录](../docs/archive/2026-09/2026-09-14-share-pdf-update.md)。实际发布仍须比较目标基线，确认是否包含其他尚未发布的变化。
 
 ## 2026-09-13 正式数据与发布门禁（优先执行）
 
@@ -277,11 +280,101 @@ docker compose exec api python -m backend.cleanup
 
 ```sh
 docker compose down
-docker compose run --rm --entrypoint python api -m backend.database_maintenance restore /data/backups/<备份文件名> --confirm RESTORE
+docker compose run --rm --entrypoint python api -m backend.database_maintenance restore /data/backups/<备份文件名> --confirm RESTORE --safety-dir /data/backups/pre-restore
 docker compose up -d
 ```
 
 恢复前，维护脚本会额外保存当前数据库；恢复后使用 `database_maintenance check` 验证。
+
+全新部署请先创建配置中指定的数据目录并授予 API 运行账号写入权限。确认用于首次初始化后，可显式执行 `docker compose run --rm --entrypoint python api -m backend.database_upgrade --initialize`。日常启动要求目标目录已有可验证的 BenchShop 数据库。
+
+## NAS 加密备份恢复
+
+2026-11-09 用户选择将 ECS 备份认证加密后放入指定的 NAS 外置盘；实现及自动任务是否切换，以 `docs/CHANGELOG.md` 最新记录为准。归档使用 `BENCHSHOP-AES256GCM-1` 格式，依赖 Python `cryptography`；恢复密钥是 32 字节二进制文件，NAS 私有目录和维护电脑私有 `.ssh` 各保存一份。不要将密钥、明文备份或客户数据放入 Git、聊天、外置目标盘或公开共享。
+
+在可信 Linux 环境中，先建立仅当前用户可访问的私有恢复目录，并从受控位置取回密钥和 `encrypted_archive.py`；以下命令中的路径必须按实际情况替换：
+
+```sh
+umask 077
+mkdir -m 700 /private/path/benchshop-recovery
+python3 encrypted_archive.py decrypt '/path/to/backup.tar.gz.aesgcm' \
+  /private/path/benchshop-recovery/backup.tar.gz --key-file /private/path/backup-recovery.key
+```
+
+解密时会校验认证标签；密钥错误、文件受损或目标已存在时命令失败，不能将残缺输出当作备份。之后使用项目现有恢复校验工具在隔离目录检查清单、数据库完整性和上传引用；先进行不联网的模拟，不得把恢复副本直接覆盖 ECS。恢复密钥丢失将无法解密，独立密钥副本应随设备更换迁移并定期验证。
+
+## 一次性交接包、阶段回执与发布前预检
+
+本机实现对应 REQ-2026-002。源码为 `deploy/ops/release_handover.py`，现有受控入口的增量补丁为 `deploy/ops/benchshop-release-handover.patch`。它们仅核验和登记发布证据，服务切换继续调用现有发布入口，TLS 操作由权限管理方执行。
+
+### 一次性交接
+
+以 `deploy/ops/release-handover.example.json` 填写当次完整清单。模板含占位值，填写完成并验证后才能打包。使用实际计划编号、新旧运行态镜像 ID、迁移版本、主机名、维护标记、带时区的窗口和证书有效期。所有时间均需明确时区，微信字段固定为 false。
+
+清单同时登记 15 份受保护文件的绝对路径、SHA-256、root 属主和模式，涵盖正式计划、两张镜像导入回执、镜像来源等价证明、Compose、两个 Web 配置、维护/私有验收/正式回源/回退 TLS 配置、旧 Compose、旧发布入口、当前发布入口和续期回执。实际名称以模板为准。候选文件调整后重新生成交接包及其摘要。
+
+```powershell
+python deploy/ops/release_handover.py pack manifest.json output/next-release-handover
+python deploy/ops/release_handover.py status output/next-release-handover --sha256 VERIFIED_BUNDLE_SHA256
+```
+
+交接目录包含规范化的 `handover.json` 和空 `ledger.json`。pack 输出的 SHA-256 为规范化交接文件的实际字节摘要。把该摘要经可信交接渠道交给权限管理方；其在受保护的 `anchor.json` 中登记 `{"bundle_sha256":"..."}`。摘要用于绑定内容，正式可信性来自 root 控制的目录和入口权限。
+
+### 复用现有入口
+
+补丁安装后，以下子命令通过现有 `benchshop-release` 调用。check 一次报告当前阶段全部失败项，非零退出表示未通过。record 要求显式确认，只在校验成功后写回执。status 输出已完成阶段和下一步。
+
+```sh
+sudo -n /usr/local/bin/benchshop-release handover check PLAN_ID preflight
+sudo -n /usr/local/bin/benchshop-release handover record PLAN_ID preflight --confirm
+sudo -n /usr/local/bin/benchshop-release handover status PLAN_ID
+```
+
+此子命令固定读取 `/opt/benchshop-handover/PLAN_ID/`。自动采集复用 `benchshop-release verify`、`benchshop-ctl db-info/ps` 和 `benchshop-readonly`，同时读取已登记文件的摘要与权限、访问公网及应用回环的只读接口。任何缺失证据均保留失败项；维护期间回环停止会导致部分采集失败，阶段校验只要求该阶段适用的观测。
+
+阶段依次为 preflight、maintenance、backup、stack_ready、tls_ready、published。各阶段都检查计划、镜像、迁移版本、文件和 TLS 摘要。maintenance 要求两个旧容器停止及停写/排空凭证，backup 要求停写之后的 NAS/ECS 最终备份均校验并确认，stack_ready 要求回环应用就绪，tls_ready 要求维护期间的容器内私有 HTTPS 凭证，published 要求公网恢复、Web 回源 8080、API 回源 8001 和微信关闭。
+
+每份回执包含计划及交接包摘要、前序摘要、实际执行账号、时间和证据。写入使用独占锁与原子替换，并保留既有只读访问模式。重复登记当前已完成阶段返回原回执；重新检查现场状态使用 check 或重新采集。更改窗口或候选应建立新的交接版本及计划，不能改写已有回执链。崩溃留下锁时，由权限管理方确认原进程结束并保留现场后处理锁。
+
+### 权限管理方补充的证据
+
+受保护的 `supplements/STAGE.json` 只接收停写、排空、停止时间、NAS/ECS 备份回执和私有 HTTPS 验收结果，禁止覆盖自动采集的配置、镜像及公网观测。
+
+- maintenance 文件提供 `writers_paused=true`、`requests_drained=true` 和本次 `stopped_at`。
+- backup 文件提供仍有效的停写/排空确认，以及 `nas_backup`、`ecs_backup`。前者取实际 NAS `*.verified.json`，后者取现有 `benchshop-ctl backup-verify ID` 输出。本次快照须晚于 maintenance 回执的停止时刻，临时旧 API 在最终核验前再次停止。
+- tls_ready 文件提供 `private_https` 对象，字段为 `plan_id`、`bundle_sha256`、`observed_at`、`location="tls-container-loopback"`、`verified_certificate=true`、`homepage=200`、`api_ready=200`。由 TLS 执行方在 TLS 容器内完成证书校验及两路探测后登记。
+
+现场观测和私有验收凭证有效期为五分钟，最后备份的快照时间另按停写边界检查。回执校验保留当时证据的有效性，status 可在窗口结束后查询历史。执行账号由操作系统取得，正式通过 sudo 入口登记时为 root，调用方另由现有 wrapper 审计记录；这些字段不提供应用/TLS 人员的独立密码学签名。
+
+### 下次受控发布如何使用阶段回执
+
+发布前由应用和 TLS 执行方共用同一计划编号、交接包摘要和窗口。应用执行方负责受控应用切换，TLS 执行方负责维护、私有验收、正式回源和授权范围内的全栈回退，NAS 备份执行方负责停写后的最终快照。权限管理方将需双方读取的脱敏结果放在受保护交接位置，双方以 `handover status PLAN_ID` 查询进度。
+
+| 回执 | 登记前的动作与证据 | 回执通过后放行 |
+| --- | --- | --- |
+| `preflight` | 冻结新旧镜像、正式计划及配置，核对备份和回退材料、证书、维护响应和运行态采集所需的入口。窗口开始时重新核对现场版本、健康和授权时间。 | TLS 执行方启用维护，业务写入暂停并排空后方可停旧栈。 |
+| `maintenance` | TLS 维护已加载，公网首页、后台与 API ready 均带当次标记返回 503。旧 API/Web 均已停止，记录实际停写时刻。 | NAS 执行本次最终备份。若现用导出依赖旧 API，按已审阅方案临时仅启动旧 API，保持公网维护、Web 停止且业务写入路径隔离。 |
+| `backup` | 核验 NAS 和 ECS 同一份停写后快照及回执。临时旧 API 再次停止，检查实际容器状态。 | 应用执行方通过现有受控入口应用候选。 |
+| `stack_ready` | 候选 API 健康且 Web 就绪，核对回环首页、ready、实际镜像与数据库修订，公网仍为维护，微信关闭。 | TLS 执行方加载本次私有验收配置，从 TLS 容器回环携带正式域名验证证书和两路响应。 |
+| `tls_ready` | 私有 HTTPS 验收结果与同一计划、交接包摘要和当前配置绑定，公网仍为维护。 | TLS 执行方加载已冻结的正式回源。 |
+| `published` | 从公网核对首页、后台、API ready 与微信开关，再检查 TLS 实际回源、加载记录及双侧摘要。 | 通知业务验收，检查下一次例行备份的实际数据库修订。 |
+
+对 `status` 返回的下一阶段，先运行 `handover check`，再运行 `handover record ... --confirm`。两条命令都必须成功才执行表中下一动作。命令失败、中途断线或交接暂缓时，先读 `status` 并核实容器和 TLS 的现场状态，确认当前动作是否完成后再处理，避免重复停栈、重建或回退。`record` 对已登记阶段的重试会返回既有回执。准备阶段的证据在窗口开始时须按现场状态复核。
+
+已有发布入口仍由执行人员按上述回执放行。每个新计划应在入窗前用隔离环境演练六阶段，逐项核对实际维护标记、私有监听、探针字段和备份回执格式。任一门禁失败，按计划规定保持或恢复维护并启用已审阅的恢复路径。公网已恢复写入后的全栈回退应先保护新写入，并按当次授权处置数据。
+
+### 可直接转交的安装与回退清单
+
+1. 确认本轮仅安装交接及核验能力。正式服务操作使用各自后续授权。留存安装前发布入口的 SHA-256、属主、模式及私有备份路径。
+2. 核对安装前 `/usr/local/bin/benchshop-release` SHA-256 必须为 `19fe6209eea1ef46e1c838a8caf4de948fd56952cd281c8ef3bbfd34604726a9`。如已变化，先审阅实际差异再重制补丁。补丁只新增 handover 分支，现有 apply、rollback 和维护分支保持原实现。
+3. 核验交付包 SHA256SUMS，将 Python 文件安装到 `/usr/local/lib/benchshop/release_handover.py`，目录 root:root 0755、文件 root:root 0755。在私有暂存副本应用补丁并执行 `bash -n`、help 和隔离测试，确认后替换现有入口为 root:root 0755。权限管理方复核现有 sudo 命令匹配方式，本方案不包含 sudoers 修改。
+4. 创建 root 控制的 `/opt/benchshop-handover`。在其私有暂存位置填齐当次清单并 pack，经摘要核对后放入对应计划目录。目录及祖先均须 root 所有、组和其他账号不可写；为共同只读查询可设目录 0755，脱敏 handover.json、ledger.json、anchor.json 0644。supplements 目录 0700，文件 0600。所有路径禁止符号链接。代码文件不包含环境变量值、私钥和业务数据。
+5. 每个阶段完成已有动作后登记回执。双方通过现有入口查询 status 接续工作。让执行流程实际消费 check/record 的非零结果，并在任何失败时停止下一步；旧 apply 本身尚未强制依赖此回执链。
+6. 安装后先用合成计划和临时目录复验顺序、摘要、超时、并发、角色和写入中断，再核对文件权限及脱敏读取。真实计划的 preflight 只读核验全部缺项，正式维护、备份、切换仍按当次窗口授权。
+7. 回退工具时恢复此次安装前的入口副本并复核摘要，保留交接目录和历史回执。该工具回退不执行数据库、镜像或 TLS 回退。
+8. 一次回传安装后入口与 Python 文件摘要、权限、旧入口私有备份凭证、固定交接目录及预检汇总。已知缺项集中列出后一次补齐。
+
+本机验证覆盖 Windows 临时目录、合成回执、真实 Python 命令行和只读命令桩。正式 Linux 的属主、目录权限、Bash 语法以及受限账号调用需由安装方在隔离环境复验，结果并入同一交接凭证。
 
 ## 常见问题
 

@@ -1,0 +1,64 @@
+{
+  "generated_at": "2026-11-20T13:10:00+08:00",
+  "status": "synthetic_identity_test_passed_production_certificate_change_required",
+  "scope": "TLS candidate startup identity and read-only certificate mount; synthetic certificate only; no production certificate, container or routing change.",
+  "candidate": {
+    "tag": "benchshop-candidate:tls-0039-nasr20261120c",
+    "image_id": "sha256:52df8f09204204e2dbd91b6c92e2c3e0e0dad6e0138c2a5515bda447a2fc3e14",
+    "oci_manifest": "sha256:8cfe98c84ba454200af26cf1912b1435be936d9944d47c3246c5da848a5c8af7",
+    "imported": false
+  },
+  "current_production": {
+    "tls_container_image": "sha256:78e3b114dd0dcf31441f0ce235926b589c6575e6c6245ae741c85eafd8caec81",
+    "run_as": "root (container User empty)",
+    "certificate_directory": {"path": "/etc/benchshop-certificates", "mode": "0700", "owner": "root:root"},
+    "chain": {"mode": "0600", "owner": "root:root"},
+    "key": {"mode": "0600", "owner": "root:root"},
+    "nginx_test": "passed",
+    "no_private_key_content_read_or_recorded": true
+  },
+  "synthetic_identity_test": {
+    "candidate_image": "benchshop-candidate:tls-0039-nasr20261120c",
+    "run_as": "1000:1001",
+    "supplementary_group": "1000",
+    "certificate_directory": {"mode": "0750", "owner": "root:1000", "mount": "read-only"},
+    "chain": {"mode": "0640", "owner": "root:1000"},
+    "key": {"mode": "0640", "owner": "root:1000"},
+    "runtime_mounts": ["/run tmpfs", "/var/cache/nginx tmpfs", "/tmp tmpfs"],
+    "private_key_read_probe": 0,
+    "chain_read_probe": 0,
+    "nginx_test": "passed",
+    "status": "passed",
+    "note": "The synthetic certificate and test directory only; no production certificate was copied or exposed."
+  },
+  "formal_options": [
+    {
+      "option": "keep TLS root",
+      "change": "none; current container remains root",
+      "tradeoff": "no non-root candidate; existing root TLS image risk remains"
+    },
+    {
+      "option": "dedicated TLS group",
+      "change": "create a dedicated TLS group; certificate dir root:<tls-group> 0750; chain/key root:<tls-group> 0640; runtime user 1000:1001 with group_add; read-only mount and tmpfs dirs",
+      "tradeoff": "requires a production certificate ownership/ACL change and a renewal hook update; must be separately authorized"
+    }
+  ],
+  "renewal": {
+    "production_hook_change_required": true,
+    "requirement": "after certificate replacement, reapply directory/file group and mode atomically, verify key readability and nginx -t, then reload in the approved window",
+    "tested_on_synthetic": true
+  },
+  "authorization_required": [
+    "Choice of TLS startup identity and certificate group/ACL strategy",
+    "Production certificate directory/ownership change or renewal hook change",
+    "TLS candidate image import and runtime replacement",
+    "Maintenance window and TLS switch"
+  ],
+  "public_certificate": {
+    "not_after": "2027-01-03T11:56:23Z",
+    "sha256_fingerprint": "8032539fe3b73e7d78361d39fb701eac42672f70cd43b0465dff2de78a1d1284"
+  },
+  "production_changed": false,
+  "candidate_started": false,
+  "tls_switched": false
+}

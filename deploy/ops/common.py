@@ -70,7 +70,7 @@ def backup_due(last, attempt, now, initial_at=None):
         return False
     if initial_at:
         return now >= parse_time(initial_at)
-    return not last or (now - snapshot_time(last)).total_seconds() >= 72 * 3600
+    return not last or (now - snapshot_time(last)).total_seconds() >= 48 * 3600
 
 
 def space_ok(free, archive_bytes, expanded_bytes):

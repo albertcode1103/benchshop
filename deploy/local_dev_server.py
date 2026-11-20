@@ -55,7 +55,7 @@ class DevelopmentHandler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return None
         if path.suffix == '.html':
-            label = 'NAS 正式数据 · 可写 / NAS LIVE · WRITABLE' if MODE == 'nas' else '本机隔离模式 / LOCAL TEST'
+            label = 'NAS 调试数据 · 可写 / NAS DEBUG · WRITABLE' if MODE == 'nas' else '本机隔离模式 / LOCAL TEST'
             banner = ('<div role="status" style="position:fixed;bottom:0;left:0;right:0;z-index:2147483647;'
                       'background:#7f1d1d;color:white;font:12px/24px sans-serif;text-align:center;pointer-events:none">'
                       + label + '</div>')

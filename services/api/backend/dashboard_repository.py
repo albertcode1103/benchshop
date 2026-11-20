@@ -3,7 +3,7 @@
 from datetime import timedelta, timezone
 
 from .database import get_connection
-from .dashboard_rules import INQUIRY_BUSINESS_SQL, QUOTE_DUE_SQL, QUOTE_EXPIRY_SQL, inquiry_queue_clause, utc_now
+from .dashboard_rules import DUE_QUOTES_SQL, INQUIRY_BUSINESS_SQL, beijing_day, inquiry_queue_clause, utc_now
 
 
 SHARES_SQL = """
@@ -14,12 +14,12 @@ SHARES_SQL = """
     FROM commerce_shares s JOIN users u ON u.id=s.created_by
 """
 QUOTES_SQL = """
-    SELECT q.id, q.user_id, q.quote_number, q.title, q.customer_name, q.lifecycle_status,
-           q.valid_until, q.created_at, q.updated_at, 2 AS document_version
-    FROM commerce_quotes q JOIN users u ON u.id=q.user_id
+    SELECT q.id, COALESCE(q.assigned_to,q.user_id) AS assignee_id, q.quote_number, q.title, q.customer_name, q.lifecycle_status,
+           q.created_at, q.updated_at, 2 AS document_version
+    FROM commerce_quotes q JOIN users u ON u.id=COALESCE(q.assigned_to,q.user_id)
     UNION ALL
     SELECT q.id, q.user_id, NULL AS quote_number, q.title, '' AS customer_name, 'draft' AS lifecycle_status,
-           NULL AS valid_until, q.created_at, q.updated_at, 1 AS document_version
+           q.created_at, q.updated_at, 1 AS document_version
     FROM quotes q JOIN users u ON u.id=q.user_id
 """
 INQUIRIES_SQL = """
@@ -40,12 +40,14 @@ def dashboard(user, days=30):
     today = now.astimezone(timezone(timedelta(hours=8))).date()
     dates = [(today - timedelta(days=offset)).isoformat() for offset in reversed(range(days))]
     admin = user['role'] == 'admin'
-    owner_clause, owner_params = ('', ()) if admin else (' WHERE user_id=?', (user['id'],))
+    owner_clause, owner_params = ('', ()) if admin else (' WHERE assignee_id=?', (user['id'],))
     quotes_sql = 'SELECT * FROM (' + QUOTES_SQL + ')' + owner_clause
+    inquiries_sql = INQUIRIES_SQL if admin else INQUIRIES_SQL + ' AND i.assigned_to=?'
     follow_clause, follow_params = inquiry_queue_clause(user['id'], user['role'], 'followup', now)
     stale_clause, stale_params = inquiry_queue_clause(user['id'], user['role'], 'stale', now)
+    unassigned_clause, unassigned_params = inquiry_queue_clause(user['id'], user['role'], 'unassigned', now)
     follow_sql, stale_sql = INQUIRIES_SQL + follow_clause, INQUIRIES_SQL + stale_clause
-    due_sql = 'SELECT * FROM (' + quotes_sql + ') WHERE ' + QUOTE_DUE_SQL
+    due_sql = 'SELECT q.*, d.valid_until, d.expires_at FROM (' + quotes_sql + ') q JOIN (' + DUE_QUOTES_SQL + ') d ON q.document_version=2 AND q.id=d.id'
     due_params = (*owner_params, now.isoformat(), now.isoformat())
     draft_sql = 'SELECT * FROM (' + quotes_sql + ") WHERE lifecycle_status='draft'"
     with get_connection() as db:
@@ -59,24 +61,31 @@ def dashboard(user, days=30):
             return [dict(row) for row in db.execute('SELECT * FROM (' + sql + ') ORDER BY ' + order + ' LIMIT 5', params)]
 
         def trend(sql, params=()):
-            counts = dict(db.execute("SELECT date(created_at,'+8 hours'), COUNT(*) FROM (" + sql +
-                ") WHERE date(created_at,'+8 hours') BETWEEN ? AND ? GROUP BY date(created_at,'+8 hours')",
+            day_column = beijing_day('created_at')
+            counts = dict(db.execute(f"SELECT {day_column}, COUNT(*) FROM (" + sql +
+                f") WHERE {day_column} BETWEEN ? AND ? GROUP BY 1",
                 (*params, dates[0], dates[-1])).fetchall())
             return [counts.get(date, 0) for date in dates]
 
+        def distribution(sql, column):
+            return dict(db.execute(f"SELECT {column}, COUNT(*) FROM ({sql}) GROUP BY {column}", owner_params))
+
         result = {
             'generated_at': now.isoformat(), 'days': days, 'timezone': 'Asia/Shanghai',
-            'scopes': {'inquiries': '公共询价', 'shares': '公共分享',
+            'scopes': {'inquiries': '全部询价' if admin else '我的询价', 'shares': '公共分享',
                        'quotes': '全部报价' if admin else '我的报价',
                        'tasks': '全部待跟进询价' if admin else '分配给我的询价'},
             'counts': {'followup': count(follow_sql, follow_params), 'stale': count(stale_sql, stale_params),
-                       'drafts': count(draft_sql, owner_params), 'due': count(due_sql, due_params)},
+                       'drafts': count(draft_sql, owner_params), 'due': count(due_sql, due_params),
+                       'unassigned': count(INQUIRIES_SQL + unassigned_clause, unassigned_params)},
             'tasks': {'inquiries': recent(follow_sql, follow_params, 'julianday(updated_at), id'),
                       'drafts': recent(draft_sql, owner_params, 'julianday(updated_at) DESC, id DESC'),
-                      'due': recent(due_sql, due_params, '(' + QUOTE_EXPIRY_SQL + '), id')},
-            'trend': {'dates': dates, 'inquiries': trend(INQUIRIES_SQL),
+                      'due': recent(due_sql, due_params, 'expires_at, id')},
+            'trend': {'dates': dates, 'inquiries': trend(inquiries_sql, owner_params),
                       'quotes': trend(quotes_sql, owner_params), 'shares': trend(SHARES_SQL)},
-            'recent': {'inquiries': recent(INQUIRIES_SQL),
+            'distribution': {'inquiries': distribution(inquiries_sql, 'business_status'),
+                             'quotes': distribution(quotes_sql, 'lifecycle_status')},
+            'recent': {'inquiries': recent(inquiries_sql, owner_params),
                        'quotes': recent(quotes_sql, owner_params, 'julianday(updated_at) DESC, id DESC'),
                        'shares': recent(SHARES_SQL)},
         }
@@ -85,6 +94,11 @@ def dashboard(user, days=30):
             share['status'] = 'closed' if not share['active'] else 'expired' if expired else 'active'
         share_metrics = db.execute("SELECT COALESCE(SUM(CASE WHEN active=1 AND julianday(expires_at)>julianday(?) THEN 1 ELSE 0 END),0), COALESCE(SUM(view_count),0) FROM (" + SHARES_SQL + ')', (now.isoformat(),)).fetchone()
         result['shares'] = {'active': share_metrics[0], 'views': share_metrics[1]}
+        result['customers'] = {
+            'mine': db.execute("SELECT COUNT(*) FROM customer_profiles WHERE owner_id=? AND archived_at IS NULL", (user['id'],)).fetchone()[0],
+            'unclaimed': db.execute("""SELECT COUNT(*) FROM users u LEFT JOIN customer_claims c ON u.id=c.customer_user_id
+                WHERE u.role='customer' AND u.deleted_at IS NULL AND c.customer_user_id IS NULL""").fetchone()[0],
+        }
         products = db.execute('SELECT COUNT(*), COALESCE(SUM(enabled=1),0) FROM products').fetchone()
         result['catalog'] = [{'view': 'products', 'label': '设备', 'total': products[0], 'enabled': products[1]}]
         for kind, label, view in [('optional', '配置', 'config-catalog'), ('tools', '工具', 'tool-catalog'), ('accessories', '附件', 'accessory-catalog')]:
@@ -100,4 +114,5 @@ def dashboard(user, days=30):
                 FROM audit_logs a LEFT JOIN users u ON u.id=a.user_id
                 ORDER BY a.created_at DESC, a.rowid DESC LIMIT 5""").fetchall()
             result['admin'] = {'customers': accounts[0], 'staff': accounts[1], 'audits': [dict(row) for row in audits]}
+            result['customers']['all'] = accounts[0]
         return result

@@ -8,11 +8,12 @@
   <script src="../js/theme.js?v=20260913-theme1"></script>
   <link rel="icon" type="image/png" href="../tb/site/LOGO.png?v=20260831" />
   <link rel="stylesheet" href="../css/main.css?v=20261012-font-loading1" />
-  <link rel="stylesheet" href="../css/components.css?v=20260912-ui1" />
+  <link rel="stylesheet" href="../css/components.css?v=20261118-inquiry-contact" />
   <link rel="stylesheet" href="account.css?v=20261018-sensitive-reauth1" />
   <link rel="stylesheet" href="../css/theme.css?v=20260913-theme2" />
   <script src="../js/runtime-config.js?v=20260911-8"></script>
-  <script src="account.js?v=20261018-sensitive-reauth2" defer></script>
+  <script src="account.js?v=20261119-profile-navigation" defer></script>
+  <script src="wechat-profile.js?v=20261115-wechat" defer></script>
 </head>
 <body class="profile-page">
   <a id="profile-skip-link" class="skip-link" href="#account-main">跳到主要内容</a>
@@ -66,7 +67,7 @@
       </section>
       <section class="profile-panel" data-account-content="profile" aria-labelledby="profile-details-title">
         <header class="profile-panel-header"><h1 id="profile-details-title">我的资料</h1><p id="profile-details-description">维护用于识别和联系您的基本资料。</p></header>
-        <form id="profile-details-form" class="profile-form" novalidate>
+        <form id="profile-details-form" class="profile-form" novalidate inert>
           <label><span id="profile-name-label">姓名</span><input id="profile-display-name" name="display_name" maxlength="100" autocomplete="name" required /></label>
           <label><span id="profile-gender-label">性别</span><select id="profile-gender" name="gender"><option value="">未设置</option><option value="male">男</option><option value="female">女</option><option value="other">其他</option></select></label>
           <label><span id="profile-birth-label">生日</span><input id="profile-birth-date" name="birth_date" type="date" autocomplete="bday" /></label>
@@ -77,14 +78,14 @@
 
       <section class="profile-panel" data-account-content="account-contact" aria-labelledby="profile-contact-title" hidden>
         <header class="profile-panel-header"><h1 id="profile-contact-title">联系方式</h1><p id="profile-contact-description">修改登录邮箱、国家和手机号。保存后需要重新登录。</p></header>
-        <form id="profile-contact-form" class="profile-form" novalidate>
+        <form id="profile-contact-form" class="profile-form" novalidate inert>
           <label><span id="profile-email-label">邮箱</span><input id="profile-email" name="email" type="email" autocomplete="email" spellcheck="false" /></label>
           <label><span id="profile-country-label">国家</span><select id="profile-country" name="phone_country"></select></label>
           <label><span id="profile-phone-label">手机号</span><span class="profile-phone-control"><span id="profile-calling-code" class="calling-code">+86</span><input id="profile-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" pattern="[0-9]{6,15}" /></span></label>
           <div id="profile-contact-status" class="profile-form-status" role="status" aria-live="polite"></div>
           <footer class="profile-form-actions"><button id="profile-contact-submit" class="btn btn-primary" type="submit">保存并重新登录</button></footer>
         </form>
-        <form id="profile-address-form" class="profile-form" novalidate>
+        <form id="profile-address-form" class="profile-form" novalidate inert>
           <label><span id="profile-address-label">联系地址</span><textarea id="profile-address" name="address" maxlength="500" rows="2" autocomplete="street-address" aria-describedby="profile-address-help"></textarea></label>
           <p id="profile-address-help" class="profile-field-help">附加联系信息，保存地址无需重新登录。</p>
           <div id="profile-address-status" class="profile-form-status" role="status" aria-live="polite"></div>
@@ -94,13 +95,22 @@
 
       <section class="profile-panel" data-account-content="account-security" aria-labelledby="profile-security-title" hidden>
         <header class="profile-panel-header"><h1 id="profile-security-title">密码设置</h1><p id="profile-security-description">设置至少 8 个字符的新密码。修改后需要重新登录。</p></header>
-        <form id="profile-password-form" class="profile-form" novalidate>
+        <form id="profile-password-form" class="profile-form" novalidate inert>
           <label><span id="profile-current-password-label">当前密码</span><input id="profile-current-password" name="current_password" type="password" autocomplete="current-password" required /></label>
           <label><span id="profile-new-password-label">新密码</span><input id="profile-new-password" name="new_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required /></label>
           <label><span id="profile-confirm-password-label">确认新密码</span><input id="profile-confirm-password" name="confirm_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required /></label>
           <div id="profile-password-status" class="profile-form-status" role="status" aria-live="polite"></div>
           <footer class="profile-form-actions"><button id="profile-password-submit" class="btn btn-primary" type="submit">修改密码并重新登录</button></footer>
         </form>
+        <section id="profile-wechat-account" aria-labelledby="profile-wechat-title" hidden>
+          <header class="profile-panel-header"><h2 id="profile-wechat-title">微信登录</h2></header>
+          <p id="profile-wechat-info"></p>
+          <form id="profile-wechat-unlink" class="profile-form" hidden>
+            <label><span id="profile-wechat-password-label">当前密码</span><input id="profile-wechat-password" type="password" maxlength="1024" autocomplete="current-password" required /></label>
+            <footer class="profile-form-actions"><button id="profile-wechat-submit" class="btn btn-secondary" type="submit">解绑微信</button></footer>
+          </form>
+          <div id="profile-wechat-status" class="profile-form-status" role="status" aria-live="polite"></div>
+        </section>
       </section>
 
       <section class="profile-panel" data-account-content="my-shares" aria-labelledby="profile-shares-title" hidden>

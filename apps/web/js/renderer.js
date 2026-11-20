@@ -96,6 +96,7 @@
     const catalogSummaryToggle = document.getElementById("catalog-summary-toggle");
     if (catalogSummaryToggle) catalogSummaryToggle.hidden = !showCatalog;
     if (!showCatalog) window.botenCloseCatalogSummary?.(false);
+    if (!showDevice) { window.botenCloseKitSummary?.(false); window.botenCloseSummaryDrawer?.(false); }
   }
 
   function showDeviceSelection(modelId) {
@@ -739,10 +740,13 @@
     if (!toggle || !panel || !backdrop) return;
 
     let previousFocus = null;
+    const desktop = window.matchMedia("(min-width: 1024px)");
+    panel.inert = !desktop.matches;
     const pageRegions = [document.querySelector(".site-header"), document.querySelector(".config-stage"), document.querySelector(".site-footer")].filter(Boolean);
     const focusable = () => Array.from(panel.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((item) => !item.hidden);
     const openDrawer = () => {
       previousFocus = document.activeElement;
+      panel.inert = false;
       panel.classList.add("open");
       backdrop.classList.add("open");
       toggle.setAttribute("aria-expanded", "true");
@@ -752,19 +756,20 @@
       requestAnimationFrame(() => (rendererElements.summaryClose || focusable()[0])?.focus());
     };
 
-    const closeDrawer = () => {
+    const closeDrawer = (restoreFocus = true) => {
+      if (!panel.classList.contains("open")) return;
       panel.classList.remove("open");
+      panel.inert = !desktop.matches;
       backdrop.classList.remove("open");
       toggle.setAttribute("aria-expanded", "false");
       panel.removeAttribute("aria-modal");
       pageRegions.forEach((region) => { region.inert = false; });
       document.body.style.overflow = "";
-      previousFocus?.focus({ preventScroll: true }); previousFocus = null;
+      if (restoreFocus) previousFocus?.focus({ preventScroll: true }); previousFocus = null;
     };
 
-    window.botenCloseSummaryDrawer = () => {
-      if (panel.classList.contains("open")) closeDrawer();
-    };
+    window.botenCloseSummaryDrawer = closeDrawer;
+    desktop.addEventListener("change", event => { if (event.matches) closeDrawer(false); panel.inert = !event.matches && !panel.classList.contains("open"); });
     toggle.addEventListener("click", openDrawer);
     if (rendererElements.summaryClose) {
       rendererElements.summaryClose.addEventListener("click", closeDrawer);

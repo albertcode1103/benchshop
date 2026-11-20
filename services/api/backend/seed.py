@@ -1,5 +1,6 @@
 import ast
 import re
+from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any, Dict
 
@@ -133,9 +134,10 @@ def seed() -> None:
         ):
             connection.execute(
                 """
-                INSERT INTO categories (id, name, description, multiple, sort_order)
-                VALUES (?, ?, '', 0, ?)
-                ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_order = excluded.sort_order
+                INSERT INTO categories (id, name, description, multiple, sort_order, catalog_type)
+                VALUES (?, ?, '', 0, ?, 'base')
+                ON CONFLICT(id) DO UPDATE SET name = excluded.name, sort_order = excluded.sort_order,
+                    multiple = 0, catalog_type = 'base'
                 """,
                 (category_id, category_name, category_index),
             )
@@ -175,6 +177,13 @@ def seed() -> None:
                 )
 
             for spec_category, values in (("motor", product["motors"]), ("voltage", product["voltages"])):
+                option_type = "power" if spec_category == "voltage" else "motor"
+                group_id = "base-{}-{}".format(product_id, option_type)
+                connection.execute("""INSERT OR IGNORE INTO product_base_option_groups
+                    (id, product_id, option_type, required, single_select, sort_order, enabled)
+                    VALUES (?, ?, ?, 1, 1, ?, 1)""", (group_id, product_id, option_type, int(option_type == "power")))
+                group_id = connection.execute("SELECT id FROM product_base_option_groups WHERE product_id = ? AND option_type = ?", (product_id, option_type)).fetchone()[0]
+                seed_base_options = not connection.execute("SELECT 1 FROM product_base_options WHERE group_id = ? LIMIT 1", (group_id,)).fetchone()
                 for option_index, value in enumerate(values):
                     option_id = spec_category + "-" + slug(value)
                     connection.execute(
@@ -196,6 +205,28 @@ def seed() -> None:
                         """,
                         (product_id, option_id, mapping_id, option_index),
                     )
+                    base_id = "base-{}-{}-{}".format(product_id, option_type, option_id)
+                    if seed_base_options:
+                        power_prices = (0, 0)
+                        if option_type == "power":
+                            old_prices = connection.execute("""SELECT COALESCE(po.price_override, o.price), o.price_usd
+                                FROM product_options po JOIN options o ON o.id = po.option_id
+                                WHERE po.product_id = ? AND po.option_id = ?""", (product_id, option_id)).fetchone()
+                            power_prices = tuple(int((Decimal(str(value or 0)) * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)) for value in old_prices)
+                        connection.execute("""INSERT OR IGNORE INTO product_base_options
+                            (id, group_id, name_zh, name_en, sort_order, price_cny_minor, price_usd_minor)
+                            VALUES (?, ?, ?, ?, ?, ?, ?)""", (base_id, group_id, value, value, option_index, *power_prices))
+                    elif not connection.execute("SELECT 1 FROM product_base_options WHERE id = ? AND group_id = ?", (base_id, group_id)).fetchone():
+                        continue
+                    if option_type == "motor":
+                        prices = connection.execute("""SELECT base_price_cny, base_price_usd FROM product_motor_prices
+                            WHERE product_id = ? AND motor_option_id = ?""", (product_id, option_id)).fetchone()
+                        if prices is None:
+                            prices = connection.execute("SELECT base_price, price_usd FROM products WHERE id = ?", (product_id,)).fetchone()
+                        minor = tuple(int((Decimal(str(value or 0)) * 100).quantize(Decimal('1'), rounding=ROUND_HALF_UP)) for value in prices)
+                        connection.execute("""INSERT OR IGNORE INTO product_price_variants
+                            (id, product_id, motor_option_id, price_cny_minor, price_usd_minor, price_confirmed)
+                            VALUES (?, ?, ?, ?, ?, 0)""", ("price-{}-{}".format(product_id, option_id), product_id, base_id, *minor))
 
             for category_id, option_ids in mappings.get(product_id, {}).items():
                 if category_id not in category_lookup:

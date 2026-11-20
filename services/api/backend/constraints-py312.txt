@@ -10,6 +10,7 @@ certifi==2026.7.22
 charset-normalizer==3.5.1
 click==8.5.0
 colorama==0.4.6
+cryptography==46.0.7
 cyclonedx-python-lib==11.12.0
 defusedxml==0.7.1
 et_xmlfile==2.0.0
@@ -23,7 +24,7 @@ httpx==0.28.1
 idna==3.19
 iniconfig==2.3.0
 license-expression==30.4.4
-Mako==1.4.1
+Mako==1.4.2
 markdown-it-py==4.2.0
 MarkupSafe==3.0.3
 mdurl==0.1.2
@@ -31,7 +32,7 @@ msgpack==1.2.2
 openpyxl==3.1.5
 packageurl-python==0.17.6
 packaging==26.3
-pillow==12.3.0
+pillow==13.0.0
 pip==26.2.1
 pip-requirements-parser==32.0.1
 pip_api==0.0.35
@@ -61,5 +62,6 @@ typing_extensions==4.16.0
 tzdata==2026.3
 urllib3==2.7.0
 uvicorn==0.52.4
+uvloop==0.23.0; sys_platform != "win32" and platform_python_implementation == "CPython"
 watchfiles==1.2.0
 websockets==17.1

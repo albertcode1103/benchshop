@@ -1,0 +1,717 @@
+{
+  "generated_at": "2026-11-20T00:47:13+08:00",
+  "executor": "permission-management",
+  "scope": "0039 preflight handover; no import, deploy, stop, TLS switch or business data change; WeChat disabled",
+  "items": {
+    "ssh_restore": {
+      "checked_at": "2026-11-19T23:13:05.635624+08:00",
+      "status": "restored",
+      "local": {
+        "egress_ipv4": "18.181.181.144",
+        "security_group_id": "sg-bp1hjlnzaw1snb23ikce",
+        "rule_id": "sgr-bp1by7md8zclwo90hphu",
+        "rule": "ingress TCP 22/22",
+        "description": "qoder-abo",
+        "login": "benchshop-codex",
+        "health": "healthy/readiness OK",
+        "readonly_rc": 0
+      },
+      "nas": {
+        "egress_ipv4": "183.208.202.51",
+        "security_group_id": "sg-bp1hjlnzaw1snb23ikce",
+        "rule_id": "sgr-bp1do4xz739x4kf7atzw",
+        "rule": "ingress TCP 22/22",
+        "description": "BenchShop NAS backup and monitoring",
+        "monitor": "success",
+        "backup": "success"
+      },
+      "unchanged_rules": [
+        {
+          "source": "100.104.0.0/16",
+          "port": "22/22",
+          "rule_id": "sgr-bp1c4jycee47zsj5hj60"
+        },
+        {
+          "source": "118.31.243.0/24",
+          "port": "22/22",
+          "rule_id": "sgr-bp1do4xz739x4kf7atzu"
+        },
+        {
+          "source": "47.96.60.0/24",
+          "port": "22/22",
+          "rule_id": "sgr-bp1do4xz739x4kf7atzs"
+        },
+        {
+          "source": "183.208.210.32",
+          "port": "1/65535",
+          "rule_id": "sgr-bp19poatqfrhrozg500f"
+        }
+      ],
+      "host_key_ed25519": "SHA256:+996TO1q2pMzTAS7gQQUEj+6PTYa63RRInDrzcuKx0Y",
+      "keys_changed": false,
+      "host_key_changed": false,
+      "notes": "Old .236/.108 SSH rules were replaced in place with current .144/.51; extra cloud service ranges unused in recent auth.log; all-TCP .210.32 remains broad and should be reviewed."
+    },
+    "backup_0038": {
+      "checked_at": "2026-11-19T23:13:05.635624+08:00",
+      "status": "verified",
+      "snapshot_id": "20261119T145519448954Z",
+      "snapshot_at": "2026-11-19T14:55:19.448954Z",
+      "completed_at": "2026-11-19T15:12:17.006940Z",
+      "revision": "20261115_0038",
+      "sha256": "17e134fa3085d7156a7ff0e67dab8fb792761486d90aca658294f0536c52af82",
+      "bytes": 102634082,
+      "files_verified": 806,
+      "referenced_uploads": 113,
+      "quick_check": "ok",
+      "foreign_key_errors": 0,
+      "verified": true,
+      "acknowledged": true,
+      "source_api_image": "sha256:ec3647edc459414343bc802bc30398d0593fe156ef61ab9504779f0665b84f02",
+      "nas_archive": "/vol1/1000/Docker/benchshop-ecs-backup/archives/20261119T145519448954Z.tar.gz",
+      "nas_restore": "/vol1/1000/Docker/benchshop-ecs-backup/restore-drills/20261119T145519448954Z",
+      "ecs_backup_verify": "same id/sha/revision/bytes; sha256_verified=true",
+      "notes": "NAS and ECS point to the same 0038 snapshot; 0036 archive retained; this snapshot is for the pre-window isolated restore drill.",
+      "restore_drill": {
+        "checked_at": "2026-11-19T23:14:46.847779+08:00",
+        "ecs_copy": "/opt/benchshop-restore-tests/20261119T145519448954Z",
+        "api_container": "benchshop-0038-restore-drill-20261119",
+        "user": "1000:1000",
+        "cap_drop": [
+          "ALL"
+        ],
+        "security_opt": [
+          "no-new-privileges:true"
+        ],
+        "network": "none",
+        "readiness": 200,
+        "revision": "20261115_0038",
+        "quick_check": "ok",
+        "foreign_key_errors": 0,
+        "container_exit": 0,
+        "status": "passed"
+      }
+    },
+    "build_environment": {
+      "checked_at": "2026-11-19T23:55:42+08:00",
+      "status": "built_scanned_runtime_passed_with_isolation_and_security_gaps",
+      "source_archive": {
+        "path": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/benchshop-0039-source.tar.gz",
+        "sha256": "f36c1ab96b79d509752a7fd94662c7a67cf9e9e9066602bc4f4334511d1020db",
+        "inner_sha256sums": "pass",
+        "entries": 276
+      },
+      "wheels": {
+        "path": "/vol1/1000/Docker/benchshop-ecs-backup/adopted-alpine-20261029/context/wheels",
+        "expected": 32,
+        "verified": 32,
+        "missing": 0,
+        "bad_hash": 0,
+        "extra": 0
+      },
+      "environment": {
+        "host": "Albert NAS fnOS",
+        "os": "Debian GNU/Linux 12 (bookworm)",
+        "kernel": "Linux 6.18.18.c1186-trim x86_64",
+        "python": "3.11.2",
+        "docker_server": "28.5.2",
+        "buildx": "v0.29.1",
+        "compose": "v2.40.3",
+        "storage_driver": "overlay2",
+        "build_account": "Albert (NAS login)",
+        "least_privilege_access": false,
+        "independent_host": false,
+        "isolation_note": "Build used the shared NAS Docker daemon. No NAS 8080 debug-stack mounts or ports were used, but the host is shared with the 8080 stack and is not an independent build host or controlled CI job."
+      },
+      "base_images": {
+        "api": {
+          "default_arg": "python:3.12.16-alpine3.24@sha256:69ebe56e2a764c399514a0a6117131cb730cc4d0e71e85c08deb9af74cbb9f41",
+          "used": "benchshop-base:python-3.12.16-alpine3.24-0038",
+          "used_id": "sha256:38fd5a425aa93b06d367e2e47e2da6a9bc0cabdaf5788fb1707d143fd1416e97",
+          "deviation": "The pinned default digest could not be resolved because the configured mirror returned 401. The local old base image was used; its layers are an exact prefix of the verified 0038 API image."
+        },
+        "web": {
+          "nginx": "nginx:1.30.6-alpine",
+          "nginx_id": "sha256:88f52f3d58a505b7e1ad96ca6969478517bcccb58418e75a54223271a64da7df",
+          "static_stage": "python:3.12-slim",
+          "static_stage_id": "sha256:3a1b98be05abc7ac60c8712a943688620a602c3e0e6bfbc567afbeabe2085b28",
+          "digest_pinned": false
+        }
+      },
+      "built_images": {
+        "api": {
+          "tag": "benchshop-candidate:api-0039-20261119",
+          "image_id": "sha256:668d1c93ce2fc3607149d9eeda7f56901157f76b8926c630943166796ab9193f",
+          "size_bytes": 291265064,
+          "created": "2026-11-19T23:33:25.518468157+08:00",
+          "entrypoint": [
+            "/app/deploy/api-entrypoint.sh"
+          ],
+          "rootfs_layers": 21,
+          "repo_digests": []
+        },
+        "web": {
+          "tag": "benchshop-candidate:web-0039-20261119",
+          "image_id": "sha256:71a5dbd6cf92976d04857f22c07a9bae4e95033fec6d79de9b564da6efa9f52c",
+          "size_bytes": 311579639,
+          "created": "2026-11-19T23:44:43.948785788+08:00",
+          "entrypoint": [
+            "/docker-entrypoint.sh"
+          ],
+          "rootfs_layers": 12,
+          "repo_digests": []
+        }
+      },
+      "oci_digests": {
+        "api": {
+          "image_id": "sha256:668d1c93ce2fc3607149d9eeda7f56901157f76b8926c630943166796ab9193f",
+          "oci_manifest_digest": "sha256:ac253610ad4c915f6bbed9b28cbddae232c9b63f4f5b8540b7158fd24505ed29",
+          "manifest_size": 3434,
+          "index_sha256": "05d7e64de3c0529d7674aba23e907db5cda9d0d31e6d0bc5a2e7f8d19079e4ff",
+          "layout": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-oci-20261120T160521Z/api"
+        },
+        "web": {
+          "image_id": "sha256:71a5dbd6cf92976d04857f22c07a9bae4e95033fec6d79de9b564da6efa9f52c",
+          "oci_manifest_digest": "sha256:8d74b673dba979a69a1be144a82fd60b2fd0d9e9d957c9cb7170d6f8854ff2de",
+          "manifest_size": 2072,
+          "index_sha256": "c674a9eb9633e393e10eee7499805764ff405489479d38cf0e643e9c263f43d5",
+          "layout": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-oci-20261120T160521Z/web"
+        },
+        "note": "OCI manifest digests are derived from the exported OCI layouts and match the archived config digests; registry RepoDigests remain empty."
+      },
+      "exports": {
+        "directory": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-artifacts-20261119T154529Z",
+        "api": {
+          "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-artifacts-20261119T154529Z/api-0039.tar.gz",
+          "bytes": 168564145,
+          "sha256": "d37f492b4bff54952c98d7efea2e6bf40f45d14f38852e0cc27be75c454941f1"
+        },
+        "web": {
+          "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-artifacts-20261119T154529Z/web-0039.tar.gz",
+          "bytes": 248802152,
+          "sha256": "e03fe21c25388a953a7399ef5a77ce945ef41edb697c750341ab99a0276eba59"
+        }
+      },
+      "build_logs": {
+        "api": {
+          "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-build-logs-20261119T152945Z/api-build.log",
+          "sha256": "03222addab76ea81771407f8aa41132c0c3ebbf4f639e66815e479f71d1256cc"
+        },
+        "web": {
+          "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-build-logs-20261119T154001Z/web-build.log",
+          "sha256": "cfb1c74eeb67940f8cd40c4b814ef5a236879631fc7429b541d513ef00eab61e"
+        }
+      },
+      "scan": {
+        "tool": "Trivy 0.76.2",
+        "database_updated_at": "2026-11-19T13:02:29.533007734Z",
+        "database_next_update": "2026-11-20T13:02:29.533007307Z",
+        "database_metadata_sha256": "79cd2a6e4e677230c795819588a41ecb8a0bfab1b0fcd46fff1aa8d7a258b1f2",
+        "api": {
+          "critical": 0,
+          "high": 0,
+          "medium": 10,
+          "low": 0,
+          "json_path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/api-0039-current.json",
+          "json_sha256": "2f29fe7b0460dbe0932d4be2e2026729b85689413184536f175dcd4998142315",
+          "table_path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/api-0039-current.txt",
+          "table_sha256": "02271d0136593e317250f46699eb008c5872916d19c18e36ce7a357dc3de5b84",
+          "findings": "libcrypto3/libssl3 3.5.9-r0 fixed 3.5.9-r1: CVE-2026-107496, CVE-2026-88822, CVE-2026-88823, CVE-2026-95691, CVE-2026-95692 (each present in both packages)"
+        },
+        "web": {
+          "critical": 3,
+          "high": 3,
+          "medium": 13,
+          "low": 0,
+          "json_path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/web-0039-current.json",
+          "json_sha256": "3eb9c90f60f35ea3c6a4e777edd2bb12d027343140f7ce44aac7a76a901c2c90",
+          "table_path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/web-0039-current.txt",
+          "table_sha256": "4ef265d80c2f4946609bec32f17fef64c754cb47a3c86f89173290873d535c97",
+          "findings": "nginx 1.30.6-r1 fixed 1.30.7-r0: CRITICAL CVE-2026-121810, CVE-2026-123007, CVE-2026-123633; HIGH CVE-2026-113425, CVE-2026-118899, CVE-2026-123634; MEDIUM CVE-2026-120967, CVE-2026-123640, CVE-2026-125283. OpenSSL 3.5.9-r0 (libcrypto3/libssl3) fixed 3.5.9-r1: five MEDIUM CVEs as in API."
+        },
+        "gate": "failed; Web has 3 CRITICAL and 3 HIGH, API has 10 MEDIUM. Do not treat these images as deployment-ready without a source rebuild and rescan or a written risk acceptance."
+      },
+      "compose_render": {
+        "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-compose-render-20261119T154733Z.yml",
+        "sha256": "e940eb7c122d9a3ebd2c61bca291c7edd678a64859743e7f06cf93d7d22e3dd3",
+        "source_compose_sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+        "synthetic_env_sha256": "5364ed2007ec42aa407de3ae5291e0028bc4e984fa667cb676fa8d33cadcb4a2",
+        "result": "exit 0; API user 1000:1000, cap_drop ALL, no-new-privileges, healthcheck, no published port; Web user 1000:1001, cap_drop ALL, no-new-privileges, read_only, /tmp tmpfs, only 127.0.0.1:8081->8080"
+      },
+      "runtime_drill": {
+        "report_path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-runtime-20261119T155533Z.json",
+        "report_sha256": "e6c7aea274c256047203578031da07e2239b4665e42ee52b8448997c0cea6335",
+        "data_dir": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-drill-data-20261119T154733Z",
+        "project": "benchshop-0039-drill",
+        "api": {
+          "uid_gid": "1000:1000",
+          "cap_drop": [
+            "ALL"
+          ],
+          "security_opt": [
+            "no-new-privileges:true"
+          ],
+          "memory": 1610612736,
+          "nano_cpus": 2000000000,
+          "pids_limit": 256,
+          "published_ports": [],
+          "health": "healthy"
+        },
+        "web": {
+          "uid_gid": "1000:1001",
+          "cap_drop": [
+            "ALL"
+          ],
+          "security_opt": [
+            "no-new-privileges:true"
+          ],
+          "read_only": true,
+          "tmpfs": [
+            "/tmp"
+          ],
+          "memory": 268435456,
+          "nano_cpus": 1000000000,
+          "pids_limit": 128,
+          "published_ports": [
+            "127.0.0.1:8081->8080/tcp"
+          ],
+          "health": "none"
+        },
+        "http": {
+          "root": 200,
+          "ready": 200,
+          "wechat_available": 200,
+          "wechat_enabled": false
+        },
+        "database": {
+          "revision": "20261118_0039",
+          "quick_check": "ok",
+          "foreign_key_errors": 0,
+          "synthetic": true
+        },
+        "common": "HTTP via Web proxy; API addressed as api:8001 inside the compose network; containers stopped after the drill, not deleted",
+        "containers_stopped": true
+      },
+      "build_entry": {
+        "context": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-build-20261119T151640Z",
+        "build_logs_are_authoritative": true,
+        "note": "API used the local 0038 base image and a loopback APK mirror because the configured registry/mirror was unavailable; Web used nginx:1.30.6-alpine and python:3.12-slim tags. The source archive and wheel hashes were verified before build."
+      },
+      "build_inputs": {
+        "path": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/benchshop-0039-build-inputs.tar.gz",
+        "sha256": "65635b4e6eafdde8acc4a6a63278981c6b6969b5435b39bda8094a5782ee0015",
+        "entries": 308,
+        "inner_sha256sums": "pass",
+        "compose_sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+        "dockerfile_api_sha256": "b2322e340acb18fa3989e177bcb39fad533b0203e64571cb0234deeabb0e2386",
+        "dockerfile_web_sha256": "1e4f8791620b7bf7a217d37a334d5e6bf9f0489c0b0e742ab97995b2915a3634",
+        "wheels": "32 verified Linux API wheels"
+      },
+      "oci_report": {
+        "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-oci-report-20261120T160533Z.json",
+        "sha256": "738e62fbd7f634765d5e0c06c16539cf6b22d9277af287bca9a5bea16fc33c5d"
+      }
+    },
+    "release_entry_0039": {
+      "checked_at": "2026-11-20T00:03:04+08:00",
+      "status": "reviewed_pending_install_authorization",
+      "installed_entry": {
+        "path": "/usr/local/bin/benchshop-release",
+        "sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+        "owner": "root:root",
+        "mode": "0755",
+        "scope": "0038-specific protected apply branch"
+      },
+      "existing_helper": {
+        "path": "/usr/local/lib/benchshop/release_handover.py",
+        "sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+        "owner": "root:root",
+        "mode": "0755"
+      },
+      "reviewed_0039_entry": {
+        "package_zip": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/benchshop-0039-entry-review.zip",
+        "package_zip_sha256": "bef65135bd3c596f891cc99f99c693cb57e109bf6661f29f049e832364bd3327",
+        "candidate_entry_sha256": "fc3c8b656724841887be004cf341a5c46241114518eae803eb5c9fb94e3c436a",
+        "candidate_helper_sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb",
+        "patch_sha256": "22f3a1a77f3677f030a5fee1b82731afd26fc3e401f031aee3fd8fc310118406",
+        "baseline_entry_sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+        "baseline_helper_sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+        "package_sha256sums": "10/10 verified",
+        "patch_application": {
+          "dry_run_rc": 0,
+          "apply_rc": 0,
+          "result_sha256": "fc3c8b656724841887be004cf341a5c46241114518eae803eb5c9fb94e3c436a",
+          "equals_candidate": true,
+          "bash_n_rc": 0,
+          "help_rc": 0
+        }
+      },
+      "tests": {
+        "our_pytest": "59 passed in 2.20s (test_release_handover.py on NAS)",
+        "our_pytest_log": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-entry-review-20261119T155801Z/review/pytest-our-run.log",
+        "our_pytest_log_sha256": "3e7605030ab9f213d0eeb6fa914af0250be50ee1c46a17cbd138df68c2e5fd8f",
+        "our_entry_stub": "12 PASS (test_entry.py)",
+        "our_entry_stub_log": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-entry-review-20261119T155801Z/review/entry-our-run.log",
+        "our_entry_stub_log_sha256": "235e45cfbebcc971410824332e86f284dd18394755125f1286222495f4d5bc6b",
+        "project_pytest": "93 passed, 1 skipped (package log)",
+        "project_pytest_log_sha256": "b9cb592d0d90a090044cfe825cd9758cb2a07ca1e7d13b813c8cb4b2479f7262",
+        "project_entry_stub": "12 PASS (package log)",
+        "project_entry_stub_log_sha256": "6edd47bd9f659d5b2a62e760486d6891ff5cfd375d370ecb1ad6ca0a9cd2a172"
+      },
+      "private_backups": {
+        "directory": "/opt/benchshop-handover/verification/0039-entry-backups",
+        "directory_owner_mode": "root:root 0700",
+        "entry_backup": "benchshop-release.a65044ec.bak",
+        "entry_backup_sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+        "entry_backup_owner_mode": "root:root 0600",
+        "helper_backup": "release_handover.py.existing.bak",
+        "helper_backup_sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+        "helper_backup_owner_mode": "root:root 0600"
+      },
+      "review_conclusion": "No blocking logic defect found in the reviewed entry/helper. apply_0039 locks application operations, rechecks the recorded plan/import/Compose/Web config/TLS/backup/maintenance state via apply-gate, requires both old containers stopped, starts API then verifies DB revision 0039, and only then starts Web and checks stack_ready. Rollback is full-stack only. Six-stage and listed negative cases are covered by the helper tests and entry stubs.",
+      "review_findings": [
+        "apply_0039 does not parse a separate API version string; version identity is pinned by the plan/image ID, and readiness plus DB revision 0039 are checked before Web. Treat image ID as the version identity; add a version endpoint check if the project requires it.",
+        "The closeout tags benchshop-candidate:api-closeout-20261112-v5 and web-closeout-20261111-v3 are 0036 images; they fail on a 0038 DB with missing revision 20261115_0038. 0038 rollback must use api-0038-20261116 (c987...) and web-0038-20261116 (bc88...).",
+        "apply-gate verifies the host-side Web config files, Compose and import receipts; the running container is started from those pinned files, but there is no post-start re-hash of the mounted file.",
+        "The helper/shell hash pin protects the installed helper; the shell itself is pinned by the manifest release_entry artifact, but apply_0039 does not verify the helper owner/mode directly (managed path protection covers plan/handover/ledger).",
+        "The reviewed entry is not installed; installation and any sudoers change require separate user authorization."
+      ],
+      "rollback_rehearsal": {
+        "status": "passed",
+        "artifact_level": "full-stack 0039->0038; real 0038 restore copy, isolated on NAS, no ECS import/deploy",
+        "context": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0038-rollback-20261120T160012Z/context",
+        "compose_sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+        "nginx_sha256": "849f3634cd7b33cbf8dcc0527cff5bc7a9e9a95f30ded26e6f0e372ab3e61554",
+        "site_sha256": "00fa4f2b4c778003de4363abc5036796410cac969f5c2b3fb9ab2769204744a9",
+        "migration": {
+          "from": "20261115_0038",
+          "to": "20261118_0039",
+          "ready": 200,
+          "quick_check": "ok",
+          "foreign_key_errors": 0
+        },
+        "rollback": {
+          "api_image": "benchshop-candidate:api-0038-20261116",
+          "api_id": "sha256:c987deaf946fde623392ca18d0fe5269704c250c687429f78acdd4d3368666dd",
+          "web_image": "benchshop-candidate:web-0038-20261116",
+          "web_id": "sha256:bc8884b74da74bdb3e0017d49bb8f55cb21112ba9900f2f5842a812753b20bee",
+          "api_health": "healthy",
+          "root": 200,
+          "ready": 200,
+          "wechat_enabled": false,
+          "revision": "20261115_0038",
+          "quick_check": "ok",
+          "foreign_key_errors": 0,
+          "api_user": "1000:1000",
+          "api_cap_drop": [
+            "ALL"
+          ],
+          "api_no_new_privileges": true,
+          "web_user": "1000:1001",
+          "web_cap_drop": [
+            "ALL"
+          ],
+          "web_no_new_privileges": true,
+          "web_read_only": true,
+          "web_binding": "127.0.0.1:8081->8080",
+          "stopped": true
+        },
+        "wrong_tag_attempt": {
+          "api_tag": "benchshop-candidate:api-closeout-20261112-v5",
+          "result": "failed: Can not locate revision 20261115_0038; 0036 image, do not use for 0038 rollback"
+        },
+        "report_path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0038-rollback-report-20261120T160355Z.json",
+        "report_sha256": "c5a2949c6ef394a699290d0e8a79502c2d78d4cb73c2307cda67ee66db27d6ac",
+        "security_scan": {
+          "tool": "Trivy 0.76.2",
+          "db_updated_at": "2026-11-19T13:02:29.533007734Z",
+          "api": {
+            "critical": 0,
+            "high": 0,
+            "medium": 10,
+            "low": 0,
+            "json": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/api-0038-current.json",
+            "json_sha256": "82b497cd98af975f51be007693007d763cd3ba03e78ebf7cd8bff9ea1e6ea9fe"
+          },
+          "web": {
+            "critical": 3,
+            "high": 3,
+            "medium": 13,
+            "low": 0,
+            "json": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/web-0038-current.json",
+            "json_sha256": "1d3543e8c42445d991c891e9d2968270dbbc83e2997f779314fba8af80cf0ea7"
+          },
+          "note": "The 0038 fallback images have the same nginx/OpenSSL findings as 0039; rollback does not remove the security risk."
+        }
+      }
+    }
+  },
+  "unresolved": [
+    "Independent build host/CI still not provided. The 0039 images were built on the shared NAS Docker daemon; no 8080 stack mounts or ports were used, but this does not fully satisfy the build-isolation requirement.",
+    "Security gate still fails with the 2026-11-19 vulnerability DB: Web 3 CRITICAL and 3 HIGH (nginx 1.30.6-r1; fixed 1.30.7-r0), 13 MEDIUM; API 10 MEDIUM (OpenSSL 3.5.9-r0; fixed 3.5.9-r1). Rebuild/rescan or obtain written risk acceptance; do not deploy these images as-is.",
+    "Formal installation of the reviewed 0039 entry/helper is not authorized yet; the ECS still runs a65044ec/0862. Installation must be a separate user-approved step.",
+    "Local OCI manifest digests are recorded, but the images still have empty registry RepoDigests. Push to an approved registry and rescan the pushed digest if repo@sha256 is required.",
+    "0038 rollback must use api-0038-20261116/web-0038-20261116; the closeout tags are 0036 images and fail on the 0038 DB. This trap is documented in the review findings.",
+    "Review whether the broad 183.208.210.32 all-TCP rule and unused cloud service SSH ranges should be retained.",
+    "0038 rollback images also fail the same security gate (Web 3 CRITICAL/3 HIGH, API 10 MEDIUM); any risk acceptance must cover both current and rollback images.",
+    "TLS edge (benchshop-debug-web:latest, nginx 1.27.5/OpenSSL 3.3.3, TLSv1.2/1.3) was not included in the 0039 image scan; scan or remediate it separately before public cutover.",
+    "Web Critical/High nginx findings are not reachable under the observed plain-HTTP config, but this is not a written risk acceptance; the image remains unpatched.",
+    "TLS edge scan failed: 3 CRITICAL / 67 HIGH / 103 MEDIUM / 46 LOW on Alpine 3.21.3 (EOL), nginx 1.27.5/OpenSSL 3.3.3; rebuild or separately risk-accept before public cutover.",
+    "Security remediation requires a source revision and separate approval (nginx 1.30.7, OpenSSL 3.5.9-r1, new TLS edge image); candidate pins are recorded but not built.",
+    "Clean security candidates now exist (API fb3d6f15, Web a75aec81, TLS 211d7d7e; 0 findings) but are not source-reviewed, not re-planned, not independent-host-built and not authorized for installation.",
+    "TLS candidate production certificate/DNS/edge validation remains for the approved maintenance window.",
+    "Clean candidates are reproducible from the patch bundle, but still require project source review, a new 0039 plan/entry binding, an independent-host rebuild and installation authorization."
+  ],
+  "result": "handover_receipt_updated_clean_candidates_ready_but_completion_audit_not_complete",
+  "production_readonly_after_review": {
+    "checked_at": "2026-11-20T00:07:20+08:00",
+    "entry_sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+    "helper_sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+    "api": "benchshop-candidate:api-0038-20261116; healthy",
+    "web": "benchshop-candidate:web-0038-20261116; up",
+    "database_revision": "20261115_0038",
+    "database_integrity": "ok",
+    "foreign_key_violations": 0,
+    "tls": "benchshop-tls up; 80/443 and loopback 8443",
+    "receipt_read_by_codex": true,
+    "receipt_writable_by_codex": false,
+    "note": "No 0039 entry/helper installed; no ECS import, deploy, stop-write or TLS change."
+  },
+  "security_reachability": {
+    "assessed_at": "2026-11-20T00:08:57+08:00",
+    "web_nginx": {
+      "config": "listen 8080 plain HTTP; no http2/http3/quic, no mail, no ssl, no resolver, no stream, no alias/map in try_files",
+      "critical_121810": "HTTP/3 not enabled; not reachable",
+      "critical_123007": "HTTP/2 not enabled; not reachable",
+      "critical_123633": "HTTP/2 not enabled; not reachable",
+      "high_113425": "mail proxy not configured; not reachable",
+      "high_118899": "Web listen has no ssl; not reachable on Web",
+      "high_123634": "proxy_pass uses fixed api:8001; no resolver/variables/SSI/mirror; not reachable",
+      "medium_120967": "no ssl_verify_client; not reachable",
+      "medium_123640": "no stream ssl_preread; not reachable",
+      "medium_125283": "try_files has no alias and no map variable; not reachable",
+      "openssl_medium": "CMS/QUIC/GCM-SIV paths are not used by the observed Web config; residual risk only",
+      "conclusion": "Web config makes the 3 Critical and 3 High nginx findings non-reachable in this deployment; this is an analysis, not a risk acceptance."
+    },
+    "tls_edge": {
+      "image": "sha256:78e3b114dd0dcf31441f0ce235926b589c6575e6c6245ae741c85eafd8caec81",
+      "tags": [
+        "benchshop-debug-web:latest",
+        "benchshop-web:pre-icp-20261009"
+      ],
+      "nginx": "1.27.5",
+      "openssl": "3.3.3",
+      "tls_protocols": [
+        "TLSv1.2",
+        "TLSv1.3"
+      ],
+      "listen": "8443 ssl; no http2/http3",
+      "scanned_by_0039": "no",
+      "finding": "TLS edge is a production blocker independent of the 0039 images; it must be rebuilt or separately risk-accepted before public cutover.",
+      "scanned": "yes",
+      "archive": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/tls-edge-20261120T160924Z.tar.gz",
+      "archive_sha256": "2ab6b88dc3aff7863d422ace3e9e98f72ec451ecb61ac5c21ac0735363b0db3d",
+      "report": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/tls-edge-current.json",
+      "report_sha256": "16da33c0b089c7f86f0d568cec09da97c01165a973a6796e50db4e7b5d045b91",
+      "os": "Alpine 3.21.3 (EOL; Trivy warns no security updates)",
+      "counts": {
+        "critical": 3,
+        "high": 67,
+        "medium": 103,
+        "low": 46,
+        "total": 219
+      },
+      "examples": [
+        "CVE-2026-111497 brotli-libs",
+        "CVE-2026-31789 libcrypto3/libssl3",
+        "CVE-2026-33630 c-ares",
+        "CVE-2026-5773/6276/8286/8927/92392 curl"
+      ]
+    },
+    "disposition": "No risk acceptance recorded. 0039 Web config reduces nginx exploitability but the image remains unpatched; TLS edge has 3 Critical/67 High on EOL Alpine and is an independent blocker."
+  },
+  "security_remediation": {
+    "status": "candidates_built_scanned_pending_review",
+    "report": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-candidates-report-20261120T163753Z.json",
+    "report_sha256": "cc3b34ecaa79419ec1210acd3b54725122f730784883448a37c998ada3e808ed",
+    "web": "nginx:1.30.7-alpine @ sha256:4d1d4ce08432dc7dfe4af762cb224ce6b5273ae878f41e020ea2425d02ea91a4; update Dockerfile.web and rebuild/rescan.",
+    "api": "libcrypto3/libssl3 3.5.9-r1; APK SHA 042026082cc9bc7872d1baa81755c50efa70b05f03b5369fdc5f0a1303009720 / 18c5778cbe52e1991303f8531970b05d4e6e036ea08349322f7422f42a689dc7; update Dockerfile.api pins and rebuild/rescan.",
+    "tls_edge": "build new nginx:1.30.7-alpine TLS image with existing config/cert mounts; scan and replace in a separate maintenance window.",
+    "constraint": "source change and TLS replacement require project/user approval; independent Linux build host still required.",
+    "note": "No candidate was installed or deployed; formal 0039 images remain the scanned/unpatched originals.",
+    "candidates": {
+      "api": {
+        "tag": "benchshop-candidate:api-0039-sec1",
+        "id": "sha256:fb3d6f1512668dd8b9045bfb736dffad493d8f486c33d50609bce299636e28f1",
+        "scan": "0 Critical/High/Medium/Low"
+      },
+      "web": {
+        "tag": "benchshop-candidate:web-0039-sec2",
+        "id": "sha256:a75aec81c0ac9bd3bcfe95c7e1c24f56327c68e72fb4079c753552f2dbfba084",
+        "scan": "0 Critical/High/Medium/Low",
+        "oci_manifest_digest": "sha256:1301cb86847ec37d69b1a58b60ae85b4f378eee05504ecf5499fcd684042f617",
+        "export": {
+          "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-sec-artifacts-20261120T164547Z/web-0039-sec2.tar.gz",
+          "sha256": "2e0bb8a014ad59d2433b1ceabfea032945d56393045956690b97014371917fd8"
+        }
+      },
+      "tls": {
+        "tag": "benchshop-candidate:tls-0039-sec2",
+        "id": "sha256:211d7d7ef29deaf042f2fea48418e403e28979663d526024574e798e5a299c7b",
+        "scan": "0 Critical/High/Medium/Low",
+        "oci_manifest_digest": "sha256:9426e3dbf1a45286aba42fa50ec60be65b868231392ff967c88d5ae003af9228",
+        "export": {
+          "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-sec-artifacts-20261120T164547Z/tls-0039-sec2.tar.gz",
+          "sha256": "80c2db8631f635fd4b57833db473abaa6e1bd3bdac48c256e706229c51000d12"
+        }
+      },
+      "api_source": {
+        "tag": "benchshop-candidate:api-0039-src1",
+        "id": "sha256:767950ad78890480e259101df5ed7f3bfce868fdf67d3d5f1c365474ca70b3bb",
+        "scan": "0 Critical/High/Medium/Low",
+        "report": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/api-0039-src1-current.json",
+        "report_sha256": "403e9676d7f13d61b0c9998c44294b58e330c7f0169523c0f763cfaddbed371f",
+        "oci_manifest_digest": "sha256:60fefd27b53d18e3802995b9dc255d79bb11119f849c85ad131b96589407dec3",
+        "export": {
+          "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-sec-artifacts-20261120T164547Z/api-0039-src1.tar.gz",
+          "sha256": "9a0c632de44db99fdeda8beddcb6795887fc7b4a47231eab46d19f5274148d21"
+        }
+      }
+    },
+    "candidate_runtime": "API sec1 + Web sec2: healthy, root 200, ready 200, WeChat false, revision 0039; containers stopped",
+    "candidate_constraints": "not source-reviewed, not re-planned into the 0039 entry, not built on an independent host, not installed/deployed; TLS candidate validated with a synthetic certificate only",
+    "tls_runtime": {
+      "status": "passed_synthetic",
+      "report": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-tls-candidate-runtime-20261120T163932Z.json",
+      "report_sha256": "fbf94c83804183a0edda5333c0e02beec0f8bc07d1297303dc89fb7f82b0768b",
+      "https": {
+        "root": 200,
+        "api_ready": 200,
+        "wechat": 200,
+        "wechat_enabled": false
+      },
+      "note": "Synthetic self-signed certificate only; production certificate/DNS/edge validation remains for the maintenance window."
+    },
+    "bundle": {
+      "path": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-remediation-bundle-20261120T164022Z.tar.gz",
+      "sha256": "7b3e5c9635e8e35e6dff846563dc91ccf25b9861872b39c78f6cc7af0a4884e7",
+      "contents": [
+        "web/Dockerfile.web.patch",
+        "web/Dockerfile.web.sec2",
+        "web/libcrypto3-3.5.9-r1.apk",
+        "web/libssl3-3.5.9-r1.apk",
+        "api/Dockerfile.api.patch",
+        "tls/Dockerfile",
+        "tls/default.conf",
+        "README.md",
+        "SHA256SUMS"
+      ],
+      "note": "Patch bundle only; API derived candidate is scan-clean but the source patch has not been rebuilt; project review and independent-host rebuild required.",
+      "api_patch_rebuilt": true
+    },
+    "oci_note": "Candidate OCI manifest digests are from exported OCI layouts; registry RepoDigests remain empty. Push to an approved registry if repo@sha256 is required."
+  },
+  "completion_audit": {
+    "objective": "Complete the BenchShop 0039 pre-deployment permission handover without importing/deploying or changing formal data/TLS.",
+    "requirements": [
+      {
+        "id": "ssh_restore",
+        "status": "pass",
+        "evidence": "benchshop-codex and NAS backup/monitor paths restored; host key unchanged."
+      },
+      {
+        "id": "backup_0038",
+        "status": "pass",
+        "evidence": "snapshot 20261119T145519448954Z verified/acknowledged at both ends; ECS restore drill passed."
+      },
+      {
+        "id": "build_inputs",
+        "status": "pass",
+        "evidence": "build-inputs SHA 65635b4e..., 308 entries, inner SHA256SUMS pass; 32 wheels verified."
+      },
+      {
+        "id": "formal_0039_images",
+        "status": "partial",
+        "evidence": "original API/Web images built and exported; but security scan fails (Web 3C/3H/13M, API 10M)."
+      },
+      {
+        "id": "security_candidates",
+        "status": "pass_candidate",
+        "evidence": "API src1 767950ad, Web sec2 a75aec81, TLS sec2 211d7d7e; all 0 C/H/M/L; runtime/TLS synthetic pass."
+      },
+      {
+        "id": "oci_identity",
+        "status": "partial",
+        "evidence": "formal OCI digests recorded; registry RepoDigests remain empty."
+      },
+      {
+        "id": "compose_runtime",
+        "status": "pass",
+        "evidence": "Compose render and isolated API/Web/TLS runtime pass with non-root, caps and health checks."
+      },
+      {
+        "id": "entry_review",
+        "status": "pass",
+        "evidence": "0039 package SHA bef651..., patch 22f3a1a7..., tests 59 passed / 12 PASS; patch applies cleanly."
+      },
+      {
+        "id": "six_stage_chain",
+        "status": "partial",
+        "evidence": "helper six-stage and negative-case tests pass; actual ECS six-stage not executed because entry is not installed and install is unauthorized."
+      },
+      {
+        "id": "full_stack_rollback",
+        "status": "pass",
+        "evidence": "isolated 0039->0038 rollback with 0038 images passed; closeout tags are 0036 and must not be used."
+      },
+      {
+        "id": "tls_production_validation",
+        "status": "blocked",
+        "evidence": "only synthetic self-signed certificate tested; production certificate/DNS/edge validation requires an approved window."
+      },
+      {
+        "id": "independent_build_host",
+        "status": "blocked",
+        "evidence": "all builds ran on the shared NAS Docker daemon; no independent Linux/CI host available."
+      },
+      {
+        "id": "source_review_and_replan",
+        "status": "blocked",
+        "evidence": "clean candidates are not source-reviewed or bound to a new 0039 plan/entry; project side must approve."
+      },
+      {
+        "id": "formal_install",
+        "status": "blocked",
+        "evidence": "ECS still runs a65044ec/0862; installation requires explicit user authorization."
+      },
+      {
+        "id": "handover_receipt",
+        "status": "pass",
+        "evidence": "root-owned 0644 receipt at /opt/benchshop-handover/verification/0039-preflight.json; codex read-only."
+      },
+      {
+        "id": "patch_content_review",
+        "status": "pass",
+        "evidence": "API reverse-equality, Web one-line FROM, TLS config hash, bundle SHA256SUMS; candidates 0 findings."
+      }
+    ],
+    "overall": "not_complete",
+    "missing_or_blocked": [
+      "tls_production_validation",
+      "independent_build_host",
+      "source_review_and_replan",
+      "formal_install",
+      "registry_RepoDigest"
+    ],
+    "note": "Passing candidate scans and tests are not treated as completion of the formal cutover; the formal images, independent build, project review/new plan, production TLS validation and installation authorization remain outstanding."
+  },
+  "patch_review": {
+    "assessed_at": "2026-11-20T00:47:13+08:00",
+    "status": "passed_content_scope",
+    "api": "reverse replacement equals original; only libcrypto3/libssl3 3.5.9-r0->r1 URLs and SHA-256 changed; API source rebuild scanned 0.",
+    "web": "patch changes only the FROM line to nginx:1.30.7-alpine@sha256:4d1d4ce0...; Web sec2 scan 0.",
+    "tls": "default.conf SHA-256 fea980... is identical to the production TLS default.conf; TLS sec2 scan 0 and synthetic HTTPS 200.",
+    "bundle": "SHA256SUMS check ok; tar SHA 7b3e5c96...",
+    "limits": "Patch content review, not project approval; build host remains shared NAS; new plan/entry binding and formal install are not done."
+  }
+}

@@ -1,4 +1,5 @@
 import uuid
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
 
 from .database import get_connection
@@ -32,10 +33,12 @@ def create_user(
     role: str = "customer",
     display_name: str = "",
     phone_country: Optional[str] = None,
+    *,
+    db=None,
 ) -> Dict[str, Any]:
     user_id = uuid.uuid4().hex
     encoded = hash_password(password) if password else None
-    with get_connection() as connection:
+    with (get_connection() if db is None else nullcontext(db)) as connection:
         connection.execute(
             """
             INSERT INTO users (id, email, phone, phone_country, password_hash, role, display_name)
@@ -78,16 +81,16 @@ def verify_user_password(user_id: str, password: str) -> bool:
     return bool(row and row["password_hash"] and verify_password(password, row["password_hash"]))
 
 
-def create_session(user: Dict[str, Any]) -> Dict[str, str]:
+def create_session(user: Dict[str, Any], *, provider: str = "password", db=None) -> Dict[str, str]:
     raw_token, token_hash_value, expires_at = issue_token(user["role"] == "guest")
     session_id = uuid.uuid4().hex
-    with get_connection() as connection:
+    with (get_connection() if db is None else nullcontext(db)) as connection:
         connection.execute(
             """
-            INSERT INTO sessions (id, user_id, token_hash, expires_at)
-            VALUES (?, ?, ?, ?)
+            INSERT INTO sessions (id, user_id, token_hash, expires_at, auth_provider)
+            VALUES (?, ?, ?, ?, ?)
             """,
-            (session_id, user["id"], token_hash_value, expires_at),
+            (session_id, user["id"], token_hash_value, expires_at, provider),
         )
     return {"token": raw_token, "token_type": "bearer", "expires_at": expires_at}
 
@@ -105,6 +108,7 @@ def get_user_by_token(raw_token: str) -> Optional[Dict[str, Any]]:
             FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ? AND s.expires_at > ? AND u.enabled = 1 AND u.deleted_at IS NULL
+              AND (s.auth_provider <> 'wechat_web' OR u.role = 'customer')
             """,
             (token_hash, now),
         ).fetchone()

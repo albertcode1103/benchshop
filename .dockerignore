@@ -18,6 +18,8 @@ data/
 backend/
 output/
 outputs/
+# Always generate derivatives from the verified originals during the Web build.
+apps/web/assets/image-variants/
 tmp/
 migration-snapshot/
 **/*.xlsx

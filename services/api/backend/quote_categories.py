@@ -4,8 +4,19 @@ import json
 
 def recover_category_metadata(items, entries, language="zh"):
     metadata = {}
+    catalog_metadata = {}
     sequence = 0
     for entry in entries:
+        if entry.get("item_type") in ("tool", "accessory"):
+            snapshot = entry.get("snapshot") or {}
+            option_id = snapshot.get("option_id")
+            if option_id:
+                key = (entry["item_type"], option_id)
+                value = (snapshot.get("category_sort_order"), snapshot.get("sort_order"), snapshot.get("sort_name"))
+                if key in catalog_metadata and catalog_metadata[key] != value:
+                    catalog_metadata[key] = None
+                else:
+                    catalog_metadata[key] = value
         if entry.get("item_type", "device_config") != "device_config":
             continue
         sequence += 1
@@ -26,6 +37,12 @@ def recover_category_metadata(items, entries, language="zh"):
     result = []
     for item in items:
         item = dict(item)
+        if item.get("kind") in ("tool", "accessory"):
+            candidate = catalog_metadata.get((item["kind"], item.get("source_id")))
+            if candidate:
+                for key, value in zip(("category_sort_order", "sort_order", "sort_name"), candidate):
+                    if item.get(key) in (None, "") and value is not None:
+                        item[key] = value
         if item.get("kind") in ("option", "surcharge"):
             candidate = metadata.get((item.get("device_sequence"), products.get(item.get("device_sequence")), item.get("source_id")))
             if candidate and (not item.get("category_id") or item["category_id"] == candidate["category_id"]):

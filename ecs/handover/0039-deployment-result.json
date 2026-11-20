@@ -1,0 +1,66 @@
+{
+  "generated_at": "2026-11-20T05:41:00Z",
+  "status": "success",
+  "plan_id": "20261120T043125Z",
+  "bundle_sha256": "6a29f5844ae3472f5055bde8fcabd1b39105a49eccbf8e5ed2a1bb559d1b56ca",
+  "window": {
+    "start": "2026-11-20T05:00:00Z",
+    "end": "2026-11-20T07:00:00Z",
+    "maintenance_started_at": "2026-11-20T05:16:26Z",
+    "published_at": "2026-11-20T05:40:19Z"
+  },
+  "stages": {
+    "preflight": "9c6871fab5500bd9cee853a52edc3a624246a38c1b796cc1d1d6bc48afdc383b",
+    "maintenance": "80f0b6706554241e6de4ee4615409e35e58da5395c906a52c0ad0900cea84844",
+    "backup": "3a345aa58e2cc963c38a15abf396d5a78b153529a162f55f3d6085fbbd7a20eb",
+    "stack_ready": "226213f8a44453d0c8deadc6caa2056475a0e256c56735dd59380c0b88573f7b",
+    "tls_ready": "cff6bcfed7ddafa075fec5f5589d2b6016f9fe7ab9abd527135025089e8b808f",
+    "published": "413e7956c9448c8265b56e9ff3f5832811003d6cb6620eab80ef30b66e6d248f"
+  },
+  "final_runtime": {
+    "api_image": "sha256:710d726e1f36570b67910b2df1c68cfba01ab42b753d035e0f6386edc90f8110",
+    "api_user": "1000:1000",
+    "web_image": "sha256:698244c1e5a4f29cc1d363ed08ad7c353b57c205a60f048e0a25a2df0d09a46e",
+    "web_user": "1000:1001",
+    "tls_image": "sha256:8cfe98c84ba454200af26cf1912b1435be936d9944d47c3246c5da848a5c8af7",
+    "tls_user": "root (2C: existing certificate identity retained)",
+    "tls_config": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+    "tls_routes": {"/": "http://web:8080", "/api/": "http://api:8001"},
+    "db_revision": "20261118_0039",
+    "db_integrity": "ok",
+    "foreign_key_violations": 0
+  },
+  "public_checks": {
+    "home": 200,
+    "admin": 200,
+    "ready": 200,
+    "wechat": 200,
+    "wechat_enabled": false
+  },
+  "certificate": {
+    "sha256_fingerprint": "8032539fe3b73e7d78361d39fb701eac42672f70cd43b0465dff2de78a1d1284",
+    "not_after": "2027-01-03T11:56:23Z",
+    "permissions": "unchanged root:root 0600; certificate directory root:root 0700"
+  },
+  "final_backup": {
+    "id": "20261120T051724860041Z",
+    "sha256": "28ce86d796853540c5263e63abffa37df92ca6ed84ed2a8738611912387482cf",
+    "revision": "20261115_0038",
+    "files_verified": 806,
+    "referenced_uploads": 113,
+    "verified": true,
+    "acknowledged": true
+  },
+  "old_assets_retained": {
+    "old_tls_container": "benchshop-tls-pre0039-20261120T051545Z (image 78e3b114..., stopped)",
+    "maintenance_stage_container": "benchshop-tls-maintenance-20261120T053920Z (candidate image, stopped)",
+    "private_stage_container": "benchshop-tls-private-20261120T054015Z (candidate image, stopped)",
+    "old_app_images": "0038 images retained",
+    "old_compose": "/opt/benchshop-production/releases/compose.ecs.yml (89aa3dac...) unchanged"
+  },
+  "notes": [
+    "TLS maintenance/private/switch stages required recreating the single-file bind-mount container to apply new config inodes.",
+    "No old containers or images were deleted.",
+    "The 0039 app images use the reviewed 0039 Compose template; the active 0038 Compose file remains for baseline/rollback reference."
+  ]
+}

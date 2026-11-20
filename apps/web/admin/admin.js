@@ -7,18 +7,11 @@ const CUSTOMER_TOKEN_KEY = "boten_user_token";
 const SIDEBAR_COLLAPSED_KEY = "boten_admin_sidebar_collapsed";
 
 function getStoredCollapsedCategories() { try { const value = JSON.parse(localStorage.getItem("boten-admin-collapsed-categories") || "[]"); return Array.isArray(value) ? value : []; } catch (_) { return []; } }
-const state = { user: null, products: [], users: [], userTotal: 0, userPage: 1, userPageSize: 20, userQuery: "", userRoleFilter: "all", userStatusFilter: "all", userArchivedFilter: false, customerProfiles: [], customerProfileQuery: "", shares: [], shareTotal: 0, sharePage: 1, sharePageSize: 20, shareQuery: "", shareStatus: "active", shareProduct: "", shareCreatedFrom: "", shareCreatedTo: "", shareActiveTotal: 0, shareViewTotal: 0, inquiries: [], inquiryTotal: 0, inquiryPage: 1, inquiryPageSize: 20, inquiryQuery: "", inquiryStatus: "all", quoteQuery: "", quoteStatus: "all", quotes: [], audits: [], countries: [], editingProduct: null, mappingEditor: null, catalogLanguage: localStorage.getItem("boten-admin-language") || "zh", configCatalog: [], collapsedCategories: new Set(getStoredCollapsedCategories()) };
+const state = { user: null, products: [], users: [], userTotal: 0, userPage: 1, userPageSize: 20, userQuery: "", userRoleFilter: "all", userStatusFilter: "all", userArchivedFilter: false, customerProfiles: [], customerProfileQuery: "", shares: [], shareTotal: 0, sharePage: 1, sharePageSize: 20, shareQuery: "", shareStatus: "active", shareProduct: "", shareCreatedFrom: "", shareCreatedTo: "", shareActiveTotal: 0, shareViewTotal: 0, inquiries: [], inquiryTotal: 0, inquiryPage: 1, inquiryPageSize: 20, inquiryQuery: "", inquiryStatus: "all", quoteQuery: "", quoteStatus: "all", quotePage: 1, quoteTotal: 0, quotePageSize: 20, quotes: [], audits: [], countries: [], editingProduct: null, mappingEditor: null, catalogLanguage: localStorage.getItem("boten-admin-language") || "zh", configCatalog: [], collapsedCategories: new Set(getStoredCollapsedCategories()) };
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
-let shareDrawerElement = null;
-let shareDrawerBackdrop = null;
-let inquiryDrawerElement = null;
-let inquiryDrawerBackdrop = null;
+let businessDetailDialog = null;
 let shareSearchTimer = null;
-let previousShareFocus = null;
-let previousInquiryFocus = null;
-let inquiryBackgroundState = null;
-let shareBackgroundInert = false;
 const listRequests = { users: 0, shares: 0, inquiries: 0, quotes: 0 };
 let sessionGeneration = 0;
 function beginListRequest(key) {
@@ -38,6 +31,7 @@ function closeTableActionMenus(except = null) {
 }
 
 function positionTableActionMenu(menu) {
+  if (menu.closest(".business-detail-frame > footer")) return;
   const summary = menu.querySelector("summary");
   const panel = menu.querySelector(":scope > div");
   if (!summary || !panel || !menu.open) return;
@@ -51,6 +45,77 @@ function positionTableActionMenu(menu) {
     ? below
     : Math.max(viewportPadding, summaryRect.top - menuHeight - 6);
   Object.assign(panel.style, { position: "fixed", right: "auto", left: `${left}px`, top: `${top}px`, zIndex: "100" });
+}
+
+function businessActionMenu(label, actions, showEmpty = false) {
+  const name = escapeHtml(label);
+  return actions
+    ? `<details class="table-actions-menu"><summary aria-label="${name}">更多</summary><div>${actions}</div></details>`
+    : showEmpty ? '<button class="table-action" type="button" aria-disabled="true" title="无其他操作">更多</button>' : "";
+}
+
+function businessRowActions(label, view, edit, more, reason = "当前记录不可编辑") {
+  const editAction = edit === "" ? `<button class="table-action" type="button" aria-disabled="true" title="${escapeHtml(reason)}" aria-label="编辑（${escapeHtml(reason)}）">编辑</button>` : edit ?? "";
+  return `<span class="table-actions business-row-actions">${view}${editAction}${businessActionMenu(label, more, true)}</span>`;
+}
+
+function openBusinessDetail(kind, heading, populate) {
+  const frame = document.createElement("div");
+  frame.className = "business-detail-frame";
+  frame.dataset.detailKind = kind;
+  if (["share", "inquiry", "quote", "published-quote", "received-quote"].includes(kind)) frame.classList.add("commerce-detail");
+  const parent = businessDetailDialog?.firstElementChild;
+  const trigger = document.activeElement;
+  const opener = trigger?.closest(".table-actions-menu > div")?.parentElement.querySelector("summary") || trigger;
+  const previousScroll = parent?.querySelector(".share-drawer-body").scrollTop || 0;
+  frame.innerHTML = `<header class="share-drawer-header"><div class="business-detail-heading">
+    ${parent ? '<button class="button button-quiet" type="button" data-detail-back aria-label="返回上一级">‹ 返回</button>' : ""}
+    <h2 id="business-detail-title">${escapeHtml(heading)}</h2></div>
+    <button class="icon-button" type="button" data-detail-close aria-label="关闭" autofocus>×</button></header>
+    <div class="share-drawer-body business-detail-body"></div><footer class="share-drawer-footer" hidden></footer>`;
+  const root = businessDetailDialog || document.createElement("dialog");
+  if (!businessDetailDialog) {
+    root.className = "business-detail-drawer share-drawer open";
+    root.setAttribute("aria-labelledby", "business-detail-title");
+    root.addEventListener("close", () => {
+      if (businessDetailDialog === root) businessDetailDialog = null;
+      document.body.classList.remove("share-drawer-open");
+      root.remove();
+      if (opener?.isConnected) opener.focus({ preventScroll: true });
+      else $(".nav-item.active, [data-view].active")?.focus({ preventScroll: true });
+    }, { once: true });
+    document.body.append(root);
+    businessDetailDialog = root;
+  }
+  root.replaceChildren(frame);
+  frame.close = () => { if (root.firstElementChild === frame) root.close(); };
+  $("[data-detail-close]", frame).addEventListener("click", frame.close);
+  $("[data-detail-back]", frame)?.addEventListener("click", () => {
+    root.replaceChildren(parent);
+    $(".share-drawer-body", parent).scrollTop = previousScroll;
+    if (opener?.isConnected && !opener.disabled) opener.focus({ preventScroll: true });
+    else $("[data-detail-close]", parent).focus({ preventScroll: true });
+  });
+  if (!root.open) {
+    document.body.classList.add("share-drawer-open");
+    root.showModal();
+  }
+  $("[data-detail-close]", frame).focus({ preventScroll: true });
+  const body = $(".share-drawer-body", frame);
+  const footer = $(".share-drawer-footer", frame);
+  async function load() {
+    body.innerHTML = '<p class="share-result-loading" role="status">正在加载详情…</p>';
+    footer.hidden = true;
+    try {
+      await populate({frame, body, footer, title: $("h2", frame)});
+      footer.hidden = !footer.hasChildNodes();
+    } catch (error) {
+      body.innerHTML = `<p class="share-result-error" role="alert">${escapeHtml(error.message || "无法加载详情")}</p>
+        <button class="button button-secondary" type="button" data-detail-retry>重试</button>`;
+      $("[data-detail-retry]", body).addEventListener("click", load);
+    }
+  }
+  return load();
 }
 
 class ApiError extends Error {
@@ -236,17 +301,24 @@ async function runButtonAction(button, pendingLabel, action) {
   finally { button.disabled = false; button.removeAttribute("aria-busy"); button.textContent = originalLabel; }
 }
 
-function formatDate(value) {
+function formatDate(value, timeZone) {
   if (!value) return "—";
-  return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(value));
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "—";
+  return new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "2-digit", day: "2-digit", timeZone }).format(date);
 }
 
-function formatDateTime(value) {
+function formatShareDate(value) {
+  const timestamp = value?.replace(/^(\d{4}-\d{2}-\d{2}) (\d{2}:\d{2}:\d{2}(?:\.\d+)?)$/, "$1T$2Z");
+  return formatDate(timestamp, "Asia/Shanghai");
+}
+
+function formatDateTime(value, {seconds = true} = {}) {
   if (!value) return "—";
   const date = new Date(String(value).includes("T") ? value : `${value.replace(" ", "T")}Z`);
   return Number.isNaN(date.getTime()) ? String(value) : new Intl.DateTimeFormat("zh-CN", {
     year: "numeric", month: "2-digit", day: "2-digit",
-    hour: "2-digit", minute: "2-digit", second: "2-digit", hour12: false,
+    hour: "2-digit", minute: "2-digit", ...(seconds ? {second: "2-digit"} : {}), hour12: false,
   }).format(date);
 }
 
@@ -363,6 +435,7 @@ function restoreUserFilterState() {
 }
 
 function syncBusinessFilterUrl() {
+  renderBusinessFilterScope();
   const url = new URL(window.location.href);
   const values = {
     shareQuery: state.shareQuery,
@@ -373,6 +446,8 @@ function syncBusinessFilterUrl() {
     inquiryPage: state.inquiryPage > 1 ? String(state.inquiryPage) : "",
     quoteQuery: state.quoteQuery,
     quoteStatus: state.quoteStatus,
+    quotePage: state.quotePage > 1 ? String(state.quotePage) : "",
+    ...Object.fromEntries(["quoteCreatedFrom", "quoteCreatedTo", "inquiryCreatedFrom", "inquiryCreatedTo", "inquiryScope", "shareCreatedFrom", "shareCreatedTo"].map(key => [key, state[key]])),
     inquiryQueue: state.inquiryQueue,
     quoteDue: state.quoteDue ? "due" : "",
   };
@@ -388,12 +463,15 @@ function restoreBusinessFilterState() {
   state.inquiryQuery = query.get("inquiryQuery") || "";
   state.inquiryStatus = ["business_new", "business_assigned", "business_contacted", "business_pending", "business_sent", "business_archived", "business_closed", "business_cancelled"].includes(query.get("inquiryStatus")) ? query.get("inquiryStatus") : "all";
   state.inquiryPage = Math.max(1, Number(query.get("inquiryPage") || 1) || 1);
-  state.inquiryQueue = ["followup", "stale"].includes(query.get("inquiryQueue")) ? query.get("inquiryQueue") : "all";
+  state.inquiryQueue = ["followup", "stale", "unassigned"].includes(query.get("inquiryQueue")) ? query.get("inquiryQueue") : "all";
   state.quoteDue = query.get("quoteDue") === "due";
+  state.quotePage = Math.max(1, Number(query.get("quotePage") || 1) || 1);
+  for (const key of ["quoteCreatedFrom", "quoteCreatedTo", "inquiryCreatedFrom", "inquiryCreatedTo", "inquiryScope", "shareCreatedFrom", "shareCreatedTo"]) state[key] = query.get(key) || "";
+  renderBusinessFilterScope();
   $("#inquiry-queue-filter").value = state.inquiryQueue;
   $("#quote-due-filter").value = state.quoteDue ? "due" : "all";
   state.quoteQuery = query.get("quoteQuery") || "";
-  state.quoteStatus = ["draft", "sent", "archived"].includes(query.get("quoteStatus")) ? query.get("quoteStatus") : "all";
+  state.quoteStatus = ["draft", "unexported", "exported", "sent", "archived"].includes(query.get("quoteStatus")) ? query.get("quoteStatus") : "all";
   if ($("#share-query")) $("#share-query").value = state.shareQuery;
   if ($("#share-status-filter")) $("#share-status-filter").value = state.shareStatus;
   if ($("#inquiry-query")) $("#inquiry-query").value = state.inquiryQuery;
@@ -402,8 +480,28 @@ function restoreBusinessFilterState() {
   if ($("#quote-status-filter")) $("#quote-status-filter").value = state.quoteStatus;
 }
 
+function addBusinessDateRange(query, prefix) {
+  if (state[prefix + "CreatedFrom"]) query.set("created_from", state[prefix + "CreatedFrom"]);
+  if (state[prefix + "CreatedTo"]) query.set("created_to", state[prefix + "CreatedTo"]);
+}
+
+function renderBusinessFilterScope() {
+  for (const [view, prefix] of [["shares", "share"], ["inquiries", "inquiry"], ["quotes", "quote"]]) {
+    const chip = $(`#${prefix}-scope-summary`);
+    if (!chip) continue;
+    const from = state[prefix + "CreatedFrom"], to = state[prefix + "CreatedTo"];
+    const parts = [from || to ? `${from || "不限"} 至 ${to || "不限"}（北京时间）` : "", view === "inquiries" && state.inquiryScope === "assigned" ? "分配给我" : ""].filter(Boolean);
+    if (view === "inquiries" && state.inquiryQueue && state.inquiryQueue !== "all") {
+      parts.push(({followup: "待跟进", unassigned: "未分配", stale: "待跟进 · 3天未更新"})[state.inquiryQueue] || "");
+    }
+    chip.textContent = parts.join(" · ");
+    chip.hidden = !parts.length;
+  }
+}
+
 function quoteListPath() {
-  const query = new URLSearchParams({ status: state.quoteStatus });
+  const query = new URLSearchParams({ status: state.quoteStatus, page: state.quotePage, page_size: state.quotePageSize });
+  addBusinessDateRange(query, "quote");
   if (state.quoteDue) query.set("due", "true");
   if (state.quoteQuery) query.set("query", state.quoteQuery);
   return `/api/v1/quotes?${query}`;
@@ -421,9 +519,9 @@ async function loadUsers() {
 
 function shareListPath() {
   const query = new URLSearchParams({ page: String(state.sharePage), page_size: String(state.sharePageSize), status: state.shareStatus });
+  addBusinessDateRange(query, "share");
   if (state.shareQuery) query.set("query", state.shareQuery);
-  const endpoint = state.user?.role === "admin" ? "/api/v1/admin/shares" : "/api/v1/staff/shares";
-  return `${endpoint}?${query}`;
+  return `/api/v1/staff/shares?${query}`;
 }
 
 async function loadShares() {
@@ -440,6 +538,8 @@ async function loadShares() {
 
 function inquiryListPath() {
   const query = new URLSearchParams({ page: String(state.inquiryPage), page_size: String(state.inquiryPageSize), status: state.inquiryStatus, lang: state.catalogLanguage === "en" ? "en" : "zh" });
+  addBusinessDateRange(query, "inquiry");
+  if (state.inquiryScope) query.set("scope", state.inquiryScope);
   if (state.inquiryQuery) query.set("query", state.inquiryQuery);
   if (state.inquiryQueue && state.inquiryQueue !== "all") query.set("queue", state.inquiryQueue);
   return `/api/v1/staff/inquiries?${query}`;
@@ -531,7 +631,7 @@ async function loadData() {
     state.inquiryTotal = Number(inquiries?.total || 0);
     state.inquiryPage = Number(inquiries?.page || 1);
   }
-  if (currentLists.quotes() && initialPaths.quotes === quoteListPath()) state.quotes = quotes?.items || [];
+  if (currentLists.quotes() && initialPaths.quotes === quoteListPath()) setQuotePage(quotes);
   state.products = products?.items || [];
   state.configCatalog = configCatalog?.items || [];
   state.countries = countries?.items || [];
@@ -544,13 +644,12 @@ async function loadData() {
   renderConfigCatalog(state.configCatalog);
   renderAll();
   setTimeout(() => {
-    addCatalogLanguageSwitches();
     applyCatalogLanguage(state.catalogLanguage);
     restoreCollapsedCategories();
   }, 0);
 
   const errorTargets = {
-    shares: ["#shares-table", 8], inquiries: ["#inquiries-table", 8], quotes: ["#quotes-table", 5], products: ["#products-table", 4],
+    shares: ["#shares-table", 6], inquiries: ["#inquiries-table", 6], quotes: ["#quotes-table", 6], products: ["#products-table", 4],
     configCatalog: ["#config-catalog-list", 0], users: ["#users-table", 5], customerProfiles: ["#customer-profiles-table", 5], audits: ["#audit-table", 5]
   };
   failures.forEach(({ key, error }) => {
@@ -616,7 +715,6 @@ async function editConfigCategory(category) { categoryCard(category); }
 function addLanguageToggles() { ["#product-dialog", "#config-option-dialog"].forEach((selector) => { const dialog = $(selector); const header = $(".dialog-card > header", dialog); if (!header || $(".lang-toggle", header)) return; const box = document.createElement("div"); box.className = "catalog-language dialog-language"; box.innerHTML = '<button type="button" class="lang-toggle active" data-lang="zh" aria-pressed="true">中文</button><button type="button" class="lang-toggle" data-lang="en" aria-pressed="false">EN</button>'; box.addEventListener("click", (event) => { const button = event.target.closest(".lang-toggle"); if (!button) return; event.stopPropagation(); toggleDialogLanguage(button); }); header.appendChild(box); }); const examples={name:"例如：CR318C",name_en:"例如：CR318C",title_name:"例如：共轨喷油器试验台",title_name_en:"例如：Common Rail Test Bench",description:"例如：适用于多种喷油器测试",description_en:"例如：Designed for common rail injector testing",code:"例如：BTK-1019",price:"例如：1500"}; Object.entries(examples).forEach(([name,placeholder])=>$$(`[name="${name}"]`).forEach(el=>{if(!el.placeholder)el.placeholder=placeholder;})); }
 function toggleDialogLanguage(button) { const dialog = button.closest("dialog"); const lang = button.dataset.lang; $$(".lang-toggle", dialog).forEach((item) => { const active = item === button; item.classList.toggle("active", active); item.setAttribute("aria-pressed", String(active)); }); $$('[name$="_en"]', dialog).forEach((field) => { const label = field.closest("label"); if (label) label.hidden = lang !== "en"; }); $$('[name="name"],[name="title_name"],[name="description"]', dialog).forEach((field) => { const label = field.closest("label"); if (label) label.hidden = lang === "en"; }); $$('[data-color-name-lang]', dialog).forEach((label) => { label.hidden = label.dataset.colorNameLang !== lang; }); if (dialog.id === "product-dialog") { state.catalogLanguage = lang; localStorage.setItem("boten-admin-language", lang); renderMappingEditor(); } }
 function applyCatalogLanguage(lang) { state.catalogLanguage=lang; $$(".catalog-language button").forEach(b=>b.classList.toggle("active",b.dataset.catalogLang===lang)); $$("#products-table tr").forEach((row,i)=>{const p=state.products[i];if(!p)return;const cells=row.children;cells[0].querySelector("strong").textContent=lang==="en"?(p.name_en||p.name):p.name;cells[1].textContent=lang==="en"?(p.title_name_en||p.title_name):p.title_name;}); $$(".config-catalog-group").forEach((group,i)=>{const c=state.configCatalog[i];if(!c)return;group.querySelector("h3").textContent=lang==="en"?(c.name_en||c.name):c.name;const p=group.querySelector("header p");if(p)p.textContent=lang==="en"?(c.description_en||c.description||""):(c.description||"");$$('tbody tr',group).forEach((row,n)=>{const o=c.options[n];if(!o)return;const cell=row.children[1];cell.childNodes[0].textContent=lang==="en"?(o.name_en||o.name):o.name;const small=cell.querySelector("small");if(small)small.textContent=lang==="en"?(o.description_en||o.description||""):(o.description||"");});}); }
-function addCatalogLanguageSwitches(){[["products","设备目录"],["config-catalog","配置目录"]].forEach(([view])=>{const header=$(`[data-view-panel="${view}"] .panel-header`);if(!header||$(".catalog-language",header))return;const box=document.createElement("div");box.className="catalog-language";box.innerHTML='<button type="button" class="active" data-catalog-lang="zh">中文</button><button type="button" data-catalog-lang="en">EN</button>';header.appendChild(box);box.addEventListener("click",e=>{const b=e.target.closest("[data-catalog-lang]");if(b)applyCatalogLanguage(b.dataset.catalogLang);});});}
 function openConfigOptionEditor(option) {
   const form = $("#config-option-form");
   form.dataset.optionVersion = String(option.version || 1);
@@ -895,7 +993,11 @@ async function loadCustomerProfiles() {
   renderCustomerProfiles();
   try {
     const query = new URLSearchParams({query: state.customerProfileQuery, page: customerProfileList.page, page_size: customerProfileList.pageSize});
-    const result = await api(`/api/v1/staff/customer-profiles?${query}`);
+    if (typeof customerWorkspace !== "undefined") {
+      query.set("scope", customerWorkspace.scope);
+      query.set("ownership", customerWorkspace.ownership);
+    }
+    const result = await api(`/api/v1/staff/${typeof customerWorkspace !== "undefined" ? "customer-workspace" : "customer-profiles"}?${query}`);
     if (request !== customerProfileList.request) return;
     const lastPage = Math.max(1, Math.ceil(result.total / customerProfileList.pageSize));
     if (customerProfileList.page > lastPage) { customerProfileList.page = lastPage; return loadCustomerProfiles(); }
@@ -913,10 +1015,11 @@ function renderCustomerProfiles() {
   const target = $("#customer-profiles-table");
   if (!target) return;
   target.innerHTML = state.customerProfiles.map((profile) => {
+    if (typeof customerWorkspaceRow === "function") return customerWorkspaceRow(profile);
     const linked = profile.linked_user_id
       ? `<span class="badge good">已关联账号</span><small class="business-cell-meta">${escapeHtml(profile.linked_user_display_name || profile.linked_user_email || "客户账号")}</small>`
       : '<span class="badge">手动客户</span>';
-    return `<tr><td><strong>${escapeHtml(profile.display_name || "未命名客户")}</strong>${state.user?.role === "admin" ? `<small class="business-cell-meta">所属：${escapeHtml(profile.owner_name || "待分配")}</small>` : ""}</td><td>${renderCustomerLines(profile.display_name, profile.email, profile.phone)}${profile.address ? `<small class="business-cell-meta">${escapeHtml(profile.address)}</small>` : ""}</td><td>${linked}</td><td>${escapeHtml(formatDate(profile.updated_at))}</td><td class="align-right"><span class="table-actions"><button class="table-action" data-edit-customer-profile="${escapeHtml(profile.id)}">编辑</button><details class="table-actions-menu"><summary aria-label="更多客户资料操作">更多</summary><div><button class="table-action" data-customer-profile-history="${escapeHtml(profile.id)}">修改记录</button></div></details></span></td></tr>`;
+    return `<tr><td><strong>${escapeHtml(profile.display_name || "未命名客户")}</strong>${state.user?.role === "admin" ? `<small class="business-cell-meta">所属：${escapeHtml(profile.owner_name || "待分配")}</small>` : ""}</td><td>${renderCustomerLines(profile.display_name, profile.email, profile.phone, true)}${profile.address ? `<small class="business-cell-meta">${escapeHtml(profile.address)}</small>` : ""}</td><td>${linked}</td><td>${escapeHtml(formatDate(profile.updated_at))}</td><td class="align-right"><span class="table-actions"><button class="table-action" data-edit-customer-profile="${escapeHtml(profile.id)}">编辑</button><details class="table-actions-menu"><summary aria-label="更多客户资料操作">更多</summary><div><button class="table-action" data-customer-profile-history="${escapeHtml(profile.id)}">修改记录</button></div></details></span></td></tr>`;
   }).join("") || `<tr><td colspan="5" class="empty">${customerProfileList.loading ? "正在加载…" : customerProfileList.error ? "客户资料未加载，请重试" : "暂无匹配客户资料"}</td></tr>`;
   const pages = Math.max(1, Math.ceil(customerProfileList.total / customerProfileList.pageSize));
   $("#customer-profile-status").textContent = customerProfileList.error ? `更新失败，保留上次结果：${customerProfileList.error}` : customerProfileList.loading ? "正在加载…" : "";
@@ -932,11 +1035,33 @@ function renderShares() {
     const valid = share.active && new Date(share.expires_at) > new Date();
     const canReopen = isAdmin && !share.active && new Date(share.expires_at) > new Date();
     const quoteLabel = share.own_latest_quote_id ? "查看我的报价" : Number(share.quote_count || 0) ? "再次报价" : "报价";
-    const actions = valid ? `<span class="table-actions"><button class="table-action" data-lookup-share="${escapeHtml(share.code)}">查看</button><details class="table-actions-menu"><summary aria-label="更多分享操作">更多</summary><div><button class="table-action" data-export-share="${escapeHtml(share.code)}">导出 PDF</button><button class="table-action" data-quote-share="${escapeHtml(share.code)}">${quoteLabel}</button>${isAdmin ? `<button class="table-action danger" data-close-share="${share.id}">关闭</button>` : ""}</div></details></span>` : canReopen ? `<button class="table-action" data-open-share="${share.id}">重新启用</button>` : "—";
+    const more = valid
+      ? `<button class="table-action" data-export-share="${escapeHtml(share.code)}">导出 PDF</button>
+        <button class="table-action" data-quote-share="${escapeHtml(share.code)}">${quoteLabel}</button>
+        ${isAdmin ? `<button class="table-action danger" data-close-share="${escapeHtml(share.id)}">关闭</button>` : ""}`
+      : canReopen ? `<button class="table-action" data-open-share="${escapeHtml(share.id)}">重新启用</button>` : "";
+    const view = `<button class="table-action" type="button" ${valid ? "data-lookup-share" : "data-view-inactive-share"}="${escapeHtml(share.code)}">查看</button>`;
+    const actions = businessRowActions("更多分享操作", view, null, more);
     const itemCountLabel = renderShareItemSummary(share);
     const statusText = !share.active ? "已关闭" : valid ? "有效" : "已过期";
-    const activity = `${formatNumber(share.view_count)} 次访问${share.last_viewed_at ? ` · 最近 ${escapeHtml(formatDate(share.last_viewed_at))}` : ""}`;
-    return `<tr><td><button class="share-code-button" translate="no" data-lookup-share="${escapeHtml(share.code)}" ${valid ? "" : "disabled"}>${escapeHtml(share.code)}</button><small class="business-cell-meta">${escapeHtml(formatDateTime(share.created_at))}</small></td><td>${renderCustomerLines(share.sender_name, share.sender_email, share.sender_phone)}</td><td>${itemCountLabel}</td><td><span class="badge ${valid ? "good" : "off"}">${statusText}</span><small class="business-cell-meta">有效期至 ${escapeHtml(formatDate(share.expires_at))}</small><small class="business-cell-meta">${activity}</small></td><td>${renderQuoteSourceStatus(share)}</td><td class="align-right">${actions}</td></tr>`;
+    return `<tr>
+      <td>
+        <button class="share-code-button" translate="no" data-lookup-share="${escapeHtml(share.code)}" ${valid ? "" : "disabled"}>${escapeHtml(share.code)}</button>
+        <small class="business-cell-meta">创建日期：${formatShareDate(share.created_at)}</small>
+        <small class="business-cell-meta">失效日期：${formatShareDate(share.expires_at)}</small>
+      </td>
+      <td data-label="发送人">${renderCustomerLines(share.sender_name, share.sender_email, share.sender_phone)}</td>
+      <td class="share-list-note" data-label="分享备注"><div class="business-cell-clamp">${escapeHtml(share.note?.trim() || "—")}</div></td>
+      <td data-label="分享内容">${itemCountLabel}</td>
+      <td data-label="状态与访问">
+        <div class="business-status-stack">
+          <span class="badge ${valid ? "good" : "off"}">${statusText}</span>
+          ${renderQuoteSourceStatus(share)}
+          <span class="badge">${formatNumber(share.view_count || 0)} 次访问</span>
+        </div>
+      </td>
+      <td class="align-right">${actions}</td>
+    </tr>`;
   }).join("") || '<tr><td colspan="6" class="empty">暂无分享记录</td></tr>';
   const pages = Math.max(1, Math.ceil(state.shareTotal / state.sharePageSize));
   if ($("#share-page-summary")) $("#share-page-summary").textContent = `共 ${state.shareTotal} 条 · 第 ${state.sharePage}/${pages} 页`;
@@ -945,57 +1070,266 @@ function renderShares() {
 }
 
 function renderShareItemSummary(share) {
-  const hasTypedCounts = ["device_count", "tool_quantity", "accessory_quantity"].some((key) => Object.prototype.hasOwnProperty.call(share, key));
+  const hasTypedCounts = ["device_count", "kit_quantity", "tool_quantity", "accessory_quantity"].some((key) => Object.prototype.hasOwnProperty.call(share, key));
   const counts = hasTypedCounts
-    ? { device: Number(share.device_count || 0), tool: Number(share.tool_quantity || 0), accessory: Number(share.accessory_quantity || 0) }
-    : { device: Number(share.item_count || 0), tool: 0, accessory: 0 };
-  return renderCommerceCountLines(counts);
+    ? { device: Number(share.device_count || 0), kit: Number(share.kit_quantity || 0), tool: Number(share.tool_quantity || 0), accessory: Number(share.accessory_quantity || 0) }
+    : { other: Number(share.item_count || 0) };
+  const models = share.document_version === 2 ? String(share.product_summary || "").split(",").map(name => name.trim()).filter(Boolean) : [];
+  return renderCommerceCountLines(counts, models);
 }
 
-function renderCommerceCountLines(counts) {
-  const lines = [[Number(counts.device || 0), "台设备"], [Number(counts.tool || 0), "件工具"], [Number(counts.accessory || 0), "件附件"]]
-    .filter(([count]) => count > 0)
-    .map(([count, label]) => `<div>${escapeHtml(formatNumber(count))}${label}</div>`)
-    .join("");
-  return lines ? `<div class="business-content-counts">${lines}</div>` : '<span class="business-cell-empty">未包含有效项目</span>';
+function formatCommerceCounts(counts) {
+  return [[Number(counts.device || 0), "台设备"], [Number(counts.kit || 0), "件独立套件"], [Number(counts.tool || 0), "件工具"], [Number(counts.accessory || 0), "件附件"], [Number(counts.custom || 0), "项自定义"], [Number(counts.other || 0), "个其他项目"]]
+    .filter(([count]) => Number.isSafeInteger(count) && count > 0)
+    .map(([count, label]) => `${formatNumber(count)}\u00a0${label}`)
+    .join(" · ");
 }
 
-function renderCustomerLines(name, email, phone) {
-  const lines = [name, email, phone]
-    .map((value) => String(value || "").trim())
-    .filter(Boolean)
-    .map((value, index) => `<span${index === 0 ? ' class="customer-name"' : ""}>${escapeHtml(value)}</span>`)
-    .join("");
-  return lines ? `<span class="business-customer-lines">${lines}</span>` : '<span class="business-cell-empty">未填写</span>';
+function renderCommerceCountLines(counts, models = []) {
+  const summary = formatCommerceCounts(counts);
+  return summary ? `<div class="business-content-counts">${models.length ? `<strong class="business-cell-clamp" translate="no">${escapeHtml(models[0])}${models.length > 1 ? ` 等 ${models.length} 个机型` : ""}</strong>` : ""}<span>${escapeHtml(summary)}</span></div>` : '<span class="business-cell-empty">未包含有效项目</span>';
+}
+
+function renderCustomerLines(name, email, phone, detail = false) {
+  if (detail) {
+    const values = [name, email, phone].map(value => String(value || "").trim()).filter(Boolean);
+    if (values.length) return `<span class="business-customer-lines">${values.map(value => `<span>${escapeHtml(value)}</span>`).join("")}</span>`;
+  }
+  const label = [name, email, phone].map(value => String(value || "").trim()).find(Boolean);
+  return label ? `<span class="customer-name">${escapeHtml(label)}</span>` : '<span class="business-cell-empty">未填写</span>';
+}
+
+function renderQuoteCustomerLines(name, phone, email) {
+  const text = value => escapeHtml(String(value || "").trim() || "—");
+  return `<span class="business-customer-lines"><span class="customer-name">${text(name)}</span><span>${text(phone)}</span><span>${text(email)}</span></span>`;
+}
+
+function renderQuoteListSource(quote) {
+  const code = String(quote.source_code || "").trim();
+  let type = quote.source_type;
+  if (type !== "share" && type !== "inquiry") {
+    if (quote.source_inquiry_id || /^BTI-\d{8}-\d+$/i.test(code)) type = "inquiry";
+    else if (quote.source_share_id || /^\d{6}$/.test(code)) type = "share";
+  }
+  const linked = type === "share" || type === "inquiry";
+  const labels = { share: "分享记录", inquiry: "询价记录", direct: "直接创建" };
+  const label = Object.hasOwn(labels, type) ? labels[type] : "未记录";
+  const reference = code && linked
+    ? `<br><span translate="no">${escapeHtml(code)}</span>` : "";
+  return `<small class="business-cell-meta quote-list-source">来源于：${label}${reference}</small>`;
 }
 
 function renderQuotes() {
   const target = $("#quotes-table"); if (!target) return;
   target.innerHTML = state.quotes.map((quote) => {
-    const symbol = quote.currency === "USD" ? "$" : "¥";
+    const priced = quote.published_summary || quote;
     const status = quote.lifecycle_status || "draft";
-    const delivery = Number(quote.delivery_count || 0) ? `已发送给 ${escapeHtml(quote.recipient_summary || `${quote.delivery_count} 个账号`)}` : "尚未发送";
-    const number = quote.quote_number || quote.id.slice(0, 8);
-    const source = quote.source_type === "inquiry" || quote.source_inquiry_id
-      ? `来源：客户询价${quote.source_code ? ` · ${quote.source_code}` : ""}`
-      : quote.source_type === "share" || quote.source_share_id
-        ? `来源：分享配置${quote.source_code ? ` · ${quote.source_code}` : ""}`
-        : "来源：直接创建";
-    const primary = status === "archived" ? `<button class="table-action" data-restore-quote="${escapeHtml(quote.id)}">恢复</button>` : `<button class="table-action" data-edit-quote="${escapeHtml(quote.id)}">编辑</button>`;
+    const exported = status === "draft" && quote.exported_at;
+    const statusLabel = exported ? "已导出" : quoteLifecycleLabel(status);
+    const updateBadge = quote.has_unsent_changes ? '<span class="badge warn" title="当前报价有未发送修改">有更新</span>' : "";
+    const viewAction = `<button class="table-action" type="button" data-view-quote="${escapeHtml(quote.id)}">查看</button>`;
+    const editAction = status === "archived" ? "" : `<button class="table-action" type="button" data-edit-quote="${escapeHtml(quote.id)}">编辑</button>`;
+    const secondary = status === "archived" ? `<button class="table-action" data-restore-quote="${escapeHtml(quote.id)}">恢复</button>` : "";
     const destructive = status === "draft" ? `<button class="table-action danger" data-delete-quote="${escapeHtml(quote.id)}">删除</button>` : `<button class="table-action danger" data-archive-quote="${escapeHtml(quote.id)}">归档</button>`;
     const exportAction = status === "archived" ? "" : `<button class="table-action" data-export-quote="${escapeHtml(quote.id)}">导出 PDF</button>`;
     const deliverAction = status === "archived" ? "" : `<button class="table-action" data-quote-deliver="${escapeHtml(quote.id)}">发送给客户</button>`;
-    const actions = `<span class="table-actions">${primary}<details class="table-actions-menu"><summary aria-label="更多报价操作">更多</summary><div>${exportAction}${deliverAction}<button class="table-action" data-quote-history="${escapeHtml(quote.id)}">版本与发送历史</button>${status === "archived" ? "" : destructive}</div></details></span>`;
-    return `<tr><td><strong class="business-cell-title">${escapeHtml(quote.title)}</strong><small class="business-cell-meta"><span translate="no">${escapeHtml(number)}</span> · <span title="记录版本：保存、发送或状态变更时递增">V${formatNumber(quote.version || 1)}</span></small><small class="business-cell-meta">${escapeHtml(source)}</small></td><td>${renderCustomerLines(quote.customer_name, quote.customer_email, quote.customer_phone)}</td><td><span class="badge ${status === "archived" ? "off" : status === "sent" ? "good" : ""}">${escapeHtml(quoteLifecycleLabel(status))}</span><small class="business-cell-meta">${delivery}</small></td><td>${escapeHtml(quote.display_name || quote.email || quote.phone || "—")}<small class="business-cell-meta">更新于 ${escapeHtml(formatDate(quote.updated_at))}</small></td><td class="business-number-cell">${symbol}${formatNumber(quote.total_price, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td><td class="align-right">${actions}</td></tr>`;
-  }).join("") || '<tr><td colspan="6" class="empty">暂无报价单</td></tr>';
+    const more = `${secondary}${exportAction}${deliverAction}<button class="table-action" data-quote-history="${escapeHtml(quote.id)}">版本与发送历史</button>${status === "archived" ? "" : destructive}`;
+    const actions = businessRowActions("更多报价操作", viewAction, editAction, more, "报价已归档");
+    const currency = escapeHtml(priced.currency || quote.currency || "CNY");
+    const amount = (priced.price_pending ?? (priced.items || []).some(item => item.price_pending && !Number(item.price)))
+      ? "待报价" : formatNumber(priced.total_price, {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    const overview = priced.order_overview;
+    return `<tr><td>
+      <button class="business-cell-title business-record-link" type="button" data-view-quote="${escapeHtml(quote.id)}">${escapeHtml(quote.title)}</button>
+      <small class="business-cell-meta">更新于：${escapeHtml(formatDateTime(quote.updated_at))}</small>
+      ${renderQuoteListSource(quote)}
+    </td>
+    <td data-label="经办人">${escapeHtml(quote.display_name || quote.email || quote.phone || "—")}</td>
+    <td data-label="客户">${renderQuoteCustomerLines(quote.customer_name, quote.customer_phone, quote.customer_email)}</td>
+    <td data-label="订单概览">${renderCommerceCountLines(overview?.counts || {}, overview?.models)}</td>
+    <td data-label="币种与金额" class="business-number-cell align-right">${currency} ${amount}</td>
+    <td data-label="状态"><div class="business-status-stack"><span class="badge ${status === "archived" ? "off" : status === "sent" ? "good" : ""}">${escapeHtml(statusLabel)}</span>${updateBadge}</div></td>
+    <td class="align-right">${actions}</td></tr>`;
+  }).join("") || '<tr><td colspan="7" class="empty">暂无报价单</td></tr>';
+  const pages = Math.max(1, Math.ceil(state.quoteTotal / state.quotePageSize));
+  $("#quote-page-summary").textContent = `共 ${state.quoteTotal} 条 · 第 ${state.quotePage}/${pages} 页`;
+  $("#quote-page-prev").disabled = state.quotePage <= 1;
+  $("#quote-page-next").disabled = state.quotePage >= pages;
+}
+
+function setQuotePage(result) {
+  state.quotes = result?.items || [];
+  state.quoteTotal = Number(result?.total ?? state.quotes.length);
+  state.quotePage = Number(result?.page || 1);
 }
 
 async function loadQuotes() {
   const result = await currentListResponse("quotes", quoteListPath());
   if (!result) return;
-  state.quotes = result.items || [];
+  setQuotePage(result);
   renderQuotes();
   syncBusinessFilterUrl();
+}
+
+function quoteDetailAmount(currency, amount, pending = false) {
+  return pending ? "待报价" : `${escapeHtml(currency || "CNY")} ${formatNumber(amount, {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
+}
+
+function positiveDetailInteger(value) {
+  if (typeof value !== "number" && typeof value !== "string") return 0;
+  if (typeof value === "string" && !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value.trim())) return 0;
+  const number = Number(value);
+  return Number.isSafeInteger(number) && number > 0 ? number : 0;
+}
+
+function detailQuantity(item) {
+  const value = item.quantity === undefined ? item.snapshot?.quantity : item.quantity;
+  return value === undefined ? 1 : positiveDetailInteger(value);
+}
+
+function detailCategories(entries) {
+  const groups = new Map();
+  for (const entry of entries) {
+    const item = entry.snapshot || entry;
+    const label = item.category_name || item.category_name_en || "未分类配置";
+    const key = item.category_id || label;
+    if (!groups.has(key)) groups.set(key, { label, items: [] });
+    groups.get(key).items.push(entry);
+  }
+  return [...groups.values()];
+}
+
+function quoteDetailSections(quote, totalLabel = "总计") {
+  const rawItems = quote.items || [];
+  const ordered = canonicalCommerceItems(rawItems.filter(item => item && typeof item === "object" && !Array.isArray(item)));
+  const currency = quote.currency || "CNY";
+  const kits = new Map();
+  const other = { tool: [], accessory: [], custom: [], legacy: [], unresolved: [] };
+  const numberedLabel = /^(?:设备|Device)\s*(\d+)\s*[·,，:：-]?\s*/i;
+  const sequence = item => positiveDetailInteger(item.device_sequence) || positiveDetailInteger(String(item.device_label || "").trim().match(numberedLabel)?.[1]);
+  const modelName = label => String(label || "").trim().replace(numberedLabel, "").trim();
+  const devices = ordered.filter(item => item.kind === "product").map((item, index) => ({
+    item, options: [], number: sequence(item) || index + 1,
+    model: modelName(item.device_label || item.code || item.model || item.device || item.name),
+  }));
+  const parentOf = item => {
+    const key = String(item.parent_device_key || item.device_key || "").trim();
+    const number = sequence(item);
+    const model = String(item.device_label || item.device || item.model || "").trim().toLowerCase();
+    const matches = devices.filter(device => {
+      if (key) return String(device.item.device_key || "").trim() === key;
+      if (number > 0) return device.number === number;
+      return model && ["device_label", "code", "model", "device", "name"].some(field => modelName(device.item[field]).toLowerCase() === model);
+    });
+    return matches.length === 1 ? matches[0] : null;
+  };
+  const visible = [];
+  for (const item of ordered) {
+    if (!detailQuantity(item)) continue;
+    const type = commerceItemType(item);
+    if (type === "standalone_kit") {
+      const key = item.device_key || item.device_label || item.device || "";
+      if (!kits.has(key)) kits.set(key, []);
+      kits.get(key).push(item);
+    } else if (other[type]) {
+      other[type].push(item);
+    } else if (["option", "surcharge"].includes(item.kind ?? "option")) {
+      const parent = parentOf(item);
+      if (parent && !detailQuantity(parent.item)) continue;
+      if (parent) parent.options.push(item);
+      else other.unresolved.push(item);
+    } else if (item.kind !== "product") other.legacy.push(item);
+    visible.push(item);
+  }
+  const price = item => Math.max(0, toFiniteNumber(item.price === undefined ? item.quoted_price : item.price));
+  const centsFormat = new Intl.NumberFormat("en-US", { useGrouping:false, maximumFractionDigits:2, minimumFractionDigits:2 });
+  const subtotalCents = item => Number(centsFormat.format(detailQuantity(item) * price(item)).replace(".", ""));
+  const row = item => {
+    const quantity = detailQuantity(item);
+    const unit = item.kind === "product" ? "台" : "件";
+    const name = item.kind === "product" ? "设备基础价格" : item.name;
+    const pending = item.price_pending && !price(item);
+    const gifted = item.auto_price_role === "free" && !price(item);
+    return `<div role="row" class="quote-detail-price-row">
+      <span role="cell">${catalogIdentityHtml(item.kind === "product" ? "" : item.code, name)}
+        ${item.availability && item.availability !== "active" ? '<small class="inquiry-availability">历史快照</small>' : ""}</span>
+      <span role="cell" data-label="数量">${formatNumber(quantity)} ${unit}</span>
+      <span role="cell" data-label="单价">${gifted ? "赠送" : quoteDetailAmount(currency, price(item), pending)}</span>
+      <strong role="cell" data-label="小计">${quoteDetailAmount(currency, subtotalCents(item) / 100, pending)}</strong>
+    </div>`;
+  };
+  const table = (groups, label) => `<div class="quote-detail-price-table" role="table" aria-label="${escapeHtml(label)}">
+    <div class="quote-detail-price-row quote-detail-price-head" role="row"><span role="columnheader">编号与名称</span><span role="columnheader">数量</span><span role="columnheader">单价</span><span role="columnheader">小计</span></div>
+    ${groups.map(group => `<div role="rowgroup">
+      ${group.label ? `<div class="quote-detail-category" role="row"><div role="rowheader" aria-colspan="4"><h4>${escapeHtml(group.label)}</h4></div></div>` : ""}
+      ${group.items.map(row).join("")}</div>`).join("")}</div>`;
+  const deviceCard = (label, groups, parameters = "") => `<section class="share-detail-group share-device-card quote-device-card">
+    <header><h3 data-quote-detail-group>${escapeHtml(label)}</h3></header>${parameters}
+    ${table(groups, label)}</section>`;
+  const deviceSections = devices.filter(device => detailQuantity(device.item)).sort((a,b) => a.number - b.number).map(({item, options, number, model}) => {
+    // Old quotes can have a captured category sequence without numeric category ranks.
+    const categories = detailCategories(options.filter(line => !isBaseQuoteLine(line)));
+    const categoryRank = group => group.items[0].category_sort_order ?? group.items[0].catalog_category_sort_order ?? Number.MAX_SAFE_INTEGER;
+    categories.sort((a, b) => categoryRank(a) - categoryRank(b));
+    for (const group of categories) group.items.sort(compareDetailCatalogItems);
+    const parameters = (Array.isArray(item.device_specifications) ? item.device_specifications : []).filter(entry => entry?.value)
+      .map(entry => `<dt>${escapeHtml(entry.label || entry.key || "配置")}</dt><dd>${escapeHtml(entry.value)}</dd>`).join("");
+    return deviceCard(`设备 ${number}${model ? ` · ${model}` : ""}`, [
+      { label: "设备基础配置", items: [item, ...options.filter(isBaseQuoteLine)] },
+      ...categories,
+    ], parameters ? `<dl class="business-quote-fields">${parameters}</dl>` : "");
+  }).join("");
+  const kitSections = [...kits.values()].map(items => {
+    const model = items[0].device_label || items[0].device;
+    return deviceCard(model ? `适用于 ${model} 的测试套件` : "独立测试套件", detailCategories(items));
+  }).join("");
+  const catalogSections = [["tool", "维修工具"], ["accessory", "设备附件"], ["custom", "自定义项目"], ["legacy", "其他历史项目"], ["unresolved", "归属待确认的历史项目"]]
+    .map(([key, label]) => other[key].length ? `<section class="share-detail-group business-detail-section"><header><h3 data-quote-detail-group>${label}</h3></header>${table([{ items: other[key] }], label)}</section>` : "").join("");
+  const sections = deviceSections + kitSections + catalogSections || '<p class="empty">暂无报价项目</p>';
+  const total = rawItems.length
+    ? visible.reduce((cents, line) => cents + subtotalCents(line), 0) / 100
+    : quote.total_price;
+  const pending = rawItems.length ? visible.some(item => item.price_pending && !price(item)) : quote.price_pending;
+  return sections + `<div class="business-quote-total"><strong>${escapeHtml(totalLabel)}</strong><strong>${quoteDetailAmount(currency, total, pending)}</strong></div>`;
+}
+
+function isBaseQuoteLine(item) {
+  return item.kind === "product" || item.kind === "surcharge" || item.locked === true ||
+    ["base_device", "base_power"].includes(item.configuration_role) || String(item.source_id || "").startsWith("base-");
+}
+
+async function viewQuoteDetails(quoteId) {
+  return openBusinessDetail("quote", "报价详情", async ({body, footer, title, frame}) => {
+    const quote = await api(`/api/v1/quotes/${encodeURIComponent(quoteId)}`);
+    const published = quote.published_summary;
+    title.textContent = quote.title || "报价详情";
+    body.innerHTML = `<section class="share-detail-group quote-detail-customer">
+      <dl class="business-quote-fields"><dt>客户</dt><dd>${renderQuoteCustomerLines(quote.customer_name, quote.customer_phone, quote.customer_email)}</dd>
+      <dt>来源</dt><dd${quote.source_code ? ' class="detail-record-code" translate="no"' : ""}>${escapeHtml(quote.source_code || "直接创建")}</dd>
+      <dt>有效期</dt><dd>${escapeHtml(quote.valid_until ? formatDate(quote.valid_until) : "未设置")}</dd></dl></section>
+      ${quoteDetailSections(quote, published && quote.has_unsent_changes ? "当前工作稿总计" : "总计")}
+      ${published && quote.has_unsent_changes ? `<section class="share-detail-group"><header><strong>最近发送版本</strong><span>${quoteDetailAmount(published.currency, published.total_price, published.price_pending)}</span></header>
+        <p class="business-detail-note">当前报价有未发送修改。</p></section>` : ""}`;
+    const editable = quote.lifecycle_status !== "archived";
+    const publishedView = published?.revision_id ? '<button class="table-action" type="button" data-business-published>查看最近发送版本</button>' : "";
+    footer.innerHTML = `${businessActionMenu("更多报价详情操作", publishedView + '<button class="table-action" type="button" data-business-history>版本与发送历史</button>')}
+      ${editable ? '<button class="button button-secondary" type="button" data-business-export>导出当前 PDF</button><button class="button button-primary" type="button" data-business-edit>编辑</button>' : ""}`;
+    $("[data-business-published]", frame)?.addEventListener("click", () => openBusinessDetail("published-quote", "已发送报价", async ({body, title, footer}) => {
+      const revisionId = published.revision_id;
+      const result = await api(`/api/v1/staff/quotes/${encodeURIComponent(quoteId)}/history/${encodeURIComponent(revisionId)}`);
+      const snapshot = result.quote;
+      title.textContent = snapshot.title || "已发送报价";
+      body.innerHTML = `<p class="business-detail-note"><strong>已发送版本</strong> · <span class="detail-record-code" translate="no">${escapeHtml(snapshot.quote_number || "—")}</span></p>
+        ${quoteDetailSections(snapshot)}`;
+      if (editable) {
+        footer.innerHTML = '<button class="button button-secondary" type="button" data-export-published>导出此版本 PDF</button>';
+        $("[data-export-published]", footer).addEventListener("click", () => void exportQuote({...snapshot, id:quoteId}, revisionId));
+      }
+    }));
+    $("[data-business-history]", frame).addEventListener("click", () => void viewQuoteHistory(quoteId));
+    $("[data-business-export]", frame)?.addEventListener("click", () => void exportQuote(quote));
+    $("[data-business-edit]", frame)?.addEventListener("click", () => { frame.close(); void editQuote(quote); });
+  });
 }
 
 function quoteLifecycleLabel(status) {
@@ -1066,7 +1400,15 @@ async function saveQuoteWithRecovery(payload, onRecovered = () => {}, onPending 
 
 function quoteEditorIsDirty(dialog) {
   const form = $("form", dialog);
-  return Boolean(form?.dataset.initialSnapshot && form.dataset.initialSnapshot !== JSON.stringify(Object.fromEntries(new FormData(form))));
+  return Boolean(form?.dataset.initialSnapshot && form.dataset.initialSnapshot !== quoteEditorSnapshot(form));
+}
+
+function quoteEditorSnapshot(form) {
+  const fields = Object.fromEntries(new FormData(form));
+  // Catalog availability refreshes asynchronously, and add controls do not save until a row is added.
+  for (const name of ["quote_add_kind", "quote_add_device", "quote_add_source"]) delete fields[name];
+  fields.quote_items_state = JSON.parse(fields.quote_items_state || "[]").map(({ availability, ...item }) => item);
+  return JSON.stringify(fields);
 }
 async function confirmQuoteDiscard(dialog) {
   if (dialog.dataset.savePending === "true") return false;
@@ -1102,36 +1444,42 @@ function renderInquiryQuoteStatus(item) {
 
 function renderInquiryBusinessStatus(item) {
   const status = item.business_status || item.status;
-  const sent = Number(item.sent_quote_count || 0), draft = Number(item.draft_quote_count || 0);
-  const label = { sent: "已报价", pending: "待报价", archived: "报价已归档" }[status] || inquiryStatusLabel(status);
+  const label = { sent: "已发送报价", pending: "待发送报价", archived: "报价已归档" }[status] || inquiryStatusLabel(status);
   const style = status === "sent" ? "good" : status === "pending" ? "inquiry-converted" : ["closed", "cancelled", "archived"].includes(status) ? "off" : "warn";
-  const owner = `<small>负责人：${escapeHtml(item.assignee_name || "未分配")}</small>`;
-  const detail = `<small>草稿 ${draft} 份</small>` + (sent ? `<small>已报价 ${sent} 份</small>` : "");
-  return `<div class="inquiry-business-status"><span class="badge ${style}">${escapeHtml(label)}</span>${owner}${detail}</div>`;
+  return `<div class="business-status-stack inquiry-business-status">
+    <span class="badge ${style}">${escapeHtml(label)}</span>
+    <span class="badge">${escapeHtml(item.assignee_name || "未分配")}</span>
+    <span class="badge">草稿 ${formatNumber(item.draft_quote_count || 0)} 份</span>
+  </div>`;
 }
 
 function renderQuoteSourceStatus(item) {
-  const count = Number(item.quote_count || 0);
-  if (!count) return item.historical_quote_count ? '<span class="badge off">历史报价已归档</span>' : '<span class="badge">未报价</span>';
-  const people = (item.quoted_by || []).map((person) => person.display_name).filter(Boolean).join("、") || "—";
-  return `<span class="badge good">已报价 · ${count} 份</span><br><small>${escapeHtml(people)}</small>`;
+  if (Number(item.sent_quote_count)) return '<span class="badge good">已发送报价</span>';
+  if (Number(item.draft_quote_count) || Number(item.quote_count)) return '<span class="badge">已有草稿</span>';
+  return item.historical_quote_count ? '<span class="badge off">历史报价已归档</span>' : '<span class="badge">未报价</span>';
 }
 
 function renderInquirySummary(item) {
-  const counts = { device: 0, tool: 0, accessory: 0 };
-  (item.item_summary || []).forEach((part) => {
-    const amount = part.item_type === "device_config" ? Number(part.item_count || 0) : Number(part.quantity || 0);
+  const parts = item.item_summary || [];
+  const counts = { device: 0, kit: 0, tool: 0, accessory: 0, other: parts.length ? 0 : Number(item.item_count || 0) };
+  parts.forEach((part) => {
+    const count = Number(part.item_count);
+    const amount = Number(part.item_type === "device_config" ? part.item_count : (part.quantity ?? part.item_count));
+    if (!Number.isSafeInteger(amount) || amount <= 0) return;
     if (part.item_type === "device_config") counts.device += amount;
+    else if (part.item_type === "standalone_kit") counts.kit += amount;
     else if (part.item_type === "tool") counts.tool += amount;
     else if (part.item_type === "accessory") counts.accessory += amount;
+    else if (Number.isSafeInteger(count) && count > 0) counts.other += count;
   });
-  if (!Object.values(counts).some((count) => count > 0) && Number(item.item_count || 0) > 0) counts.device = Number(item.item_count);
-  return renderCommerceCountLines(counts);
+  return renderCommerceCountLines(counts, item.product_models || []);
 }
 
 function commerceItemType(item) {
   const explicit = item.item_type || item.itemType;
-  if (["device_config", "tool", "accessory"].includes(explicit)) return explicit;
+  if (["device_config", "standalone_kit", "tool", "accessory"].includes(explicit)) return explicit;
+  if (item.kind === "custom") return "custom";
+  if (item.kind === "standalone_kit") return "standalone_kit";
   if (item.kind === "tool") return "tool";
   if (item.kind === "accessory") return "accessory";
   return "device_config";
@@ -1162,35 +1510,89 @@ function catalogIdentityHtml(code, name, fallback = "未命名项目") {
   return `<span class="catalog-item-identity">${normalizedCode ? `<small>${escapeHtml(normalizedCode)}</small>` : ""}<strong>${escapeHtml(cleanName || fallback)}</strong></span>`;
 }
 
+function compareDetailCatalogItems(left, right) {
+  const categoryOrder = item => item.catalog_category_sort_order ?? item.snapshot?.category_sort_order ?? item.category_sort_order ?? Number.MAX_SAFE_INTEGER;
+  const itemOrder = item => item.catalog_sort_order ?? item.snapshot?.sort_order ?? item.sort_order ?? Number.MAX_SAFE_INTEGER;
+  const byText = window.compareCatalogSortText;
+  return categoryOrder(left) - categoryOrder(right) || itemOrder(left) - itemOrder(right)
+    || byText(left.code || left.snapshot?.code, right.code || right.snapshot?.code)
+    || byText(left.sort_name || left.snapshot?.sort_name || left.name || left.snapshot?.name, right.sort_name || right.snapshot?.sort_name || right.name || right.snapshot?.name);
+}
+
 function canonicalCommerceItems(items = []) {
-  const typeOrder = { device_config: 0, tool: 1, accessory: 2 };
+  const typeOrder = { device_config: 0, standalone_kit: 1, tool: 2, accessory: 3, custom: 4 };
   return items.map((item, index) => ({ item, index })).sort((left, right) => {
     const leftType = commerceItemType(left.item); const rightType = commerceItemType(right.item);
     if (typeOrder[leftType] !== typeOrder[rightType]) return typeOrder[leftType] - typeOrder[rightType];
-    if (leftType === "device_config") return left.index - right.index;
-    const number = (entry) => Number(entry.catalog_category_sort_order ?? entry.category_sort_order ?? entry.snapshot?.category_sort_order ?? Number.MAX_SAFE_INTEGER);
-    const order = (entry) => Number(entry.catalog_sort_order ?? entry.sort_order ?? entry.snapshot?.sort_order ?? Number.MAX_SAFE_INTEGER);
-    return number(left.item) - number(right.item)
-      || order(left.item) - order(right.item)
-      || String(left.item.code || left.item.snapshot?.code || "").localeCompare(String(right.item.code || right.item.snapshot?.code || ""), "en", { numeric: true })
-      || left.index - right.index;
+    if (leftType === "device_config" || leftType === "custom") return left.index - right.index;
+    if (leftType === 'standalone_kit') {
+      const model = item => String(item.device_key || item.snapshot?.product_id || '');
+      const difference = model(left.item).localeCompare(model(right.item));
+      if (difference) return difference;
+    }
+    return compareDetailCatalogItems(left.item, right.item) || left.index - right.index;
   }).map(({ item }) => item);
 }
 
 function aggregateCommerceItems(items = []) {
-  const ordered = canonicalCommerceItems(items);
-  const groups = { devices: [], tools: [], accessories: [] };
+  const ordered = canonicalCommerceItems(items.filter(item => detailQuantity(item)));
+  const groups = { devices: [], kits: [], tools: [], accessories: [] };
   ordered.forEach((item) => {
     const type = commerceItemType(item);
-    if (type === "tool") groups.tools.push(item);
+    if (type === "standalone_kit") groups.kits.push(item);
+    else if (type === "tool") groups.tools.push(item);
     else if (type === "accessory") groups.accessories.push(item);
     else groups.devices.push(item);
   });
   return groups;
 }
 
+function renderStandaloneKitSections(entries) {
+  const groups = new Map();
+  entries.forEach(entry => {
+    const snapshot = entry.snapshot || {};
+    const key = snapshot.product_id || snapshot.product_model || "";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(entry);
+  });
+  return [...groups.values()].map(items => {
+    const snapshot = items[0].snapshot || {};
+    const model = snapshot.product_model || snapshot.product_id;
+    const label = model ? `适用于 ${model} 的测试套件` : "独立测试套件";
+    const categories = detailCategories(items).map(group => {
+      const rows = group.items.map(entry => `<li>${catalogIdentityHtml(entry.snapshot?.code, entry.snapshot?.name || entry.display_name)}${entry.availability && entry.availability !== 'active' ? `<em>${escapeHtml(inquiryAvailabilityLabel(entry.availability))}</em>` : ''}<span class="share-item-quantity"><b>数量：</b>${formatNumber(detailQuantity(entry))}</span></li>`).join('');
+      return `<section><header><h4>${escapeHtml(group.label)}</h4></header><ul>${rows}</ul></section>`;
+    }).join("");
+    const quantity = items.reduce((sum, entry) => sum + detailQuantity(entry), 0);
+    return `<article class="share-device-block share-catalog-block"><section class="share-detail-group"><header><h3>${escapeHtml(label)}</h3><small>${items.length} 种 · ${formatNumber(quantity)} 件</small></header>${categories}</section></article>`;
+  }).join('');
+}
+
+function renderDetailCatalogSections(groups, showAvailability = false) {
+  return [[groups.tools, "维修工具"], [groups.accessories, "设备附件"]].map(([entries, label]) => {
+    if (!entries.length) return "";
+    const total = entries.reduce((sum, item) => sum + detailQuantity(item), 0);
+    const rows = entries.map(entry => {
+      const snapshot = entry.snapshot || {};
+      const availability = entry.availability || "snapshot_only";
+      const note = showAvailability && availability !== "active" ? `<em class="inquiry-availability">${escapeHtml(inquiryAvailabilityLabel(availability))}</em>` : "";
+      return `<li>${catalogIdentityHtml(snapshot.code, snapshot.name || entry.display_name)}${note}<span class="share-item-quantity"><b>数量：</b>${formatNumber(detailQuantity(entry))}</span></li>`;
+    }).join("");
+    return `<article class="share-device-block share-catalog-block"><section class="share-detail-group"><header><h3>${label}</h3><small>${entries.length} 种 · ${formatNumber(total)} 件</small></header><ul>${rows}</ul></section></article>`;
+  }).join("");
+}
+
 function inquirySourceSummary(item) {
   return item.source_type === "cart" ? "购物车" : item.source_type === "current_device" ? "设备页" : "--";
+}
+
+function inquiryContact(item) {
+  return {
+    name: item.customer_name_snapshot?.trim() || item.customer_display_name || "",
+    country: item.customer_country_name || item.customer_country_snapshot || "",
+    phone: item.customer_phone_snapshot?.trim() || item.customer_phone_current || "",
+    email: item.customer_email_snapshot?.trim() || "",
+  };
 }
 
 function inquiryAvailabilityLabel(status) {
@@ -1210,16 +1612,34 @@ function renderInquiries() {
   const target = $("#inquiries-table");
   if (!target) return;
   target.innerHTML = state.inquiries.map((item) => {
-    const canTake = !item.assigned_to && item.status === "new";
-    const stateClass = item.status === "quoted" ? "inquiry-converted" : ["cancelled", "closed"].includes(item.status) ? "off" : "warn";
-    const quoteAction = item.status !== "cancelled"
+    const allowed = !item.customer_owner_id || state.user?.role === "admin" || item.customer_owner_id === state.user?.id;
+    const canTake = allowed && !item.assigned_to && item.status === "new";
+    const quoteAction = allowed && !["cancelled", "closed"].includes(item.status)
       ? item.own_latest_quote_id
         ? `<button class="table-action" data-open-inquiry-quote="${escapeHtml(item.own_latest_quote_id)}">查看我的报价</button>`
         : `<button class="table-action" data-quote-inquiry="${escapeHtml(item.id)}">${Number(item.quote_count || 0) ? "再次报价" : "转报价"}</button>`
       : "";
-    const actions = `<span class="table-actions"><button class="table-action" data-view-inquiry="${escapeHtml(item.id)}">查看</button>${canTake ? `<button class="table-action" data-take-inquiry="${escapeHtml(item.id)}">接手</button>` : ""}<details class="table-actions-menu"><summary aria-label="更多询价操作">更多</summary><div><button class="table-action" data-export-inquiry="${escapeHtml(item.id)}" data-inquiry-number="${escapeHtml(item.inquiry_number)}">导出 PDF</button>${quoteAction}</div></details></span>`;
-    return `<tr><td><strong translate="no">${escapeHtml(item.inquiry_number)}</strong><small class="business-cell-meta">${escapeHtml(inquirySourceSummary(item))}</small></td><td>${renderCustomerLines(item.customer_name_snapshot || item.customer_display_name, item.customer_email_snapshot || item.customer_email_current, item.customer_phone_snapshot || item.customer_phone_current)}</td><td>${renderInquirySummary(item)}</td><td>${renderInquiryBusinessStatus(item)}</td><td>${escapeHtml(formatDateTime(item.created_at))}</td><td class="align-right">${actions}</td></tr>`;
-  }).join("") || '<tr><td colspan="7" class="empty">暂无询价记录</td></tr>';
+    const id = escapeHtml(item.id);
+    const contact = inquiryContact(item);
+    const contactSummary = [contact.country, contact.phone].filter(Boolean).join(" · ");
+    const actions = businessRowActions("更多询价操作",
+      `<button class="table-action" type="button" data-view-inquiry="${id}">查看</button>`,
+      null,
+      `${canTake ? `<button class="table-action" data-take-inquiry="${id}">接手</button>` : ""}
+      <button class="table-action" data-export-inquiry="${id}" data-inquiry-number="${escapeHtml(item.inquiry_number)}">导出 PDF</button>${quoteAction}`);
+    return `<tr>
+      <td>
+        <button class="business-record-link" type="button" data-view-inquiry="${escapeHtml(item.id)}" translate="no">${escapeHtml(item.inquiry_number)}</button>
+        <small class="business-cell-meta inquiry-list-submitted">${escapeHtml(inquirySourceSummary(item))} · ${escapeHtml(formatDateTime(item.created_at, {seconds:false}))}</small>
+      </td>
+      <td data-label="询价联系人"><span class="customer-name">${escapeHtml(contact.name || "未填写")}</span>
+        ${contactSummary ? `<small class="business-cell-meta">${escapeHtml(contactSummary)}</small>` : ""}</td>
+      <td class="inquiry-list-note" data-label="询价备注"><div class="business-cell-clamp">${escapeHtml(item.message?.trim() || "—")}</div></td>
+      <td data-label="询价内容">${renderInquirySummary(item)}</td>
+      <td data-label="业务进度">${renderInquiryBusinessStatus(item)}</td>
+      <td class="align-right">${actions}</td>
+    </tr>`;
+  }).join("") || '<tr><td colspan="6" class="empty">暂无询价记录</td></tr>';
   const pages = Math.max(1, Math.ceil(state.inquiryTotal / state.inquiryPageSize));
   if ($("#inquiry-page-summary")) $("#inquiry-page-summary").textContent = `共 ${state.inquiryTotal} 条 · 第 ${state.inquiryPage}/${pages} 页`;
   if ($("#inquiry-page-prev")) $("#inquiry-page-prev").disabled = state.inquiryPage <= 1;
@@ -1243,123 +1663,112 @@ async function takeInquiry(button) {
   }
 }
 
-async function viewInquiry(inquiryId) {
-  ensureInquiryDrawer();
-  openInquiryDrawer();
-  const body = $("[data-inquiry-drawer-body]", inquiryDrawerElement);
-  const title = $("[data-inquiry-drawer-title]", inquiryDrawerElement);
-  const footer = $("[data-inquiry-drawer-footer]", inquiryDrawerElement);
-  title.textContent = "询价详情";
-  body.innerHTML = '<div class="share-result-loading">正在加载询价详情…</div>';
-  footer.innerHTML = '<button class="button button-secondary" type="button" data-inquiry-drawer-close>关闭</button>';
-  try {
-    const inquiry = await api(`/api/v1/staff/inquiries/${encodeURIComponent(inquiryId)}?lang=${state.catalogLanguage === "en" ? "en" : "zh"}`);
-    const inquiryGroups = aggregateCommerceItems(inquiry.items || []);
-    const isConfiguredValue = (value) => {
-      const normalized = String(value || "").trim().toLocaleLowerCase();
-      return Boolean(normalized) && !new Set(["未配置", "未选择", "无", "none", "not configured", "not selected", "n/a", "—", "-"]).has(normalized);
-    };
-    const devices = inquiryGroups.devices.map((entry, index) => {
-      const snapshot = entry.snapshot || {};
-      const categories = snapshot.categories || [];
-      const singleValue = (id) => categories.find((category) => category.id === id)?.options?.map((option) => option.name).filter(isConfiguredValue).join(" / ") || "";
-      const basics = [
-        ["型号", snapshot.product?.name || ""], ["名称", snapshot.product?.title_name || ""],
-        ["颜色", snapshot.color?.label || snapshot.color?.code || ""], ["电机", singleValue("motor")],
-        ["电源", singleValue("voltage")], ["通道", singleValue("channel")]
-      ].filter(([, value]) => isConfiguredValue(value)).map(([label, value]) => `<div><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
-      const optionGroups = categories.filter((category) => !["motor", "voltage", "channel"].includes(category.id) && (category.options || []).length).map((category) => `<section class="share-detail-group"><header><span>${escapeHtml(category.name)}</span><small>${category.options.length} 项</small></header><ul>${category.options.map((option) => `<li>${catalogIdentityHtml(option.code, option.name, "未命名配置")}${plainDescription(option.description) ? `<span>${escapeHtml(plainDescription(option.description))}</span>` : ""}</li>`).join("")}</ul></section>`).join("");
-      const availability = String(entry.availability || "snapshot_only");
-      const availabilityNote = availability === "active" ? "" : `<em class="inquiry-availability ${escapeHtml(availability)}">${escapeHtml(inquiryAvailabilityLabel(availability))}</em>`;
-      return `<article class="share-device-block inquiry-device-block"><h4>设备 ${index + 1} · ${escapeHtml(snapshot.product?.name || entry.display_name || "未填写")}${availabilityNote}</h4><section class="share-detail-group share-device-basics"><header><span>设备信息</span><small>型号与基本配置</small></header><div class="share-basic-list">${basics}</div></section><div class="share-detail-groups">${optionGroups || '<div class="empty">该设备未选择其他选配项目</div>'}</div></article>`;
-    }).join("");
-    const catalogSections = [[inquiryGroups.tools, "维修工具"], [inquiryGroups.accessories, "设备附件"]].map(([entries, label]) => {
-      if (!entries.length) return "";
-      const total = entries.reduce((sum, item) => sum + Number(item.quantity || 1), 0);
-      const rows = entries.map((entry) => {
-        const snapshot = entry.snapshot || {};
-        const availability = String(entry.availability || "snapshot_only");
-        const availabilityNote = availability === "active" ? "" : `<em class="inquiry-availability ${escapeHtml(availability)}">${escapeHtml(inquiryAvailabilityLabel(availability))}</em>`;
-        return `<li>${catalogIdentityHtml(snapshot.code, snapshot.name || entry.display_name)}${availabilityNote}<span class="share-item-quantity">数量：${formatNumber(entry.quantity || snapshot.quantity || 1)}</span></li>`;
-      }).join("");
-      return `<article class="share-device-block share-catalog-block"><section class="share-detail-group"><header><span>${label}</span><small>共 ${formatNumber(total)} 件</small></header><ul>${rows}</ul></section></article>`;
-    }).join("");
-    const sources = (inquiry.sources || []).length
-      ? inquiry.sources.map((source) => `<span class="inquiry-source-chip" translate="no">${escapeHtml(source.source_share_code || source.source_share_id || "历史分享")}</span>`).join("")
-      : '<span class="inquiry-source-empty">无分享来源</span>';
-    const quotedBy = (inquiry.quoted_by || []).map((person) => person.display_name).filter(Boolean).join("、");
-    const timeline = [
-      ["创建", inquiry.created_at], ["首次接手", inquiry.assigned_at], ["首次联系", inquiry.contacted_at], ["首次报价", inquiry.first_quoted_at || inquiry.quoted_at],
-      ["最近报价", inquiry.latest_quoted_at], ["关闭", inquiry.closed_at]
-    ].filter((entry) => entry[1]).map(([label, value]) => `<li><span>${label}</span><time>${escapeHtml(formatDateTime(value))}</time></li>`).join("");
-    const quoteLinks = (inquiry.quote_links || []).map((quote) => `<button class="button button-secondary" type="button" data-open-inquiry-quote="${escapeHtml(quote.id)}">打开${quote.own ? "我的" : escapeHtml(quote.display_name || "关联")}报价</button>`).join("");
-    title.innerHTML = `询价记录 <span translate="no">${escapeHtml(inquiry.inquiry_number)}</span>`;
-    const inquiryCounts = { device: inquiryGroups.devices.length, tool: inquiryGroups.tools.reduce((sum, item) => sum + Number(item.quantity || 1), 0), accessory: inquiryGroups.accessories.reduce((sum, item) => sum + Number(item.quantity || 1), 0) };
-    const summary = [[inquiryCounts.device, "台设备"], [inquiryCounts.tool, "件工具"], [inquiryCounts.accessory, "件附件"]].filter(([count]) => count > 0).map(([count, label]) => `${formatNumber(count)} ${label}`).join(" · ") || "未包含有效项目";
-    const customer = renderCustomerLines(inquiry.customer_name_snapshot || inquiry.customer_display_name, inquiry.customer_email_snapshot || inquiry.customer_email_current, inquiry.customer_phone_snapshot || inquiry.customer_phone_current);
-    const processing = `<strong>${escapeHtml(inquiryStatusLabel(inquiry.status))}</strong>${inquiry.assignee_name ? `<small>负责人：${escapeHtml(inquiry.assignee_name)}</small>` : ""}${quotedBy ? `<small>报价人：${escapeHtml(quotedBy)}</small>` : '<small>尚未报价</small>'}`;
-    body.innerHTML = `<div class="inquiry-share-layout"><header class="share-result-header"><div><h3>${summary}</h3></div><span class="badge ${inquiry.status === "new" ? "good" : ""}">${escapeHtml(inquiryStatusLabel(inquiry.status))}</span></header><div class="share-device-summary"><div><span>询价客户</span>${customer}</div><div><span>处理状态</span>${processing}</div></div>${inquiry.message ? `<section class="inquiry-message-module"><span>客户备注</span><p>${escapeHtml(inquiry.message)}</p></section>` : ""}${devices}${catalogSections}${timeline ? `<section class="inquiry-timeline-section share-detail-group"><header><span>处理时间线</span><small>业务跟进记录</small></header><ol class="inquiry-timeline">${timeline}</ol></section>` : ""}</div>`;
-    footer.innerHTML = `<div class="inquiry-linked-quotes">${quoteLinks}</div><button class="button button-secondary" type="button" data-inquiry-drawer-close>关闭</button>`;
-  } catch (failure) {
-    if (failure.code === "INQUIRY_STATUS_CONFLICT") {
-      await loadInquiries();
-      body.innerHTML = '<div class="share-result-loading share-result-error">询价状态已更新，请关闭后重新打开。</div>';
-    } else body.innerHTML = `<div class="share-result-loading share-result-error">${escapeHtml(failure.message)}</div>`;
-  }
+async function updateInquiryStatus(inquiryId, status, version) {
+  await api(`/api/v1/staff/inquiries/${encodeURIComponent(inquiryId)}`, { method: "PATCH", body: JSON.stringify({ version, status }) });
+  showToast(status === "closed" ? "询价已标记完成" : "已标记已联系");
+  closeBusinessDetail("inquiry");
+  await loadInquiries();
 }
 
-function ensureInquiryDrawer() {
-  if (inquiryDrawerElement && inquiryDrawerBackdrop) return;
-  inquiryDrawerBackdrop = document.createElement("div");
-  inquiryDrawerBackdrop.className = "share-drawer-backdrop inquiry-drawer-backdrop";
-  inquiryDrawerElement = document.createElement("aside");
-  inquiryDrawerElement.className = "share-drawer inquiry-drawer";
-  inquiryDrawerElement.setAttribute("role", "dialog");
-  inquiryDrawerElement.setAttribute("aria-modal", "true");
-  inquiryDrawerElement.setAttribute("aria-labelledby", "inquiry-drawer-title");
-  inquiryDrawerElement.setAttribute("aria-hidden", "true");
-  inquiryDrawerElement.innerHTML = `<header class="share-drawer-header"><div><span class="eyebrow">CUSTOMER INQUIRY</span><h2 id="inquiry-drawer-title" data-inquiry-drawer-title>询价详情</h2></div><button class="icon-button" type="button" data-inquiry-drawer-close aria-label="关闭">×</button></header><div class="share-drawer-body" data-inquiry-drawer-body></div><footer class="share-drawer-footer" data-inquiry-drawer-footer><button class="button button-secondary" type="button" data-inquiry-drawer-close>关闭</button></footer>`;
-  document.body.append(inquiryDrawerBackdrop, inquiryDrawerElement);
-  inquiryDrawerBackdrop.addEventListener("click", closeInquiryDrawer);
-  inquiryDrawerElement.addEventListener("click", (event) => { if (event.target.closest("[data-inquiry-drawer-close]")) closeInquiryDrawer(); });
-  inquiryDrawerElement.addEventListener("keydown", (event) => {
-    if (!inquiryDrawerElement.classList.contains("open") || document.querySelector("dialog[open]")) return;
-    if (event.key === "Escape") { event.preventDefault(); closeInquiryDrawer(); return; }
-    if (event.key !== "Tab") return;
-    const focusable = $$('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', inquiryDrawerElement).filter((item) => !item.hidden);
-    if (!focusable.length) return;
-    const first = focusable[0]; const last = focusable.at(-1);
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+function canEditInquiry(inquiry) {
+  return ["new", "assigned", "contacted", "quoted"].includes(inquiry.status) &&
+    (state.user?.role === "admin" ||
+      (!inquiry.customer_owner_id || inquiry.customer_owner_id === state.user?.id) &&
+      (!inquiry.assigned_to || inquiry.assigned_to === state.user?.id));
+}
+
+function editInquiry(inquiryId) {
+  const path = `/api/v1/staff/inquiries/${encodeURIComponent(inquiryId)}`;
+  return openBusinessDetail("inquiry-edit", "编辑询价处理信息", async ({body, footer, frame}) => {
+    const inquiry = await api(path);
+    if (!canEditInquiry(inquiry)) throw new Error("当前询价不可编辑");
+    const isAdmin = state.user.role === "admin";
+    const ownerId = inquiry.customer_owner_id;
+    const assignees = isAdmin && !ownerId
+      ? (await api("/api/v1/staff/customer-workspace/assignees")).items
+      : [{id: ownerId || state.user.id, display_name: inquiry.assignee_name || (ownerId ? "客户所属业务员" : "当前业务员")}];
+    const currentAssignee = inquiry.assigned_to || "";
+    const statuses = [...new Set([inquiry.status, ...(["new", "assigned"].includes(inquiry.status) ? ["contacted"] : []), "closed"])];
+    const owners = ownerId || inquiry.status !== "new" ? [...assignees] : [{id:"", display_name:"未分配"}, ...assignees];
+    if (currentAssignee && !owners.some(person => person.id === currentAssignee) && !ownerId) {
+      owners.push({id: currentAssignee, display_name: inquiry.assignee_name || "当前负责人"});
+    }
+    body.innerHTML = `<form id="inquiry-processing-form" class="business-detail-form">
+      <label><span>处理状态</span><select name="status">${statuses.map(status =>
+        `<option value="${status}">${escapeHtml(inquiryStatusLabel(status))}</option>`).join("")}</select></label>
+      <label><span>负责人</span><select name="assigned_to">${owners.map(person =>
+        `<option value="${escapeHtml(person.id)}"${person.id === currentAssignee ? " selected" : ""}>${escapeHtml(person.display_name || person.email)}</option>`).join("")}</select></label>
+      <p data-processing-error role="alert" hidden></p></form>`;
+    footer.innerHTML = '<button class="button button-primary" type="submit" form="inquiry-processing-form">保存</button>';
+    const form = $("form", body);
+    form.addEventListener("submit", event => {
+      event.preventDefault();
+      const values = Object.fromEntries(new FormData(form));
+      const errorBox = $("[data-processing-error]", body);
+      errorBox.hidden = true;
+      void runButtonAction(event.submitter, "保存中…", async () => {
+        try {
+          if (values.status !== inquiry.status || values.assigned_to !== currentAssignee) {
+            await api(path, {method:"PATCH", body:JSON.stringify({...values, version:inquiry.version})});
+            await loadInquiries();
+          }
+          frame.close();
+          showToast("询价处理信息已保存");
+        } catch (error) {
+          errorBox.textContent = error.code === "INQUIRY_STATUS_CONFLICT" ? "询价已更新，请关闭后重新编辑。" : error.message;
+          errorBox.hidden = false;
+        }
+      });
+    });
   });
 }
 
-function openInquiryDrawer() {
-  ensureInquiryDrawer();
-  if (inquiryDrawerElement.classList.contains("open")) return;
-  closeShareDrawer();
-  previousInquiryFocus = document.activeElement;
-  inquiryBackgroundState = new Map(Array.from(document.body.children)
-    .filter(element => element !== inquiryDrawerElement && element !== inquiryDrawerBackdrop && element.tagName !== "DIALOG")
-    .map(element => [element, element.inert]));
-  inquiryBackgroundState.forEach((_, element) => { element.inert = true; });
-  inquiryDrawerBackdrop.classList.add("open");
-  inquiryDrawerElement.classList.add("open");
-  inquiryDrawerElement.setAttribute("aria-hidden", "false");
-  document.body.classList.add("share-drawer-open");
-  requestAnimationFrame(() => $("[data-inquiry-drawer-close]", inquiryDrawerElement)?.focus());
+async function viewInquiry(inquiryId) {
+  return openBusinessDetail("inquiry", "询价详情", async ({body, title, footer}) => {
+    const inquiry = await api(`/api/v1/staff/inquiries/${encodeURIComponent(inquiryId)}?lang=${state.catalogLanguage === "en" ? "en" : "zh"}`);
+    const inquiryGroups = aggregateCommerceItems(inquiry.items || []);
+    const devices = inquiryGroups.devices.map((entry, index) => {
+      const availability = String(entry.availability || "snapshot_only");
+      const availabilityNote = availability === "active" ? "" : `<em class="inquiry-availability ${escapeHtml(availability)}">${escapeHtml(inquiryAvailabilityLabel(availability))}</em>`;
+      return renderCommerceDeviceCard(entry, index, availabilityNote);
+    }).join("");
+    const catalogSections = renderDetailCatalogSections(inquiryGroups, true);
+    const quotedBy = (inquiry.quoted_by || []).map((person) => person.display_name).filter(Boolean).join("、");
+    const timeline = [
+      ["提交", inquiry.created_at], ["首次接手", inquiry.assigned_at], ["首次联系", inquiry.contacted_at], ["首次报价", inquiry.first_quoted_at || inquiry.quoted_at],
+      ["最近报价", inquiry.latest_quoted_at], ["关闭", inquiry.closed_at]
+    ].filter((entry) => entry[1]).map(([label, value]) => `<li><span>${label}</span><time>${escapeHtml(formatDateTime(value))}</time></li>`).join("");
+    const quoteLinks = (inquiry.quote_links || []).filter(quote => quote.own || state.user?.role === "admin")
+      .map((quote) => `<button class="button button-secondary" type="button" data-open-inquiry-quote="${escapeHtml(quote.id)}">打开${quote.own ? "我的" : escapeHtml(quote.display_name || "关联")}报价</button>`).join("");
+    title.innerHTML = `询价记录 <span translate="no">${escapeHtml(inquiry.inquiry_number)}</span>`;
+    const contact = inquiryContact(inquiry);
+    const fields = [["姓名", contact.name], ["国家／地区", contact.country], ["电话", contact.phone], ["邮箱", contact.email]];
+    const details = fields.filter(([, value]) => value)
+      .map(([label, value]) => `<dt>${label}</dt><dd>${escapeHtml(value)}</dd>`).join("");
+    const note = inquiry.message?.trim();
+    const processing = `<strong>${escapeHtml(inquiryStatusLabel(inquiry.status))}</strong>${inquiry.assignee_name ? `<small><b>负责人：</b>${escapeHtml(inquiry.assignee_name)}</small>` : ""}${quotedBy ? `<small><b>报价人：</b>${escapeHtml(quotedBy)}</small>` : '<small>尚未报价</small>'}`;
+    body.innerHTML = `<div class="inquiry-share-layout">
+      <div class="share-device-summary">
+        <div><h3 class="share-meta-title">本次询价联系方式</h3>${details ? `<dl class="business-quote-fields inquiry-contact-details">${details}</dl>` : '<small>未填写</small>'}</div>
+        <div><h3 class="share-meta-title">处理状态</h3>${processing}</div>
+      </div>
+      ${note ? `<section class="share-note-block"><h3 class="share-meta-title">询价备注</h3><p>${escapeHtml(note)}</p></section>` : ""}
+      ${devices}${renderStandaloneKitSections(inquiryGroups.kits)}${catalogSections}
+      ${timeline ? `<section class="inquiry-timeline-section share-detail-group"><header><span>处理时间线</span><small>业务跟进记录</small></header><ol class="inquiry-timeline">${timeline}</ol></section>` : ""}
+    </div>`;
+    const canManage = canEditInquiry(inquiry);
+    footer.innerHTML = `${businessActionMenu("更多询价详情操作",
+      (canManage && ["new", "assigned", "contacted"].includes(inquiry.status) ? '<button class="table-action" type="button" data-inquiry-status="contacted">标记已联系</button>' : "") +
+      (canManage ? '<button class="table-action" type="button" data-inquiry-status="closed">完成</button>' : ""))}
+      ${quoteLinks}${canManage ? `<button class="button button-primary" type="button" data-edit-inquiry="${escapeHtml(inquiry.id)}">编辑</button>` : ""}`;
+    footer.querySelectorAll("[data-inquiry-status]").forEach(button => {
+      button.addEventListener("click", () => updateInquiryStatus(inquiry.id, button.dataset.inquiryStatus, inquiry.version).catch(failure => showToast(failure.message, "error")));
+    });
+  });
 }
 
-function closeInquiryDrawer() {
-  if (!inquiryDrawerElement?.classList.contains("open")) return;
-  inquiryDrawerBackdrop.classList.remove("open");
-  inquiryDrawerElement.classList.remove("open");
-  inquiryDrawerElement.setAttribute("aria-hidden", "true");
-  document.body.classList.remove("share-drawer-open");
-  inquiryBackgroundState?.forEach((inert, element) => { element.inert = inert; });
-  inquiryBackgroundState = null;
-  if (previousInquiryFocus?.isConnected) previousInquiryFocus.focus();
-  previousInquiryFocus = null;
+function closeBusinessDetail(kind) {
+  if (!kind || businessDetailDialog?.firstElementChild?.dataset.detailKind === kind) businessDetailDialog?.close();
 }
 
 async function quoteInquiry(button) {
@@ -1375,7 +1784,7 @@ async function quoteInquiry(button) {
   }
   try {
     await runButtonAction(button, "创建中…", async () => {
-      const result = await api(`/api/v1/staff/inquiries/${encodeURIComponent(inquiry.id)}/convert-to-quote`, { method: "POST", body: JSON.stringify({ version: inquiry.version, currency: "CNY", idempotency_key: crypto.randomUUID?.() || `${Date.now()}-inquiry-quote` }) });
+      const result = await api(`/api/v1/staff/inquiries/${encodeURIComponent(inquiry.id)}/convert-to-quote`, { method: "POST", body: JSON.stringify({ version: inquiry.version, currency: "CNY", language: state.catalogLanguage === "en" ? "en" : "zh", idempotency_key: crypto.randomUUID?.() || `${Date.now()}-inquiry-quote` }) });
       await loadData();
       const customer = quoteCustomerContext(result.quote, inquiry);
       await openQuoteEditor({ quoteId: result.quote.id, quoteVersion: result.quote.version, sourceInquiryId: result.quote.source_inquiry_id || inquiry.id, sourceType: "inquiry", sourceDocumentVersion: result.quote.source_document_version || inquiry.document_version || 1, sourceDocumentId: inquiry.id, sourceCode: inquiry.inquiry_number, title: result.quote.title, items: result.quote.items, currency: result.quote.currency || "CNY", ...customer, language: result.quote.language || "zh" });
@@ -1443,20 +1852,28 @@ async function openInquiryQuote(button) {
 }
 
 let pdfExportPending = false;
-function choosePdfOptions() {
+function choosePdfOptions({ quote = false } = {}) {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     const opener = document.activeElement;
     dialog.className = "pdf-language-dialog";
     dialog.setAttribute("aria-labelledby", "pdf-language-title");
     dialog.setAttribute("aria-describedby", "pdf-language-description");
-    dialog.innerHTML = `<form method="dialog" class="pdf-language-card"><header><h2 id="pdf-language-title">导出 PDF</h2><button class="icon-button" value="cancel" aria-label="关闭">×</button></header><fieldset><legend>文件语言</legend><div class="pdf-language-options"><label><input type="radio" name="language" value="zh"><span>中文版</span></label><label><input type="radio" name="language" value="en"><span lang="en">English</span></label></div></fieldset><fieldset><legend>文件版式</legend><div class="pdf-language-options"><label><input type="radio" name="layout" value="text" checked><span>文字版</span></label><label><input type="radio" name="layout" value="illustrated"><span>图文版</span></label></div></fieldset><p id="pdf-language-description">仅影响本次文件，不改变原记录、币种或金额。</p><footer><button class="button button-secondary" value="cancel">取消</button><button class="button button-primary" value="export">导出</button></footer></form>`;
+    dialog.innerHTML = `<form method="dialog" class="pdf-language-card"><header><h2 id="pdf-language-title">导出 PDF</h2><button class="icon-button" value="cancel" aria-label="关闭">×</button></header><fieldset><legend>文件语言</legend><div class="pdf-language-options"><label><input type="radio" name="language" value="zh"><span>中文版</span></label><label><input type="radio" name="language" value="en"><span lang="en">English</span></label></div></fieldset><fieldset><legend>文件版式</legend><div class="pdf-language-options"><label><input type="radio" name="layout" value="text" checked><span>文字版</span></label><label><input type="radio" name="layout" value="illustrated"><span>图文版</span></label></div></fieldset>${quote ? '<fieldset><legend>价格显示</legend><div class="pdf-language-options"><label><input type="radio" name="price_mode" value="priced" checked><span>含价格</span></label><label><input type="radio" name="price_mode" value="unpriced"><span>无价格</span></label></div></fieldset>' : ""}<p id="pdf-language-description">仅影响本次文件，不改变原记录、币种或金额。</p><footer><button class="button button-secondary" value="cancel">取消</button><button class="button button-primary" value="export">导出</button></footer></form>`;
     dialog.querySelector(`input[value="${state.catalogLanguage === "en" ? "en" : "zh"}"]`).checked = true;
     document.body.appendChild(dialog);
     dialog.addEventListener("close", () => {
-      const options = dialog.returnValue === "export" ? { language: dialog.querySelector('input[name="language"]:checked').value, layout: dialog.querySelector('input[name="layout"]:checked').value } : null;
+      const options = dialog.returnValue === "export" ? { language: dialog.querySelector('input[name="language"]:checked').value, layout: dialog.querySelector('input[name="layout"]:checked').value, ...(quote ? { priceMode: dialog.querySelector('input[name="price_mode"]:checked').value } : {}) } : null;
       dialog.remove(); if (opener?.isConnected) opener.focus(); resolve(options);
     }, { once: true });
+    if (quote) {
+      const updateImageHint = () => {
+        dialog.querySelector("#pdf-language-description").textContent = dialog.querySelector('input[name="layout"]:checked').value === "illustrated"
+          ? "图片优先使用当前目录图片，重新导出的图片可能与之前下载的文件不同。"
+          : "仅影响本次文件，不改变原记录、币种或金额。";
+      };
+      dialog.querySelectorAll('input[name="layout"]').forEach(input => input.addEventListener("change", updateImageHint));
+    }
     dialog.showModal();
     dialog.querySelector('input:checked').focus();
   });
@@ -1514,7 +1931,7 @@ function switchView(view, updateHistory = true, discardConfirmed = false) {
   };
   const salesViews = ["dashboard", "products", ...Object.keys(catalogViews), "shares", "inquiries", "quotes", "customer-profiles"];
   if (state.user?.role === "sales" && !salesViews.includes(view)) view = "dashboard";
-  const titles = { dashboard: "仪表盘", products: "设备目录", "config-catalog": "配置目录", "tool-catalog": "工具目录", "accessory-catalog": "附件目录", users: "账号管理", shares: "分享记录", inquiries: "询价列表", quotes: "报价管理", audit: "操作审计", "customer-profiles": "客户资料" };
+  const titles = { dashboard: "仪表盘", products: "设备目录", "config-catalog": "配置目录", "tool-catalog": "工具目录", "accessory-catalog": "附件目录", users: "账号管理", shares: "分享记录", inquiries: "询价列表", quotes: "报价管理", audit: "操作审计", "customer-profiles": "客户列表" };
   if (!titles[view]) view = "dashboard";
   const previousView = $(".view.active")?.dataset.viewPanel;
   if (view === "customer-profiles" && previousView !== view) void loadCustomerProfiles();
@@ -1670,7 +2087,7 @@ async function restoreQuote(button) {
 async function viewQuoteHistory(quoteId) {
   try {
     const history = await api(`/api/v1/staff/quotes/${encodeURIComponent(quoteId)}/history`);
-    const revisionRows = (history.revisions || []).map((item) => `<li><strong>快照 R${escapeHtml(item.revision_number)}${item.record_version ? ` · 记录 V${escapeHtml(item.record_version)}` : ""}</strong><small>${escapeHtml({created: "首次保存", saved: "编辑保存", baseline: "编辑前留存", sent: "发送时留存"}[item.event] || "发送时留存")} · ${escapeHtml(formatDateTime(item.created_at))} · ${escapeHtml(item.created_by_name || "—")}</small><button type="button" class="table-action" data-preview-revision="${escapeHtml(item.id)}">预览与应用</button></li>`).join("") || '<li class="empty">暂无留存快照，保存后开始记录</li>';
+    const revisionRows = (history.revisions || []).map((item) => `<li><strong>快照 R${escapeHtml(item.revision_number)}${item.record_version ? ` · 记录 V${escapeHtml(item.record_version)}` : ""}</strong><small>${escapeHtml({created: "首次保存", saved: "编辑保存", baseline: "编辑前留存", sent: "发送时留存", handoff: "转交前留存"}[item.event] || "发送时留存")} · ${escapeHtml(formatDateTime(item.created_at))} · ${escapeHtml(item.created_by_name || "—")}</small><button type="button" class="table-action" data-preview-revision="${escapeHtml(item.id)}">预览与应用</button></li>`).join("") || '<li class="empty">暂无留存快照，保存后开始记录</li>';
     const deliveryRows = (history.deliveries || []).map((item) => {
       const state = item.status === "withdrawn" ? "已撤回" : item.notification_state === "read" ? "客户已查看" : "已发送未查看";
       const revision = item.revision_number ? `快照 R${item.revision_number}` : "旧版报价";
@@ -1696,10 +2113,10 @@ async function previewQuoteRevision(quoteId, revisionId, historyDialog, button) 
       const quote = result.quote;
       const dialog = document.createElement("dialog");
       dialog.className = "product-dialog quote-history-preview";
-      const rows = (quote.items || []).map((item) => `<tr><td>${escapeHtml(item.device_label || item.category_name || item.kind || "—")}</td><td>${escapeHtml(item.code || "—")}</td><td>${escapeHtml(item.name || item.display_name || "—")}${item.device_specifications ? `<pre>${escapeHtml(typeof item.device_specifications === "string" ? item.device_specifications : JSON.stringify(item.device_specifications, null, 2))}</pre>` : ""}</td><td>${escapeHtml(item.quantity)}</td><td>${formatNumber(item.price, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td><td>${formatNumber(Number(item.price) * Number(item.quantity), {minimumFractionDigits: 2, maximumFractionDigits: 2})}</td></tr>`).join("");
-      dialog.innerHTML = `<form method="dialog" class="dialog-card"><header><div><span class="eyebrow">QUOTATION SNAPSHOT</span><h2>快照 R${escapeHtml(quote.revision?.revision_number)} · ${escapeHtml(quote.title)}</h2><p>${escapeHtml(quote.quote_number || "")} · ${escapeHtml(quote.currency)} · ${escapeHtml(formatDateTime(quote.revision?.created_at))}</p></div><button class="icon-button" value="close" aria-label="关闭">×</button></header><div class="quote-history-preview-body"><p>客户：${escapeHtml(quote.customer_name || "—")} · ${escapeHtml(quote.customer_email || "")} · ${escapeHtml(quote.customer_phone || "")}</p><p>地址：${escapeHtml(quote.customer_address || "—")}</p><div class="table-wrap"><table><thead><tr><th>设备 / 分类</th><th>编号</th><th>项目与配置</th><th>数量</th><th>单价</th><th>小计</th></tr></thead><tbody>${rows}</tbody></table></div><p class="quote-history-total">合计：${escapeHtml(quote.currency)} ${formatNumber(quote.total_price, {minimumFractionDigits: 2, maximumFractionDigits: 2})}</p><p class="business-cell-meta">应用将历史标题、客户资料、币种和报价项目载入当前报价编辑器，点击保存后才生效。不会撤回或替换客户已收到的版本。</p>${result.can_apply ? "" : '<p class="business-cell-meta">此报价已归档，仅可预览；需先恢复报价再应用。</p>'}</div><footer><button class="button button-secondary" value="close">关闭</button><button type="button" class="button button-primary" data-apply-revision ${result.can_apply ? "" : "disabled"}>应用到编辑器</button></footer></form>`;
+      dialog.innerHTML = `<form method="dialog" class="dialog-card"><header><div><span class="eyebrow">QUOTATION SNAPSHOT</span><h2>快照 R${escapeHtml(quote.revision?.revision_number)} · ${escapeHtml(quote.title)}</h2><p>${escapeHtml(quote.quote_number || "")} · ${escapeHtml(quote.currency)} · ${escapeHtml(formatDateTime(quote.revision?.created_at))}</p></div><button class="icon-button" value="close" aria-label="关闭">×</button></header><div class="quote-history-preview-body"><p>客户：${escapeHtml(quote.customer_name || "—")} · ${escapeHtml(quote.customer_email || "")} · ${escapeHtml(quote.customer_phone || "")}</p><p>地址：${escapeHtml(quote.customer_address || "—")}</p>${quoteDetailSections(quote)}<p class="business-cell-meta">应用将历史标题、客户资料、币种和报价项目载入当前报价编辑器，点击保存后才生效。不会撤回或替换客户已收到的版本。</p>${result.can_apply ? "" : '<p class="business-cell-meta">此报价已归档，仅可预览；需先恢复报价再应用。</p>'}</div><footer><button class="button button-secondary" value="close">关闭</button><button type="button" class="button button-secondary" data-export-revision ${result.can_apply ? "" : "disabled"}>导出 PDF</button><button type="button" class="button button-primary" data-apply-revision ${result.can_apply ? "" : "disabled"}>应用到编辑器</button></footer></form>`;
       document.body.appendChild(dialog);
       dialog.addEventListener("close", () => { dialog.remove(); button?.focus(); }, {once: true});
+      dialog.querySelector("[data-export-revision]").addEventListener("click", () => void exportQuote(quote, revisionId));
       dialog.querySelector("[data-apply-revision]").addEventListener("click", async (event) => {
         try {
           await runButtonAction(event.currentTarget, "打开中…", async () => {
@@ -1719,14 +2136,14 @@ async function previewQuoteRevision(quoteId, revisionId, historyDialog, button) 
   } catch (failure) { showToast(failure.status === 404 ? "未找到快照；若连接旧 API，请先更新后端以支持历史预览" : failure.message, "error"); }
 }
 
-async function exportQuote(quote) {
+async function exportQuote(quote, revisionId = "") {
   if (!quote?.id) { showToast("报价已保存，但未取得报价编号，请在报价管理中重试导出"); return false; }
   if (pdfExportPending) return false;
   pdfExportPending = true;
   try {
-    const options = await choosePdfOptions();
+    const options = await choosePdfOptions({ quote: true });
     if (!options) return false;
-    const response = await fetch(`${API_BASE}/api/v1/quotes/${encodeURIComponent(quote.id)}/pdf?lang=${options.language}&layout=${options.layout}`, { headers: { Authorization: `Bearer ${sessionStorage.getItem(TOKEN_KEY)}` } });
+    const response = await fetch(`${API_BASE}/api/v1/quotes/${encodeURIComponent(quote.id)}/pdf?lang=${options.language}&layout=${options.layout}&price_mode=${options.priceMode}${revisionId ? "&revision_id=" + encodeURIComponent(revisionId) : ""}`, { headers: { Authorization: `Bearer ${sessionStorage.getItem(TOKEN_KEY)}` } });
     if (!response.ok) {
       const error = await response.json().catch(() => ({}));
       throw new Error(error.detail || `PDF生成失败（${response.status}）`);
@@ -1741,6 +2158,7 @@ async function exportQuote(quote) {
     link.click();
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (!revisionId && $('[data-view-panel="quotes"].active')) void loadQuotes().catch(error => showToast(error.message, "error"));
     return true;
   } catch (error) {
     showToast(error.message);
@@ -1751,15 +2169,23 @@ async function exportQuote(quote) {
 
 async function deliverQuote(quoteId) {
   const quote = await api(`/api/v1/quotes/${encodeURIComponent(quoteId)}`);
-  if (!quote.recipient_user_id) {
-    throw new Error("该报价尚未绑定接收客户账号；请先编辑客户信息后保存。");
-  }
-  const recipient = quote.customer_name || quote.customer_email || "客户";
-  const confirmed = await confirmAction("发送报价", `将把当前版本发送给“${recipient}”。发送前会校验报价邮箱或电话与客户账号一致。`, "确认发送");
+  const selected = !quote.recipient_user_id && typeof chooseCustomerRecipient === "function"
+    ? await chooseCustomerRecipient(quote) : null;
+  const recipientId = quote.recipient_user_id || selected?.id;
+  if (!recipientId) return;
+  const pendingRows = (quote.items || []).filter(item => (item.kind === "custom" ? item.price_pending : Number(item.price) === 0)
+    && !(item.auto_price_role === "free" && item.auto_price_group)
+    && !(item.kind === "product" || item.locked === true || item.configuration_role === "base_device" || item.configuration_role === "base_power" || String(item.source_id || "").startsWith("base-")));
+  const pendingNote = pendingRows.length
+    ? `该报价仍有 ${pendingRows.length} 行未填写价格（客户将看到“待报价”）。`
+    : "";
+  const recipient = selected ? [selected.display_name, selected.email, selected.phone].filter(Boolean).join(" · ")
+    : quote.customer_name || quote.customer_email || "客户";
+  const confirmed = await confirmAction("发送报价", `${pendingNote}将把当前版本发送给“${recipient}”。发送前会校验报价邮箱或电话与客户账号一致。`, "确认发送");
   if (!confirmed) return;
   await api(`/api/v1/staff/quotes/${encodeURIComponent(quote.id)}/deliver`, {
     method: "POST",
-    body: JSON.stringify({ recipient_user_id: quote.recipient_user_id, source_share_id: quote.source_share_id || null, version: quote.version, idempotency_key: crypto.randomUUID?.() || `${Date.now()}-quote-delivery` })
+    body: JSON.stringify({ recipient_user_id: recipientId, source_share_id: quote.source_share_id || null, version: quote.version, idempotency_key: crypto.randomUUID?.() || `${Date.now()}-quote-delivery` })
   });
   showToast("报价已发送给客户");
   await loadData();
@@ -1776,10 +2202,16 @@ function bindQuoteScrollContext(dialog) {
   const update = () => {
     frame = 0;
     if (closed || !dialog.open) return;
-    list.style.setProperty("--quote-head-height", `${head.getBoundingClientRect().height}px`);
+    const host = getComputedStyle(list).overflowY === "visible" ? body : list;
+    const headHeight = head.getBoundingClientRect().height;
+    list.style.setProperty("--quote-head-height", `${headHeight}px`);
+    // Reserve enough unoccluded space for a quantity field and its label.
+    const contextHeight = parseFloat(getComputedStyle(context).getPropertyValue("--quote-context-height"));
+    const compact = host.clientHeight < headHeight + contextHeight + 64;
+    body.classList.toggle("is-quote-scroll-compact", compact);
     const markers = $$('[data-quote-context]', list);
-    context.hidden = !markers.length;
-    if (!markers.length) return;
+    context.hidden = compact || !markers.length;
+    if (context.hidden) return;
     const edge = context.getBoundingClientRect().bottom + 1;
     let active = markers[0];
     for (const marker of markers) {
@@ -1891,6 +2323,78 @@ function autoPriceQuoteItems(items, catalog, currency) {
   return result;
 }
 
+function repriceQuoteItems(items, catalog, currency) {
+  const normalizeCode = value => String(value || "").replace(/[^a-z0-9]/gi, "").toUpperCase();
+  const products = new Map((catalog.products || []).flatMap(record => [record.id, record.name].map(key => [normalizeCode(key), record])));
+  const options = new Map((catalog.options || []).flatMap(record => [record.id, record.code].map(key => [normalizeCode(key), record])));
+  let repriced = 0, manual = 0;
+  const resultItems = items.map((item) => {
+    if (item.auto_price_role === "free" && item.auto_price_group) {
+      repriced += 1;
+      return { ...item, price: 0, quoted_price: 0 };
+    }
+    if (item.price_overridden) { manual += 1; return item; }
+    if (item.kind === "surcharge" || item.locked === true || item.configuration_role === "base_device" || String(item.source_id || "").startsWith("base-")) {
+      const reference = currency === "USD" ? item.price_usd : item.price_cny;
+      const value = reference == null || reference === "" ? NaN : Number(reference);
+      if (Number.isFinite(value) && value >= 0) {
+        repriced += 1;
+        return { ...item, price: value, quoted_price: value, reference_price: value, price_overridden: false };
+      }
+      manual += 1;
+      return item;
+    }
+    const map = item.kind === "product" ? products : options;
+    const record = [item.source_id, item.code, item.name].map(normalizeCode).filter(Boolean).map(key => map.get(key)).find(Boolean);
+    if (!record) { manual += 1; return item; }
+    const value = currency === "USD" ? record.price_usd : (item.kind === "product" ? record.base_price : record.price);
+    const number = Number(value);
+    if (!Number.isFinite(number) || number < 0) { manual += 1; return item; }
+    const rounded = Math.round(number * 100) / 100;
+    repriced += 1;
+    return {
+      ...item,
+      price: rounded,
+      quoted_price: rounded,
+      reference_price: rounded,
+      price_cny: toFiniteNumber(record.base_price ?? record.price ?? 0),
+      price_usd: toFiniteNumber(record.price_usd ?? 0),
+      price_overridden: false,
+    };
+  });
+  return { items: resultItems, repriced, manual };
+}
+
+function chooseQuoteSetting(title, content, applyLabel, cancelLabel) {
+  const trigger = document.activeElement;
+  const dialog = document.createElement("dialog");
+  dialog.className = "pdf-language-dialog quote-setting-dialog";
+  dialog.setAttribute("aria-label", title);
+  dialog.innerHTML = `<form method="dialog" class="pdf-language-card">
+    <header><h2>${escapeHtml(title)}</h2><button class="icon-button" value="cancel" formnovalidate aria-label="${escapeHtml(cancelLabel)}">×</button></header>
+    <div class="quote-setting-content">${content}</div>
+    <footer><button class="button button-secondary" value="cancel" formnovalidate>${escapeHtml(cancelLabel)}</button><button class="button button-primary" value="apply">${escapeHtml(applyLabel)}</button></footer>
+  </form>`;
+  const form = $("form", dialog);
+  form.addEventListener("submit", event => {
+    const titleInput = form.elements.title;
+    if (event.submitter?.value !== "apply" || !titleInput || titleInput.value.trim()) return;
+    event.preventDefault();
+    titleInput.value = "";
+    titleInput.reportValidity();
+  });
+  document.body.appendChild(dialog);
+  return new Promise(resolve => {
+    dialog.addEventListener("close", () => {
+      const values = dialog.returnValue === "apply" ? Object.fromEntries(new FormData(form)) : null;
+      dialog.remove();
+      if (trigger?.isConnected) trigger.focus({ preventScroll: true });
+      resolve(values);
+    }, { once: true });
+    dialog.showModal();
+  });
+}
+
 async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId = null, title, items, currency = "CNY", sourceShareId = null, sourceInquiryId = null, sourceType = "direct", sourceDocumentVersion = null, sourceDocumentId = null, sourceCode = "", customerName = "", customerEmail = "", customerPhone = "", customerAddress = "", customerProfileId = "", customerMode = null, language = "zh", recipientUserId = "", recipientLabel = "", recipientIsInferred = false, pendingRequestKey = "" }) {
   const pending = readPendingQuoteOperation();
   if (pending && pending.payload.idempotency_key !== pendingRequestKey) {
@@ -1936,18 +2440,35 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       price_overridden: Boolean(item.price_overridden)
     };
   });
+  let displayLanguage = "zh";
+  const copy = (zh, en) => displayLanguage === "en" ? en : zh;
+  const originalItems = new Map(normalizedItems.map(item => [item.line_id, { ...item }]));
+  let localizedItems = null;
   const dialog = document.createElement("dialog");
   dialog.className = "product-dialog quote-editor-dialog";
   dialog.dataset.dynamic = "true";
   dialog.dataset.warnUnsaved = "true";
   dialog.innerHTML = `<form method="dialog" class="dialog-card quote-editor-card">
     <input type="hidden" name="quote_items_state" />
-    <header><div><span class="eyebrow">QUOTATION</span><h2>${quoteId ? "修改报价" : "创建报价"}</h2></div><div class="quote-window-actions"><button class="button button-secondary quote-fullscreen" type="button" aria-pressed="false">全屏填写</button><button class="icon-button" value="cancel" aria-label="关闭">×</button></div></header>
+    <header>
+      <div><span class="eyebrow">QUOTATION</span><h2 data-quote-en="${quoteId ? "Edit quotation" : "Create quotation"}">${quoteId ? "修改报价" : "创建报价"}</h2></div>
+      <div class="quote-window-actions">
+        <span class="quote-fullscreen-actions">
+          <button class="button button-secondary" type="button" data-quote-setting="title" data-quote-en="Quote title" aria-haspopup="dialog">报价单名称</button>
+          <button class="button button-secondary" type="button" data-quote-setting="customer" data-quote-en="Customer info" aria-haspopup="dialog">客户信息</button>
+          <button class="button button-secondary" type="button" data-quote-setting="currency" data-quote-en="Currency" aria-haspopup="dialog">选择币种</button>
+          <button class="button button-secondary" type="button" data-quote-setting="auto" data-quote-en="Auto-price" aria-haspopup="dialog">自动填价</button>
+        </span>
+        <button class="button button-secondary" type="button" data-quote-setting="language" data-quote-en="Display language" aria-haspopup="dialog">显示语言</button>
+        <button class="button button-secondary quote-fullscreen" type="button" aria-pressed="false">全屏填写</button>
+        <button class="icon-button" value="cancel" formnovalidate aria-label="关闭">×</button>
+      </div>
+    </header>
     <div class="quote-editor-body">
     <div class="quote-editor-meta">
       <div class="quote-primary-row">
-        <label class="quote-title-field"><span>配置名称</span><input name="title" autocomplete="off" placeholder="例如：客户 A · CR1016 配置报价" value="${escapeHtml(title || "")}" required /></label>
-        <div class="quote-currency-row"><label class="quote-currency-field"><span>报价货币</span><select name="currency" aria-label="报价货币"><option value="CNY" ${currency === "CNY" ? "selected" : ""}>CNY · 人民币</option><option value="USD" ${currency === "USD" ? "selected" : ""}>USD · 美元</option></select></label><button class="button button-secondary quote-auto-price" type="button">自动填价</button><button class="button button-quiet quote-info-toggle" type="button" aria-expanded="false" hidden>报价信息</button></div>
+        <label class="quote-title-field"><span data-quote-en="Quote title">报价单名称</span><input name="title" autocomplete="off" placeholder="例如：客户 A · CR1016 设备报价" value="${escapeHtml(title || "")}" required /></label>
+        <div class="quote-currency-row"><label class="quote-currency-field"><span data-quote-en="Currency">报价货币</span><select name="currency"><option value="CNY" data-quote-en="CNY · Chinese yuan" ${currency === "CNY" ? "selected" : ""}>CNY · 人民币</option><option value="USD" data-quote-en="USD · US dollar" ${currency === "USD" ? "selected" : ""}>USD · 美元</option></select></label><button class="button button-secondary quote-auto-price" type="button" data-quote-en="Auto-price">自动填价</button></div>
       </div>
       <div class="quote-customer-summary">
         <input name="customer_profile_id" type="hidden" value="${escapeHtml(customerProfileId)}" />
@@ -1957,30 +2478,34 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
         <input name="customer_phone" type="hidden" value="${escapeHtml(customerPhone)}" />
         <input name="customer_address" type="hidden" value="${escapeHtml(customerAddress)}" />
         <select name="recipient_user_id" hidden><option value="${escapeHtml(recipientUserId)}" selected>${escapeHtml(recipientLabel || customerName || customerEmail || "未选择客户")}</option></select>
-        <span class="quote-customer-summary-label">客户信息</span>
-        <div class="quote-customer-summary-value"><strong>${escapeHtml(customerName || recipientLabel || "尚未选择客户")}</strong>${customerEmail ? `<small>${escapeHtml(customerEmail)}</small>` : ""}${customerPhone ? `<small>${escapeHtml(customerPhone)}</small>` : ""}</div>
-        <button class="button button-secondary quote-customer-search" type="button">客户信息</button>
+        <span class="quote-customer-summary-label" data-quote-en="Customer info">客户信息</span>
+        <div class="quote-customer-actions"><button class="button button-secondary quote-customer-search" type="button" data-quote-en="Customer info">客户信息</button><details class="quote-recipient-notice" ${recipientNotice ? "" : "hidden"}><summary aria-label="接收账号提示">!</summary><p>${escapeHtml(recipientNotice)}</p></details></div>
+        <div class="quote-customer-summary-value">${renderQuoteCustomerLines(customerName || "尚未填写客户名称", customerPhone, customerEmail)}</div>
       </div>
     </div>
     <p class="quote-editor-error" role="alert" hidden></p>
     <p class="quote-pricing-notice" role="status" hidden></p>
     <div class="quote-add-toolbar" aria-label="添加报价项目">
-      <label><span>添加类型</span><select name="quote_add_kind"><option value="option">设备可选配置</option><option value="tool">维修工具</option><option value="accessory">设备附件</option></select></label>
-      <label class="quote-add-device-field"><span>所属设备</span><select name="quote_add_device"></select></label>
-      <label class="quote-add-source-field"><span>选择项目</span><select name="quote_add_source"><option value="">正在读取目录…</option></select></label>
-      <button class="button button-secondary quote-add-item" type="button">添加</button>
+      <label><span data-quote-en="Item type">添加类型</span><select name="quote_add_kind"><option value="option" data-quote-en="Device option">设备可选配置</option><option value="tool" data-quote-en="Service tool">维修工具</option><option value="accessory" data-quote-en="Accessory">设备附件</option><option value="custom" data-quote-en="Custom item">自定义项目</option></select></label>
+      <label class="quote-add-device-field"><span data-quote-en="Device">所属设备</span><select name="quote_add_device"></select></label>
+      <label class="quote-add-source-field"><span data-quote-en="Select item">选择项目</span><select name="quote_add_source"></select></label>
+      <button class="button button-secondary quote-add-item" type="button" data-quote-en="Add">添加</button>
     </div>
     <div class="quote-edit-list">
-      <div class="quote-edit-head"><span>产品 / 配置</span><span>数量</span><span>单价</span><span>操作</span></div>
+      <div class="quote-edit-head"><span data-quote-en="Product / Configuration">产品 / 配置</span><span data-quote-en="Quantity">数量</span><span data-quote-en="Unit price">单价</span><span data-quote-en="Actions">操作</span></div>
       <div class="quote-scroll-context" aria-label="当前设备与分类" hidden><span></span></div>
       <div id="quote-edit-rows"></div>
     </div>
     </div>
-    <footer><div class="quote-total-row"><span>合计</span><strong class="quote-total">0</strong></div><button class="button button-quiet" value="cancel">取消</button><button class="button button-primary" value="save">保存报价</button></footer>
+    <footer><div class="quote-total-row"><span data-quote-en="Total">合计</span><strong class="quote-total">0</strong></div><button class="button button-quiet" value="cancel" formnovalidate data-quote-en="Cancel">取消</button><button class="button button-primary" value="save" data-quote-en="Save quotation">保存报价</button></footer>
   </form>`;
   document.body.appendChild(dialog);
   const quoteForm = $("form", dialog);
-  quoteForm.dataset.initialSnapshot = JSON.stringify(Object.fromEntries(new FormData(quoteForm)));
+  const titleInput = quoteForm.elements.title;
+  const currencySelect = quoteForm.elements.currency;
+  const staticCopy = $$("[data-quote-en]", dialog).map(node => [node, node.textContent]);
+  const fullscreenLabel = () => dialog.classList.contains("is-fullscreen")
+    ? copy("退出全屏", "Exit fullscreen") : copy("全屏填写", "Fullscreen");
   dialog.addEventListener("cancel", (event) => {
     if (dialog.classList.contains("is-fullscreen")) { event.preventDefault(); setQuoteFullscreen(false); return; }
     event.preventDefault();
@@ -1991,7 +2516,6 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
   dialog.addEventListener("close", () => { if (opener?.isConnected) opener.focus(); }, { once: true });
   const refreshQuoteContext = bindQuoteScrollContext(dialog);
   const fullscreenButton = $(".quote-fullscreen", dialog);
-  const infoButton = $(".quote-info-toggle", dialog);
   const listElement = $(".quote-edit-list", dialog);
   const bodyElement = $(".quote-editor-body", dialog);
   const preserveQuoteScroll = (change) => {
@@ -2013,11 +2537,8 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
   const setQuoteFullscreen = (enabled) => {
     preserveQuoteScroll(() => {
       dialog.classList.toggle("is-fullscreen", enabled);
-      dialog.classList.remove("show-quote-info");
-      fullscreenButton.textContent = enabled ? "退出全屏" : "全屏填写";
+      fullscreenButton.textContent = fullscreenLabel();
       fullscreenButton.setAttribute("aria-pressed", String(enabled));
-      infoButton.hidden = !enabled;
-      infoButton.setAttribute("aria-expanded", "false");
     });
   };
   fullscreenButton.addEventListener("click", () => setQuoteFullscreen(!dialog.classList.contains("is-fullscreen")));
@@ -2026,16 +2547,10 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       event.preventDefault(); event.stopPropagation(); setQuoteFullscreen(false);
     }
   });
-  infoButton.addEventListener("click", () => {
-    preserveQuoteScroll(() => {
-      const expanded = dialog.classList.toggle("show-quote-info");
-      infoButton.setAttribute("aria-expanded", String(expanded));
-    });
-  });
   quoteForm.addEventListener("invalid", (event) => {
-    if (dialog.classList.contains("is-fullscreen")) {
-      dialog.classList.add("show-quote-info"); infoButton.setAttribute("aria-expanded", "true");
-      requestAnimationFrame(() => event.target.focus());
+    if (dialog.classList.contains("is-fullscreen") && event.target.name === "title") {
+      event.preventDefault();
+      openTitleSetting();
     }
   }, true);
   const totalElement = $(".quote-total", dialog);
@@ -2046,13 +2561,29 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
   const markPricingChanged = () => setPricingNotice("数量、项目或币种已变化，请重新自动填价并核对赠送额度；保存以当前显示价格为准。");
   let referenceCatalog = null;
   let referenceReconciled = false;
+  const visibleItemField = (item, key) => {
+    if (displayLanguage === language || item.kind === "custom") return item[key];
+    const original = originalItems.get(item.line_id);
+    const translated = localizedItems?.get(item.line_id);
+    if (translated && item[key] === original?.[key]) return translated[key] || item[key];
+    if (displayLanguage === "en" && item[key + "_en"]) return item[key + "_en"];
+    const record = referenceCatalog?.options?.find(option => option.id === item.source_id);
+    if (record && [record[key], record[key + "_en"]].includes(item[key])) return record[displayLanguage === "en" ? key + "_en" : key] || item[key];
+    return item[key];
+  };
   const itemStateInput = $("[name=quote_items_state]", dialog);
   const syncQuoteItemsFromInputs = () => {
     normalizedItems.forEach((item, index) => {
       const quantityInput = $(`[data-q="qty"][data-i="${index}"]`, dialog);
       const priceInput = $(`[data-q="price"][data-i="${index}"]`, dialog);
       if (quantityInput) item.quantity = toPositiveInteger(quantityInput.value);
+      const nameInput = $(`[data-q="name"][data-i="${index}"]`, dialog);
+      if (nameInput) item.name = nameInput.value;
       if (priceInput) {
+        if (item.kind === "custom") {
+          item.price_pending = priceInput.value === "";
+          item.price_currency = $("[name=currency]", dialog).value;
+        }
         item.price = Math.max(0, toFiniteNumber(priceInput.value));
         item.quoted_price = item.price;
         const automaticPrice = item.auto_price_role === "free" && item.auto_price_group ? 0 : toFiniteNumber(item.reference_price);
@@ -2063,19 +2594,26 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
     return normalizedItems.map((item) => ({ ...item }));
   };
   const isLockedQuoteLine = (item) => item.kind === "product" || item.locked === true || item.configuration_role === "base_device" || item.configuration_role === "base_power" || String(item.source_id || "").startsWith("base-");
-  const quoteDeviceSpecifications = (item) => (item.device_specifications || [])
-    .filter((entry) => entry && (entry.value || entry.label))
-    .map((entry) => `${entry.label || entry.key || "配置"}：${entry.value || "—"}`)
-    .join(" · ");
+  const quoteDeviceSpecifications = (item) => {
+    const original = originalItems.get(item.line_id)?.device_specifications;
+    const translated = displayLanguage === language ? null : localizedItems?.get(item.line_id)?.device_specifications;
+    const specs = translated && JSON.stringify(original) === JSON.stringify(item.device_specifications)
+      ? translated : item.device_specifications || [];
+    const labels = { color: copy("外观颜色", "Appearance"), motor: copy("电机", "Motor"),
+      power: copy("电源", "Power supply"), voltage: copy("电源", "Power supply"), channel: copy("通道", "Channel") };
+    return specs.filter(entry => entry && (entry.value || entry.label))
+      .map(entry => `${labels[entry.key] || entry.label || entry.key || copy("配置", "Configuration")}${copy("：", ": ")}${entry.value || "—"}`).join(" · ");
+  };
   const quoteDeviceKey = (item) => item.parent_device_key || item.device_key || `sequence-${item.device_sequence || 0}`;
   const orderQuoteDraftItems = () => {
     const order = (item, key) => Number(item[key] ?? Number.MAX_SAFE_INTEGER);
     const ranked = normalizedItems.map((item, index) => ({ item, index }));
     ranked.sort((a, b) => {
       const typeA = commerceItemType(a.item), typeB = commerceItemType(b.item);
-      const typeRank = { device_config: 0, tool: 1, accessory: 2 };
+      const typeRank = { device_config: 0, standalone_kit: 1, tool: 2, accessory: 3, custom: 4 };
       if (typeA !== typeB) return typeRank[typeA] - typeRank[typeB];
-      if (typeA !== "device_config") return order(a.item, "category_sort_order") - order(b.item, "category_sort_order") || order(a.item, "sort_order") - order(b.item, "sort_order") || a.index - b.index;
+      if (typeA === "custom") return a.index - b.index;
+      if (typeA !== "device_config") return (typeA === 'standalone_kit' ? String(a.item.device_key || '').localeCompare(String(b.item.device_key || '')) : 0) || order(a.item, "category_sort_order") - order(b.item, "category_sort_order") || order(a.item, "sort_order") - order(b.item, "sort_order") || window.compareCatalogSortText(a.item.code, b.item.code) || window.compareCatalogSortText(a.item.sort_name || a.item.name, b.item.sort_name || b.item.name) || a.index - b.index;
       const baseRank = item => item.kind === "product" ? 0 : isLockedQuoteLine(item) ? 1 : 2;
       return order(a.item, "device_sequence") - order(b.item, "device_sequence")
         || baseRank(a.item) - baseRank(b.item)
@@ -2086,9 +2624,9 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
     normalizedItems.splice(0, normalizedItems.length, ...ranked.map(entry => entry.item));
   };
   const quoteCategory = (item) => {
-    if (isLockedQuoteLine(item) || item.kind === "surcharge") return { key: "base", label: "基础配置" };
-    const label = String(item.category_name || item.category_name_en || "").trim();
-    return { key: item.category_id ? `category-${item.category_id}` : label ? `name-${label}` : "uncategorized", label: label || "未分类配置" };
+    if (isLockedQuoteLine(item) || item.kind === "surcharge") return { key: "base", label: copy("基础配置", "Base configuration") };
+    const label = String(visibleItemField(item, "category_name") || item.category_name_en || "").trim();
+    return { key: item.category_id ? `category-${item.category_id}` : label ? `name-${label}` : "uncategorized", label: label || copy("未分类配置", "Uncategorized") };
   };
   const renderQuoteRows = () => {
     const rows = $("#quote-edit-rows", dialog);
@@ -2099,27 +2637,30 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
     rows.innerHTML = normalizedItems.length ? normalizedItems.map((item, index) => {
       const type = commerceItemType(item);
       const previous = normalizedItems[index - 1];
-      const startsGroup = !previous || commerceItemType(previous) !== type || (type === "device_config" && quoteDeviceKey(previous) !== quoteDeviceKey(item));
+      const startsGroup = !previous || commerceItemType(previous) !== type || (type === "device_config" && quoteDeviceKey(previous) !== quoteDeviceKey(item)) || (type === 'standalone_kit' && (previous.device_key !== item.device_key || previous.category_id !== item.category_id));
       const device = devices.get(quoteDeviceKey(item)) || item;
       const model = String((device.kind === "product" ? device.code : "") || device.device_label || device.device || "").replace(/^(?:设备|Device)\s*\d+\s*[·,，:：-]?\s*/i, "");
-      const deviceLabel = `设备 ${device.device_sequence || item.device_sequence || 1}${model ? ` · ${model}` : ""}`;
-      const groupLabel = type === "tool" ? "维修工具" : type === "accessory" ? "设备附件" : deviceLabel;
+      const deviceLabel = `${copy("设备", "Device")} ${device.device_sequence || item.device_sequence || 1}${model ? ` · ${model}` : ""}`;
+      const groupLabel = type === "standalone_kit" ? [copy("单独选购 · 适用于", "Standalone kit · For"), item.device_label, visibleItemField(item, "category_name")].filter(Boolean).join(" · ")
+        : type === "tool" ? copy("维修工具", "Service tools") : type === "accessory" ? copy("设备附件", "Accessories") : type === "custom" ? copy("自定义项目", "Custom items") : deviceLabel;
       const category = quoteCategory(item);
       const startsCategory = type === "device_config" && (startsGroup || quoteCategory(previous).key !== category.key);
       const context = type === "device_config" ? `${groupLabel} · ${category.label}` : groupLabel;
       const groupHeading = startsGroup ? `<div class="quote-commerce-group-title" role="heading" aria-level="3" data-quote-context="${escapeHtml(context)}">${escapeHtml(groupLabel)}</div>` : "";
       const categoryHeading = startsCategory ? `<div class="quote-category-title" role="heading" aria-level="4" data-quote-context="${escapeHtml(context)}">${escapeHtml(category.label)}</div>` : "";
-      const availability = item.availability && item.availability !== "active" ? `<span class="quote-availability-warning">${item.availability === "inactive" ? "已停用" : item.availability === "missing" ? "已缺失" : "仅历史快照"}</span>` : "";
-      const gift = item.auto_price_role === "free" && item.price === 0 ? '<small class="quote-gift-label">赠送</small>' : "";
+      const availability = item.availability && item.availability !== "active" ? `<span class="quote-availability-warning">${item.availability === "inactive" ? copy("已停用", "Inactive") : item.availability === "missing" ? copy("已缺失", "Unavailable") : copy("仅历史快照", "Historical snapshot")}</span>` : "";
+      const isFreeLine = item.auto_price_role === "free" && item.auto_price_group;
+      const gift = item.kind !== "custom" && !isLockedQuoteLine(item) && Number(item.price) === 0 && !isFreeLine ? `<small class="quote-pending-label">${copy("待报价", "Pending")}</small>` : isFreeLine && Number(item.price) === 0 ? `<small class="quote-gift-label">${copy("赠送", "Included free")}</small>` : "";
       const detail = item.kind === "product" ? quoteDeviceSpecifications(item) : "";
       const itemCode = normalizeCatalogCode(item.code);
-      const itemName = catalogDisplayName(item.name, itemCode);
-      const lineName = item.kind === "product" ? "设备基础价格" : itemName || "未命名项目";
+      const itemName = catalogDisplayName(visibleItemField(item, "name"), itemCode);
+      const lineName = item.kind === "product" ? copy("设备基础价格", "Device base price") : itemName || copy("未命名项目", "Unnamed item");
       const deleteButton = item.kind === "product"
-        ? `<button class="table-action" type="button" data-edit-device-basics="${escapeHtml(item.device_key)}" aria-label="修改${escapeHtml(deviceLabel)}基础配置">修改配置</button>`
-        : isLockedQuoteLine(item) ? '<span class="quote-base-lock">基础配置</span>' : `<button class="table-action danger quote-line-delete" type="button" data-delete-quote-line="${index}" aria-label="删除 ${escapeHtml(item.name || "报价项目")}">删除</button>`;
-      return `${groupHeading}${categoryHeading}<div class="quote-edit-row"><div class="quote-item-name">${availability ? `<small>${availability}</small>` : ""}${itemCode && item.kind !== "product" ? `<small class="catalog-code">${escapeHtml(itemCode)}</small>` : ""}<strong>${escapeHtml(lineName)}</strong>${gift}${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</div><label class="quote-numeric-field"><span>数量</span><input class="quote-qty-input" data-q="qty" data-i="${index}" aria-label="数量" type="number" min="1" step="1" value="${item.quantity}"></label><label class="quote-numeric-field"><span>单价</span><input class="quote-price-input" data-q="price" data-i="${index}" aria-label="单价" type="number" min="0" step="0.01" value="${item.price}"></label><span class="quote-line-action">${deleteButton}</span></div>`;
-    }).join("") : '<div class="quote-edit-empty">暂无可报价项目，请添加项目后保存。</div>';
+        ? `<button class="table-action" type="button" data-edit-device-basics="${escapeHtml(item.device_key)}" aria-label="${escapeHtml(copy(`修改${deviceLabel}基础配置`, `Edit configuration for ${deviceLabel}`))}">${copy("修改配置", "Edit configuration")}</button>`
+        : isLockedQuoteLine(item) ? `<span class="quote-base-lock">${copy("基础配置", "Base configuration")}</span>` : `<button class="table-action danger quote-line-delete" type="button" data-delete-quote-line="${index}" aria-label="${copy("删除", "Remove")} ${escapeHtml(itemName || lineName)}">${copy("删除", "Remove")}</button>`;
+      const qtyLabel = copy("数量", "Quantity"), priceLabel = copy("单价", "Unit price");
+      return `${groupHeading}${categoryHeading}<div class="quote-edit-row"><div class="quote-item-name">${availability ? `<small>${availability}</small>` : ""}${itemCode && item.kind !== "product" ? `<small class="catalog-code">${escapeHtml(itemCode)}</small>` : ""}${item.kind === "custom" ? `<input type="text" data-q="name" data-i="${index}" aria-label="${copy("自定义项目名称", "Custom item name")}" placeholder="${copy("例如：运费", "Example: Shipping")}" maxlength="200" required value="${escapeHtml(item.name)}">` : `<strong>${escapeHtml(lineName)}</strong>`}${gift}${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</div><label class="quote-numeric-field"><span>${qtyLabel}</span><input class="quote-qty-input" data-q="qty" data-i="${index}" aria-label="${qtyLabel}" type="number" min="1" step="1" value="${item.quantity}"></label><label class="quote-numeric-field"><span>${priceLabel}</span><input class="quote-price-input" data-q="price" data-i="${index}" aria-label="${priceLabel}" type="number" min="0" step="0.01" value="${item.kind === "custom" && item.price_pending ? "" : item.price}"></label><span class="quote-line-action">${deleteButton}</span></div>`;
+    }).join("") : `<div class="quote-edit-empty">${copy("暂无可报价项目，请添加项目后保存。", "Add at least one item before saving the quotation.")}</div>`;
     itemStateInput.value = JSON.stringify(normalizedItems);
     list.scrollTop = scrollTop; body.scrollTop = bodyScrollTop;
     refreshQuoteContext();
@@ -2130,14 +2671,21 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
     const addToolbar = $(".quote-add-toolbar", dialog);
     const deviceField = $(".quote-add-device-field", dialog);
     const deviceSelect = $("[name=quote_add_device]", dialog);
+    const selectedDeviceId = deviceSelect.value;
     const sourceSelect = $("[name=quote_add_source]", dialog);
     const selectedSourceId = sourceSelect.value;
     const products = productLines();
     deviceField.hidden = kind !== "option";
+    $(".quote-add-source-field", dialog).hidden = kind === "custom";
+    if (kind === "custom") return;
     addToolbar.classList.toggle("has-device", kind === "option");
-    deviceSelect.innerHTML = products.map((item) => `<option value="${escapeHtml(item.device_key)}">${escapeHtml(item.device_label || item.code || item.name || `设备 ${item.device_sequence}`)}</option>`).join("");
+    deviceSelect.innerHTML = products.map((item) => {
+      const model = String(item.code || item.device_label || item.name || "").replace(/^(?:设备|Device)\s*\d+\s*[·,，:：-]?\s*/i, "");
+      return `<option value="${escapeHtml(item.device_key)}">${escapeHtml(`${copy("设备", "Device")} ${item.device_sequence}${model ? ` · ${model}` : ""}`)}</option>`;
+    }).join("");
+    if (products.some(item => item.device_key === selectedDeviceId)) deviceSelect.value = selectedDeviceId;
     if (!referenceCatalog) {
-      sourceSelect.innerHTML = '<option value="">正在读取目录…</option>';
+      sourceSelect.innerHTML = `<option value="">${copy("正在读取目录…", "Loading catalog…")}</option>`;
       return;
     }
     let candidates = referenceCatalog.options || [];
@@ -2148,8 +2696,8 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       candidates = candidates.filter((item) => item.catalog_type === (kind === "tool" ? "tools" : "accessories"));
     }
     sourceSelect.innerHTML = candidates.length
-      ? `<option value="">请选择</option>${candidates.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml([item.code, language === "en" ? item.name_en || item.name : item.name].filter(Boolean).join(" · "))}</option>`).join("")}`
-      : '<option value="">暂无可添加项目</option>';
+      ? `<option value="">${copy("请选择", "Select an item")}</option>${candidates.map((item) => `<option value="${escapeHtml(item.id)}">${escapeHtml([item.code, copy(item.name, item.name_en || item.name)].filter(Boolean).join(" · "))}</option>`).join("")}`
+      : `<option value="">${copy("暂无可添加项目", "No items available")}</option>`;
     if (selectedSourceId && candidates.some((item) => String(item.id) === selectedSourceId)) sourceSelect.value = selectedSourceId;
   };
   const ensureReferenceCatalog = async () => {
@@ -2188,7 +2736,7 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
     }));
     return [...profileRecords, ...accountRecords];
   };
-  const openRecipientPicker = async () => {
+  const openRecipientPicker = async (trigger) => {
     const picker = document.createElement("dialog");
     picker.className = "share-dialog quote-customer-picker";
     picker.setAttribute("aria-labelledby", "quote-customer-dialog-title");
@@ -2201,11 +2749,30 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
     const initial = Object.fromEntries(fields.map((key) => [key, $(`[name=customer_${key}]`, dialog).value]));
     picker.innerHTML = `<form method="dialog" class="share-dialog-card quote-customer-picker-card"><header><div><span class="eyebrow">CUSTOMER</span><h2 id="quote-customer-dialog-title">客户信息</h2><p>搜索后应用资料；报价内修改不会覆盖已注册客户账号。</p></div><button class="icon-button" value="cancel" formnovalidate aria-label="关闭">×</button></header><div class="quote-customer-picker-body"><label class="quote-customer-picker-search"><span>搜索客户</span><input name="customer_query" type="search" autocomplete="off" placeholder="姓名、邮箱或手机号…" /></label><div class="quote-customer-picker-results" aria-live="polite"><div class="empty">输入姓名、电话或邮箱后显示匹配客户</div></div><div class="quote-customer-binding"><span class="quote-customer-binding-label"></span><label class="quote-customer-manual-toggle"><input name="manual_customer" type="checkbox" /><span>手动填写本次报价信息</span></label></div><div class="quote-customer-manual-fields">${fields.map((key) => `<label><span>${({ name: "姓名", phone: "电话", email: "邮箱", address: "地址" })[key]}</span>${key === "address" ? `<textarea name="manual_address" maxlength="500" rows="2" autocomplete="street-address">${escapeHtml(initial[key])}</textarea>` : `<input name="manual_${key}" type="${key === "email" ? "email" : key === "phone" ? "tel" : "text"}" maxlength="${key === "name" ? 100 : key === "email" ? 254 : 100}" autocomplete="${key === "phone" ? "tel" : key}" ${key === "email" ? 'spellcheck="false"' : ""} value="${escapeHtml(initial[key])}" ${key === "name" ? "required" : ""} />`}</label>`).join("")}</div><p class="quote-customer-feedback" role="status" aria-live="polite"></p></div><footer><button class="button button-secondary" type="button" data-save-customer-profile>保存客户资料</button><button class="button button-secondary" value="cancel" formnovalidate>取消</button><button class="button button-primary" value="apply">应用</button></footer></form>`;
     picker.querySelector(".quote-customer-manual-toggle").remove();
+    if (displayLanguage === "en") {
+      $("#quote-customer-dialog-title", picker).textContent = "Customer info";
+      $("header p", picker).textContent = "Changes apply to this quotation only.";
+      $("header .icon-button", picker).setAttribute("aria-label", "Close");
+      $(".quote-customer-picker-search > span", picker).textContent = "Search customers";
+      $("[name=customer_query]", picker).placeholder = "Name, phone or email";
+      for (const [key, label] of Object.entries({ name: "Name", phone: "Phone", email: "Email", address: "Address" })) {
+        $("[name=manual_" + key + "]", picker).previousElementSibling.textContent = label;
+      }
+      $("footer [value=cancel]", picker).textContent = "Cancel";
+      $("footer [value=apply]", picker).textContent = "Apply";
+      $("[data-save-customer-profile]", picker).textContent = "Save customer profile";
+    }
     const switcher = document.createElement("fieldset");
     switcher.className = "quote-customer-modes";
     const autoAvailable = (sourceType === "share" && Boolean(sourceShareId)) || (sourceType === "inquiry" && Boolean(sourceInquiryId));
-    switcher.innerHTML = `<legend>填写方式</legend><div role="radiogroup" aria-label="客户信息填写方式">${[["auto", "自动"], ["search", "搜索"], ["manual", "手动"]].map(([value, label]) => `<label><input type="radio" name="customer_mode" value="${value}" ${value === "auto" && !autoAvailable ? 'disabled title="当前报价没有可读取的询价或分享来源"' : ""}><span>${label}</span></label>`).join("")}</div>${autoAvailable ? "" : '<small class="quote-customer-source-note">没有可读取的询价或分享来源，自动填写不可用；已保存的报价客户信息不会因此改变。</small>'}`;
+    switcher.innerHTML = `<legend>${copy("填写方式", "Entry method")}</legend><div role="radiogroup" aria-label="${copy("客户信息填写方式", "Customer details entry method")}">${[["auto", copy("自动", "Auto")], ["search", copy("搜索", "Search")], ["manual", copy("手动", "Manual")]].map(([value, label]) => `<label><input type="radio" name="customer_mode" value="${value}" ${value === "auto" && !autoAvailable ? "disabled" : ""}><span>${label}</span></label>`).join("")}</div>${autoAvailable ? "" : `<small class="quote-customer-source-note">${copy("没有可读取的询价或分享来源，自动填写不可用；已保存的报价客户信息不会因此改变。", "No inquiry or share is available to fill these details.")}</small>`}`;
     picker.querySelector(".quote-customer-picker-body").prepend(switcher);
+    if (recipientNotice && !selectedId && dialog.classList.contains("is-fullscreen")) {
+      const notice = document.createElement("p");
+      notice.className = "quote-customer-feedback";
+      notice.textContent = copy(recipientNotice, "The source creator has no valid customer account. You can save or export the quotation. Select a customer account before sending.");
+      switcher.after(notice);
+    }
     document.body.appendChild(picker);
     const input = $('[name="customer_query"]', picker);
     // Match the quote API limits; selecting an account does not relax them.
@@ -2218,7 +2785,7 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
     const results = $(".quote-customer-picker-results", picker);
     const readDraft = () => Object.fromEntries(fields.map((key) => [key, $(`[name=manual_${key}]`, picker).value]));
     const profileDraft = () => { const values = readDraft(); return {display_name: values.name, email: values.email, phone: values.phone, address: values.address, linked_user_id: selectedId || null}; };
-    const pickerFeedback = $(".quote-customer-feedback", picker);
+    const pickerFeedback = $(".quote-customer-feedback[role=status]", picker);
     const validatePicker = (forQuote = false) => {
       const invalid = validateProfileDraft(profileDraft(), forQuote);
       fields.forEach(key => { const input = $(`[name=manual_${key}]`, picker); input.removeAttribute("aria-invalid"); input.parentElement.querySelector(".field-error")?.remove(); });
@@ -2398,11 +2965,14 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       $("[name=customer_profile_id]", dialog).value = selectedProfileId;
       $("[name=customer_mode]", dialog).value = mode;
       $("[name=recipient_user_id]", dialog).innerHTML = `<option value="${escapeHtml(selectedId)}" selected>${escapeHtml(selectedLabel || "手动客户")}</option>`;
+      const notice = $(".quote-recipient-notice", dialog);
+      notice.hidden = !recipientNotice || Boolean(selectedId);
+      if (notice.hidden) notice.open = false;
       $(".quote-customer-summary", dialog).classList.toggle("is-manual", !selectedId);
-      $(".quote-customer-summary-value", dialog).innerHTML = `<strong>${escapeHtml(values.name)}</strong><small>${escapeHtml([values.phone, values.email].filter(Boolean).join(" · ") || "未填写联系方式")}</small>`;
+      $(".quote-customer-summary-value", dialog).innerHTML = renderQuoteCustomerLines(values.name, values.phone, values.email);
       setQuoteError(); picker.close("apply");
     });
-    picker.addEventListener("close", () => { clearTimeout(searchTimer); ++searchVersion; picker.remove(); $(".quote-customer-search", dialog).focus(); }, { once: true });
+    picker.addEventListener("close", () => { clearTimeout(searchTimer); ++searchVersion; picker.remove(); trigger.focus({ preventScroll: true }); }, { once: true });
     picker.showModal();
     if (window.matchMedia("(min-width: 701px)").matches) requestAnimationFrame(() => (mode === "search" ? input : picker.querySelector(`.quote-customer-modes input[value="${mode}"]`)).focus());
     if (mode === "search") await search();
@@ -2411,17 +2981,59 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
   const updateTotal = () => {
     const total = collectQuoteItems().reduce((sum, item) => sum + item.price * item.quantity, 0);
     const selectedCurrency = $("[name=currency]", dialog).value;
-    totalElement.textContent = `${selectedCurrency} ${formatNumber(total, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const hasPending = normalizedItems.some(item => (item.kind === "custom" ? item.price_pending : Number(item.price) === 0)
+      && !(item.auto_price_role === "free" && item.auto_price_group)
+      && !isLockedQuoteLine(item));
+    totalElement.textContent = hasPending ? copy("待报价", "Pending") : `${selectedCurrency} ${formatNumber(total, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
     return total;
   };
+  let previousCurrency = currencySelect.value;
+  const currencyWarning = () => copy("切换币种会清空自定义项目单价，需要重新核价。", "Changing currency clears custom item prices. Review and enter them again.");
+  const needsCurrencyWarning = () => normalizedItems.some(item => item.kind === "custom" && !item.price_pending);
+  let currencyChanging = false;
+  const applyCurrency = async targetCurrency => {
+    currencySelect.value = previousCurrency;
+    if (targetCurrency === previousCurrency || currencyChanging) return;
+    currencyChanging = true;
+    try {
+      const catalog = await ensureReferenceCatalog();
+      if (!dialog.open) return;
+      syncQuoteItemsFromInputs();
+      const result = repriceQuoteItems(normalizedItems, catalog, targetCurrency);
+      previousCurrency = targetCurrency;
+      currencySelect.value = targetCurrency;
+      for (const line of result.items.filter(item => item.kind === "custom")) {
+        Object.assign(line, { price: 0, quoted_price: 0, price_pending: true, price_currency: targetCurrency });
+      }
+      normalizedItems.splice(0, normalizedItems.length, ...result.items);
+      renderQuoteRows();
+      updateTotal();
+      setPricingNotice(copy(
+        `币种已切换：${result.repriced} 行已按目录参考价重算，${result.manual} 行手动价格保留，请逐行核对后保存。`,
+        `Currency changed: ${result.repriced} prices recalculated, ${result.manual} manual prices kept. Review before saving.`));
+    } finally {
+      currencyChanging = false;
+    }
+  };
   dialog.addEventListener("input", (event) => {
-    setQuoteError(); updateTotal();
-    if (event.target.matches('[data-q="qty"], [name="currency"]')) markPricingChanged();
+    setQuoteError();
+    if (event.target.matches('[data-q="qty"]')) markPricingChanged();
+    if (event.target === currencySelect) {
+      if (currencySelect.value !== previousCurrency && needsCurrencyWarning() && !window.confirm(currencyWarning())) {
+        currencySelect.value = previousCurrency;
+      } else {
+        applyCurrency(currencySelect.value).catch(error => setQuoteError(error.message));
+      }
+      return;
+    }
     if (event.target.matches('[data-q="price"]')) {
       const row = event.target.closest('.quote-edit-row');
       const badge = row.querySelector('.quote-gift-label');
       if (badge) badge.hidden = Number(event.target.value) !== 0;
+      const pending = row.querySelector('.quote-pending-label');
+      if (pending) pending.hidden = Number(event.target.value) !== 0;
     }
+    updateTotal();
   });
   dialog.addEventListener("change", updateTotal);
   $("[name=quote_add_kind]", dialog).addEventListener("change", updateAddSelectors);
@@ -2432,6 +3044,14 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       await runButtonAction(button, "添加中…", async () => {
         syncQuoteItemsFromInputs();
         const kind = $("[name=quote_add_kind]", dialog).value;
+        if (kind === "custom") {
+          normalizedItems.push({ kind, line_id: `line-${crypto.randomUUID?.() || `${Date.now()}-${Math.random()}`}`, name: "", quantity: 1, price: 0, price_pending: false, price_overridden: true });
+          markPricingChanged();
+          renderQuoteRows();
+          updateTotal();
+          $$('[data-q="name"]', dialog).at(-1)?.focus();
+          return;
+        }
         const selectedSourceId = $("[name=quote_add_source]", dialog).value;
         const catalog = await ensureReferenceCatalog();
         const sourceId = selectedSourceId || $("[name=quote_add_source]", dialog).value;
@@ -2519,7 +3139,7 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       try {
         const payload = currencyCode => ({product_id:product.source_id,motor_option_id:values.motor || null,channel_option_id:values.channel || null,power_option_id:values.power || null,optional_config_ids:[],currency:currencyCode,lang:language});
         const [cny, usd] = await Promise.all(["CNY", "USD"].map(code => api("/api/v1/pricing/preview", {method:"POST",body:JSON.stringify(payload(code))})));
-        const prices = {CNY:cny,USD:usd}, chosen = prices[currency];
+        const prices = {CNY:cny,USD:usd}, selectedCurrency = currencySelect.value, chosen = prices[selectedCurrency];
         const selectedColor = colors.find(color => color.code === values.color);
         if (!selectedColor) throw new Error("请选择有效的设备颜色。");
         const selectedGroup = type => groups.find(group => group.type === type);
@@ -2532,13 +3152,13 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
           const option = selectedOption(group.type);
           if (option) newSpecs.push({key:group.type === "power" ? "voltage" : group.type,label:group.name,value:option.name});
         }
-        const nextProduct = {...product,device_specifications:newSpecs,price_cny:toFiniteNumber(cny.base_price),price_usd:toFiniteNumber(usd.base_price),reference_price:toFiniteNumber(chosen.base_price)};
+        const nextProduct = {...product,color_code:selectedColor.code,image_path:selectedColor.image?.path || selectedColor.image_path || "",device_specifications:newSpecs,price_cny:toFiniteNumber(cny.base_price),price_usd:toFiniteNumber(usd.base_price),reference_price:toFiniteNumber(chosen.base_price)};
         if (!product.price_overridden) nextProduct.price = nextProduct.quoted_price = nextProduct.reference_price;
         const nextItems = normalizedItems.map(item => item === product ? nextProduct : item);
         const power = selectedOption("power");
         const nextPowerPrice = code => toFiniteNumber(prices[code].lines.find(line => line.kind === "surcharge" && line.source_id === power?.id)?.amount);
         if (power) {
-          const price = nextPowerPrice(currency);
+          const price = nextPowerPrice(selectedCurrency);
           const updatedPower = {...(powerLine || {}),kind:"surcharge",line_id:powerLine?.line_id || `line-${crypto.randomUUID?.() || Date.now()}`,source_id:power.id,name:power.name,code:"",parent_device_key:deviceKey,device_sequence:product.device_sequence,device_label:product.device_label,category_id:"voltage",category_name:selectedGroup("power").name,category_sort_order:-1,locked:true,configuration_role:"base_power",quantity:1,price_cny:nextPowerPrice("CNY"),price_usd:nextPowerPrice("USD"),reference_price:price,price:powerLine?.price_overridden ? powerLine.price : price};
           updatedPower.quoted_price = updatedPower.price;
           if (powerLine) nextItems.splice(nextItems.indexOf(powerLine),1,updatedPower);
@@ -2580,42 +3200,120 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
   $("#quote-edit-rows", dialog).addEventListener("keydown", (event) => {
     if (event.target.matches(".quote-qty-input, .quote-price-input") && ["ArrowUp", "ArrowDown"].includes(event.key)) event.preventDefault();
   });
-  $(".quote-customer-search", dialog).addEventListener("click", () => openRecipientPicker().catch((error) => setQuoteError(error.message)));
-  $(".quote-auto-price", dialog).addEventListener("click", async (event) => {
-    const button = event.currentTarget;
-    const originalText = button.textContent;
+  const openCustomer = trigger => openRecipientPicker(trigger).catch(error => setQuoteError(error.message));
+  $(".quote-customer-search", dialog).addEventListener("click", event => openCustomer(event.currentTarget));
+  const autoPrice = async button => {
+    if (currencyChanging) { setQuoteError(copy("正在切换币种，请稍后自动填价。", "Wait for currency pricing to finish.")); return; }
     button.disabled = true;
-    button.textContent = "读取中…";
+    button.textContent = copy("读取中…", "Loading…");
     try {
       const prices = await ensureReferenceCatalog();
       const result = autoPriceQuoteItems(syncQuoteItemsFromInputs(), prices, $("[name=currency]", dialog).value);
       normalizedItems.splice(0, normalizedItems.length, ...result.items);
       renderQuoteRows();
       updateTotal();
-      setPricingNotice(`已填 ${result.matched} 项，当前赠送 ${result.free} 件；保留 ${result.manual} 行手动价格，${result.missing} 行因参考价不完整未重算。`);
-      showToast("自动填价完成，请核对赠送数量与报价合计。");
+      setPricingNotice(copy(
+        `已填 ${result.matched} 项，当前赠送 ${result.free} 件；保留 ${result.manual} 行手动价格，${result.missing} 行因参考价不完整未重算。`,
+        `Filled ${result.matched} lines, ${result.free} units included free, ${result.manual} manual prices kept, ${result.missing} missing references.`));
+      showToast(copy("自动填价完成，请核对赠送数量与报价合计。", "Pricing applied. Check free quantities and the total."));
     } catch (error) { showToast(error.message); }
-    finally { button.disabled = false; button.textContent = originalText; }
+    finally { button.disabled = false; button.textContent = copy("自动填价", "Auto-price"); }
+  };
+  $(".quote-auto-price", dialog).addEventListener("click", event => autoPrice(event.currentTarget));
+  const choose = (heading, markup, action = copy("应用", "Apply")) =>
+    chooseQuoteSetting(heading, markup, action, copy("取消", "Cancel"));
+  const radioChoices = (label, field, choices, selected) => `<fieldset aria-label="${label}"><div class="pdf-language-options">${choices
+    .map(([value, text]) => `<label><input type="radio" name="${field}" value="${value}" ${value === selected ? "checked autofocus" : ""}><span>${escapeHtml(text)}</span></label>`).join("")}</div></fieldset>`;
+  const openTitleSetting = async () => {
+    const heading = copy("报价单名称", "Quote title");
+    const values = await choose(heading, `<input name="title" aria-label="${heading}" value="${escapeHtml(titleInput.value)}" required autofocus>`);
+    if (!values) return;
+    titleInput.value = values.title.trim();
+    setQuoteError();
+  };
+  const updateDisplayLanguage = async selected => {
+    syncQuoteItemsFromInputs();
+    displayLanguage = selected;
+    dialog.lang = selected;
+    for (const [node, zh] of staticCopy) node.textContent = copy(zh, node.dataset.quoteEn);
+    fullscreenButton.textContent = fullscreenLabel();
+    $(".quote-window-actions .icon-button", dialog).setAttribute("aria-label", copy("关闭", "Close"));
+    titleInput.placeholder = copy("例如：客户 A · CR1016 设备报价", "Example: CR1016 quotation for Customer A");
+    renderQuoteRows();
+    updateAddSelectors();
+    updateTotal();
+    if (selected === language || !quoteId || localizedItems) return;
+    try {
+      const result = await api(`/api/v1/quotes/${encodeURIComponent(quoteId)}?display_language=${selected}`);
+      if (!dialog.open || selected !== displayLanguage || (quoteVersion != null && result.version !== quoteVersion)) return;
+      localizedItems = new Map((result.items || []).map(item => [item.line_id, item]));
+      syncQuoteItemsFromInputs();
+      renderQuoteRows();
+    } catch (error) {
+      if (dialog.open && selected === displayLanguage) {
+        showToast(copy("报价译名读取失败，当前显示已有名称。", "Translation unavailable. Showing the available names."), "error");
+      }
+    }
+  };
+  $(".quote-window-actions", dialog).addEventListener("click", async event => {
+    const button = event.target.closest("[data-quote-setting]");
+    if (!button) return;
+    switch (button.dataset.quoteSetting) {
+      case "title":
+        await openTitleSetting();
+        break;
+      case "customer":
+        await openCustomer(button);
+        break;
+      case "currency": {
+        const heading = copy("选择币种", "Choose currency");
+        const choices = [...currencySelect.options].map(option => [option.value, option.textContent]);
+        const warning = needsCurrencyWarning() ? `<p>${currencyWarning()}</p>` : "";
+        const values = await choose(heading, radioChoices(heading, "currency", choices, currencySelect.value) + warning);
+        if (values) await applyCurrency(values.currency).catch(error => setQuoteError(error.message));
+        break;
+      }
+      case "auto": {
+        const values = await choose(copy("自动填价", "Auto-price"),
+          `<p>${copy(`按 ${currencySelect.value} 目录参考价填价并计算赠送额度，保留手动单价。`, `Use ${currencySelect.value} catalog prices and calculate free quantities. Manual prices are kept.`)}</p>`,
+          copy("自动填价", "Apply prices"));
+        if (values) await autoPrice(button);
+        break;
+      }
+      case "language": {
+        const heading = copy("显示语言", "Display language");
+        const values = await choose(heading, radioChoices(heading, "language", [["zh", "中文"], ["en", "English"]], displayLanguage));
+        if (values && values.language !== displayLanguage) await updateDisplayLanguage(values.language);
+        break;
+      }
+    }
   });
   $("form", dialog).addEventListener("submit", async (event) => {
     const action = event.submitter?.value;
     if (action === "cancel") return;
     event.preventDefault();
+    if (currencyChanging) { setQuoteError(copy("正在切换币种，请稍后保存。", "Wait for currency pricing to finish before saving.")); return; }
     const finalItems = collectQuoteItems();
     const total = updateTotal();
     const quoteTitle = $("[name=title]", dialog).value.trim();
-    if (!quoteTitle) { setQuoteError("请填写配置名称后再保存报价。"); $("[name=title]", dialog).focus(); return; }
-    if (!finalItems.length) { setQuoteError("没有可保存的报价项目，请返回分享配置重新选择。"); return; }
+    if (!quoteTitle) {
+      if (dialog.classList.contains("is-fullscreen")) { await openTitleSetting(); return; }
+      setQuoteError(copy("请填写报价单名称后再保存报价。", "Enter a quote title before saving."));
+      $("[name=title]", dialog).focus();
+      return;
+    }
+    if (!finalItems.length) { setQuoteError("请至少添加一个报价项目。"); return; }
+    if (finalItems.some(item => item.kind === "custom" && !item.name.trim())) { setQuoteError("请填写自定义项目名称。"); return; }
     if (dialog.dataset.savePending === "true") return;
     dialog.dataset.savePending = "true";
     try { await runButtonAction(event.submitter, "正在保存…", async () => {
       const pending = readPendingQuoteOperation();
       if (pending && pending.payload.idempotency_key !== pendingRequestKey) throw new Error("其他报价仍有保存结果待确认，请刷新页面恢复原报价后重试。");
       const wasExisting = Boolean(quoteId);
-      const submittedSnapshot = JSON.stringify(Object.fromEntries(new FormData(quoteForm)));
-      const saved = await saveQuoteWithRecovery({ quote_id: quoteId, version: quoteId ? quoteVersion : null, config_id: configId, title: quoteTitle, items: finalItems, total_price: total, currency: $("[name=currency]", dialog).value, source_share_id: sourceShareId, source_inquiry_id: sourceInquiryId, source_type: sourceType, source_document_version: sourceDocumentVersion, source_document_id: sourceDocumentId, source_code: sourceCode, customer_profile_id: $("[name=customer_profile_id]", dialog).value || null, customer_mode: $("[name=customer_mode]", dialog).value, recipient_user_id: $("[name=recipient_user_id]", dialog).value || null, customer_name: $("[name=customer_name]", dialog).value.trim(), customer_email: $("[name=customer_email]", dialog).value.trim(), customer_phone: $("[name=customer_phone]", dialog).value.trim(), customer_address: $("[name=customer_address]", dialog).value.trim(), language }, (committed) => { quoteId = committed.id; quoteVersion = committed.version; }, key => { pendingRequestKey = key; });
+      const submittedSnapshot = quoteEditorSnapshot(quoteForm);
+      const saved = await saveQuoteWithRecovery({ supports_custom_items: true, quote_id: quoteId, version: quoteId ? quoteVersion : null, config_id: configId, title: quoteTitle, items: finalItems, total_price: total, currency: $("[name=currency]", dialog).value, source_share_id: sourceShareId, source_inquiry_id: sourceInquiryId, source_type: sourceType, source_document_version: sourceDocumentVersion, source_document_id: sourceDocumentId, source_code: sourceCode, customer_profile_id: $("[name=customer_profile_id]", dialog).value || null, customer_mode: $("[name=customer_mode]", dialog).value, recipient_user_id: $("[name=recipient_user_id]", dialog).value || null, customer_name: $("[name=customer_name]", dialog).value.trim(), customer_email: $("[name=customer_email]", dialog).value.trim(), customer_phone: $("[name=customer_phone]", dialog).value.trim(), customer_address: $("[name=customer_address]", dialog).value.trim(), language }, (committed) => { quoteId = committed.id; quoteVersion = committed.version; }, key => { pendingRequestKey = key; });
       quoteId = saved.id; quoteVersion = saved.version;
-      if (submittedSnapshot !== JSON.stringify(Object.fromEntries(new FormData(quoteForm)))) {
+      if (submittedSnapshot !== quoteEditorSnapshot(quoteForm)) {
         setQuoteError("此前提交的内容已保存；保存期间的新修改仍在编辑器中，请再次保存。");
         return;
       }
@@ -2629,9 +3327,9 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
   updateAddSelectors();
   updateTotal();
   ensureReferenceCatalog().catch((error) => setQuoteError(`目录读取失败：${error.message}。历史项目仍可修改和保存。`));
-  quoteForm.dataset.initialSnapshot = JSON.stringify(Object.fromEntries(new FormData(quoteForm)));
+  quoteForm.dataset.initialSnapshot = quoteEditorSnapshot(quoteForm);
   dialog.showModal();
-  if (recipientNotice) setQuoteError(recipientNotice);
+  if (language === "en") void updateDisplayLanguage(displayLanguage);
   refreshQuoteContext();
   requestAnimationFrame(() => $("[name=title]", dialog)?.focus());
 }
@@ -2645,142 +3343,81 @@ function plainDescription(value) {
   return String(value || "").replace(/<[^>]*>/g, " ").replace(/\s+/g, " ").trim();
 }
 
+function renderCommerceDeviceCard(entry, index, availabilityNote = "") {
+  const snapshot = entry.snapshot || {};
+  const categoryList = (snapshot.categories || []).map(category => ({
+    ...category, options: (category.options || []).filter(option => detailQuantity(option)).sort(compareDetailCatalogItems),
+  })).sort((a, b) => (a.sort_order ?? Number.MAX_SAFE_INTEGER) - (b.sort_order ?? Number.MAX_SAFE_INTEGER));
+  const isConfiguredValue = (value) => {
+    const normalized = String(value || "").trim().toLocaleLowerCase();
+    return Boolean(normalized) && !["未配置", "未选择", "无", "none", "not configured", "not selected", "n/a", "—", "-"].includes(normalized);
+  };
+  const singleValue = (id) => {
+    const category = categoryList.find((item) => item.id === id);
+    return category?.options?.map((option) => String(option.name || "").trim()).filter(isConfiguredValue).join(" / ") || "";
+  };
+  const categories = categoryList.filter((category) => !["motor", "voltage", "channel"].includes(category.id) && category.options?.length).map((category) => {
+    const options = category.options.map((option) => {
+      const description = plainDescription(option.description);
+      return `<li>${catalogIdentityHtml(option.code, option.name, "未命名配置")}${description ? `<span>${escapeHtml(description)}</span>` : ""}</li>`;
+    }).join("");
+    return `<section><header><h4>${escapeHtml(category.name)}</h4><small>${category.options.length} 项</small></header><ul>${options}</ul></section>`;
+  }).join("");
+  const basics = [
+    ["型号", snapshot.product?.name || ""],
+    ["名称", snapshot.product?.title_name || ""],
+    ["颜色", snapshot.color?.label || snapshot.color?.code || ""],
+    ["电机", singleValue("motor")],
+    ["电源", singleValue("voltage")],
+    ["通道", singleValue("channel")]
+  ].filter(([, value]) => isConfiguredValue(value)).map(([label, value]) => `<div><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
+  return `<article class="share-detail-group share-device-card">
+    <header><h3>设备 ${index + 1} · ${escapeHtml(snapshot.product?.name || entry.display_name || "未填写")}</h3>${availabilityNote}</header>
+    <section><header><h4>设备信息</h4></header><div class="share-basic-list">${basics}</div></section>
+    ${categories || '<p class="share-device-no-options">该设备未选择其他选配项目</p>'}
+  </article>`;
+}
+
 function renderShareDetail(share) {
-  const rawItems = share.items?.length ? share.items : [{ item_type: "device_config", snapshot: share.snapshot, display_name: share.name }];
+  const rawItems = share.items?.length || share.document_version === 2 ? share.items || []
+    : share.snapshot?.product ? [{ item_type: "device_config", snapshot: share.snapshot, display_name: share.name }] : [];
   const groupedItems = aggregateCommerceItems(rawItems);
-  const shareItems = [...groupedItems.devices, ...groupedItems.tools, ...groupedItems.accessories];
-  const deviceItems = groupedItems.devices;
-  const devices = deviceItems.map((shareItem, index) => {
-    const snapshot = shareItem.snapshot || {};
-    const categoryList = snapshot.categories || [];
-    const baseCategoryIds = new Set(["motor", "voltage", "channel"]);
-    const isConfiguredValue = (value) => {
-      const normalized = String(value || "").trim().toLocaleLowerCase();
-      return Boolean(normalized) && !new Set(["未配置", "未选择", "无", "none", "not configured", "not selected", "n/a", "—", "-"]).has(normalized);
-    };
-    const singleValue = (id) => {
-      const category = categoryList.find((item) => item.id === id);
-      return category?.options?.map((option) => String(option.name || "").trim()).filter(isConfiguredValue).join(" / ") || "";
-    };
-    const categories = categoryList.filter((category) => !baseCategoryIds.has(category.id)).map((category) => {
-      const options = (category.options || []).map((option) => {
-        const description = plainDescription(option.description);
-        return `<li>${catalogIdentityHtml(option.code, option.name, "未命名配置")}${description ? `<span>${escapeHtml(description)}</span>` : ""}</li>`;
-      }).join("");
-      return `<section class="share-detail-group"><header><span>${escapeHtml(category.name)}</span><small>${category.options.length} 项</small></header><ul>${options}</ul></section>`;
-    }).join("");
-    const basics = [
-      ["型号", snapshot.product?.name || ""],
-      ["名称", snapshot.product?.title_name || ""],
-      ["颜色", snapshot.color?.label || snapshot.color?.code || ""],
-      ["电机", singleValue("motor")],
-      ["电源", singleValue("voltage")],
-      ["通道", singleValue("channel")]
-    ].filter(([, value]) => isConfiguredValue(value)).map(([label, value]) => `<div><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
-    return `<article class="share-device-block"><h4>设备 ${index + 1} · ${escapeHtml(snapshot.product?.name || "未填写")}</h4><section class="share-detail-group share-device-basics"><header><span>设备信息</span><small>型号与基本配置</small></header><div class="share-basic-list">${basics}</div></section><div class="share-detail-groups">${categories || '<div class="empty">该设备未选择其他选配项目</div>'}</div></article>`;
-  }).join("");
-  const catalogSections = [["tool", "维修工具"], ["accessory", "设备附件"]].map(([type, label]) => {
-    const entries = type === "tool" ? groupedItems.tools : groupedItems.accessories;
-    if (!entries.length) return "";
-    const rows = entries.map((entry) => {
-      const snapshot = entry.snapshot || {};
-      return `<li>${catalogIdentityHtml(snapshot.code, snapshot.name || entry.display_name, "—")}<span class="share-item-quantity">数量：${Number(entry.quantity || snapshot.quantity || 1)}</span></li>`;
-    }).join("");
-    return `<article class="share-device-block share-catalog-block"><section class="share-detail-group"><header><span>${label}</span><small>${entries.length} 项</small></header><ul>${rows}</ul></section></article>`;
-  }).join("");
-  const senderDetails = renderCustomerLines(share.sender_name, share.sender_email, share.sender_phone);
+  const devices = groupedItems.devices.map((entry, index) => renderCommerceDeviceCard(entry, index)).join("");
+  const catalogSections = renderDetailCatalogSections(groupedItems);
+  const senderDetails = renderCustomerLines(share.sender_name, share.sender_email, share.sender_phone, true);
   const quoteCount = Number(share.quote_count || 0);
   const quotePeople = (share.quoted_by || []).map((person) => person.display_name).filter(Boolean).join("、");
-  const quoteState = quoteCount
-    ? `<strong>已报价 · ${formatNumber(quoteCount)} 份</strong>${quotePeople ? `<small>${escapeHtml(quotePeople)}</small>` : ""}`
-    : share.historical_quote_count
-      ? '<strong>历史报价已归档</strong>'
-      : '<strong>未报价</strong>';
-  const summaryParts = [];
-  if (deviceItems.length) summaryParts.push(`${deviceItems.length} 台设备`);
-    const toolCount = shareItems.filter((item) => item.item_type === "tool").reduce((sum, item) => sum + Number(item.quantity || 1), 0);
-    const accessoryCount = shareItems.filter((item) => item.item_type === "accessory").reduce((sum, item) => sum + Number(item.quantity || 1), 0);
-    if (toolCount) summaryParts.push(`${toolCount} 件工具`);
-    if (accessoryCount) summaryParts.push(`${accessoryCount} 件附件`);
-  const shareNote = `<section class="share-note-block"><span>分享备注</span><p>${share.note ? escapeHtml(share.note) : "无备注"}</p></section>`;
-  return `<header class="share-result-header"><div><h3>${escapeHtml(summaryParts.join(" · ") || "分享配置")}</h3></div><span class="badge good">有效至 ${formatDate(share.expires_at)}</span></header><div class="share-device-summary"><div><span>发送用户</span>${senderDetails}</div><div><span>报价状态</span>${quoteState}</div></div>${shareNote}${devices}${catalogSections}`;
+  const quoteState = renderQuoteSourceStatus(share)
+    + (quoteCount ? `<small>${formatNumber(quoteCount)} 份${quotePeople ? " · " + escapeHtml(quotePeople) : ""}</small>` : "");
+  return `<div class="share-device-summary">
+    <div><h3 class="share-meta-title">发送用户</h3>${senderDetails}</div>
+    <div><h3 class="share-meta-title">报价状态</h3>${quoteState}</div>
+  </div>
+  <section class="share-note-block"><h3 class="share-meta-title">分享备注</h3><p>${share.note ? escapeHtml(share.note) : "无备注"}</p></section>
+  ${devices}${renderStandaloneKitSections(groupedItems.kits)}${catalogSections}`;
 }
 
-function ensureShareDrawer() {
-  if (shareDrawerElement && shareDrawerBackdrop) return;
-  shareDrawerBackdrop = document.createElement("div");
-  shareDrawerBackdrop.className = "share-drawer-backdrop";
-  shareDrawerElement = document.createElement("aside");
-  shareDrawerElement.className = "share-drawer";
-  shareDrawerElement.setAttribute("role", "dialog");
-  shareDrawerElement.setAttribute("aria-modal", "true");
-  shareDrawerElement.setAttribute("aria-label", "分享配置详情");
-  shareDrawerElement.setAttribute("aria-hidden", "true");
-  shareDrawerElement.innerHTML = `<header class="share-drawer-header"><div><span class="eyebrow">SHARE PREVIEW</span><h2 data-share-drawer-title>分享记录</h2></div><button class="icon-button" type="button" data-share-drawer-close aria-label="关闭">×</button></header><div class="share-drawer-body" data-share-drawer-body></div><footer class="share-drawer-footer"><button class="button button-secondary" type="button" data-share-export disabled>导出 PDF</button><button class="button button-primary" type="button" data-share-quote disabled>报价</button></footer>`;
-  document.body.append(shareDrawerBackdrop, shareDrawerElement);
-  shareDrawerBackdrop.addEventListener("click", closeShareDrawer);
-  shareDrawerElement.querySelector("[data-share-drawer-close]").addEventListener("click", closeShareDrawer);
-  shareDrawerElement.querySelector("[data-share-export]").addEventListener("click", (event) => exportSharePdf(event.currentTarget.dataset.code));
-  shareDrawerElement.querySelector("[data-share-quote]").addEventListener("click", (event) => quoteShare(event.currentTarget.dataset.code));
-  document.addEventListener("keydown", (event) => {
-    if (!shareDrawerElement?.classList.contains("open") || document.querySelector("dialog[open]")) return;
-    if (event.key === "Escape") { event.preventDefault(); closeShareDrawer(); return; }
-    if (event.key !== "Tab") return;
-    const focusable = $$('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])', shareDrawerElement).filter((item) => !item.hidden);
-    if (!focusable.length) return;
-    const first = focusable[0]; const last = focusable[focusable.length - 1];
-    if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-    else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+function viewInactiveShare(share) {
+  const label = share.status === "closed" || share.active === false ? "已关闭" : "已过期";
+  return openBusinessDetail("share", "分享记录", ({body, title}) => {
+    title.innerHTML = `分享记录 <span translate="no">${escapeHtml(share.code)}</span>`;
+    body.innerHTML = `<div class="share-result-error"><strong>${label}</strong><span>${escapeHtml(share.title || share.name || "未命名分享")}</span>
+      <span>创建日期：${escapeHtml(share.created_at ? formatDate(share.created_at) : "—")}</span>
+      <span>失效日期：${escapeHtml(share.expires_at ? formatDate(share.expires_at) : "—")}</span>
+      <span>此分享当前不可预览配置、导出或报价。</span></div>`;
   });
-}
-
-function setShareDrawerContent(code, content) {
-  ensureShareDrawer();
-  const body = $("[data-share-drawer-body]", shareDrawerElement);
-  const title = $("[data-share-drawer-title]", shareDrawerElement);
-  const exportButton = $("[data-share-export]", shareDrawerElement);
-  const quoteButton = $("[data-share-quote]", shareDrawerElement);
-  body.innerHTML = content;
-  title.innerHTML = code ? `分享记录 <span translate="no">${escapeHtml(code)}</span>` : "分享记录";
-  [exportButton, quoteButton].forEach((button) => { button.dataset.code = code || ""; button.disabled = !code; });
-}
-
-function openShareDrawer() {
-  ensureShareDrawer();
-  closeInquiryDrawer();
-  if (shareDrawerElement.classList.contains("open")) return;
-  previousShareFocus = document.activeElement;
-  shareDrawerBackdrop.classList.add("open");
-  shareDrawerElement.classList.add("open");
-  shareDrawerElement.setAttribute("aria-hidden", "false");
-  const app = $("#admin-app");
-  if (app) { shareBackgroundInert = app.inert; app.inert = true; }
-  document.body.classList.add("share-drawer-open");
-  requestAnimationFrame(() => $("[data-share-drawer-close]", shareDrawerElement).focus());
-}
-
-function closeShareDrawer() {
-  if (!shareDrawerElement?.classList.contains("open")) return;
-  shareDrawerBackdrop.classList.remove("open");
-  shareDrawerElement.classList.remove("open");
-  shareDrawerElement.setAttribute("aria-hidden", "true");
-  const app = $("#admin-app");
-  if (app) app.inert = shareBackgroundInert;
-  document.body.classList.remove("share-drawer-open");
-  if (previousShareFocus?.focus) previousShareFocus.focus();
-  previousShareFocus = null;
 }
 
 async function lookupShare(code) {
   if (!/^\d{6}$/.test(code)) { showToast("请输入6位数字分享码"); return; }
-  setShareDrawerContent(code, '<div class="share-result-loading">正在读取配置…</div>');
-  openShareDrawer();
-  try {
+  return openBusinessDetail("share", `分享记录 ${code}`, async ({body, title, footer}) => {
     const share = await api(`/api/v1/staff/shares/${code}/preview?lang=${state.catalogLanguage === "en" ? "en" : "zh"}`);
-    setShareDrawerContent(code, renderShareDetail(share));
-  } catch (failure) {
-    setShareDrawerContent("", `<div class="share-result-error"><strong>无法读取该配置</strong><span>${escapeHtml(failure.message)}</span></div>`);
-  }
+    title.innerHTML = `分享记录 <span translate="no">${escapeHtml(code)}</span>`;
+    body.innerHTML = renderShareDetail(share);
+    footer.innerHTML = '<button class="button button-secondary" type="button" data-share-export>导出 PDF</button><button class="button button-primary" type="button" data-share-quote>报价</button>';
+    $("[data-share-export]", footer).addEventListener("click", () => void exportSharePdf(code));
+    $("[data-share-quote]", footer).addEventListener("click", () => void quoteShare(code));
+  });
 }
 
 async function searchShare(event) {
@@ -2790,7 +3427,7 @@ async function searchShare(event) {
 }
 
 function clearShareResult() {
-  closeShareDrawer();
+  closeBusinessDetail("share");
   const result = $("#share-result");
   if (result) { result.hidden = true; result.innerHTML = ""; }
   const input = $("#share-code");
@@ -2820,7 +3457,8 @@ async function quoteShare(code) {
   if (summary?.own_latest_quote_id) {
     try {
       const quote = await api(`/api/v1/quotes/${encodeURIComponent(summary.own_latest_quote_id)}`);
-      editQuote(quote);
+      closeBusinessDetail("share");
+      await editQuote(quote);
     } catch (failure) { showToast(failure.message, "error"); }
     return;
   }
@@ -2844,7 +3482,7 @@ async function quoteShare(code) {
         const reference = entry.reference_price || {};
         const priceCny = toFiniteNumber(reference.CNY ?? snapshot.price_cny);
         const priceUsd = toFiniteNumber(reference.USD ?? snapshot.price_usd);
-        items.push({ kind: itemType, source_id: snapshot.option_id || entry.source_id, name: snapshot.name || entry.display_name || "未命名项目", device_label: itemType === "tool" ? "维修工具" : "设备附件", code: snapshot.code || "", image_path: snapshot.image_path || "", price: priceCny, price_cny: priceCny, price_usd: priceUsd, quantity: Number(entry.quantity || snapshot.quantity || 1) });
+        items.push({ kind: itemType, source_id: snapshot.option_id || entry.source_id, name: snapshot.name || entry.display_name || "未命名项目", sort_name: snapshot.sort_name || '', device_key: itemType === 'standalone_kit' ? snapshot.product_id : undefined, device_label: itemType === 'standalone_kit' ? snapshot.product_model : itemType === "tool" ? "维修工具" : "设备附件", category_id: snapshot.category_id, category_name: snapshot.category_name, category_name_en: snapshot.category_name_en, category_sort_order: snapshot.category_sort_order, sort_order: snapshot.sort_order, code: snapshot.code || "", image_path: snapshot.image_path || "", price: priceCny, price_cny: priceCny, price_usd: priceUsd, price_pending: itemType === 'standalone_kit' && !snapshot.prices?.CNY?.price_confirmed, quantity: Number(entry.quantity || snapshot.quantity || 1) });
         return;
       }
       deviceIndex += 1;
@@ -2862,7 +3500,7 @@ async function quoteShare(code) {
         const value = (category.options || []).map((option) => option.name || option.code).filter(Boolean).join(" / ");
         if (value) deviceSpecifications.push({ key: category.id, label: category.name || category.id, value });
       });
-      items.push({ kind: "product", source_id: product.id, name: product.title_name || product.name || "设备", device_label: deviceLabel, code: product.name || product.id, image_path: product.image_path || color.image_path || "", price: baseCny, price_cny: baseCny, price_usd: baseUsd, reference_price: baseCny, quantity: 1, locked: true, configuration_role: "base_device", device_specifications: deviceSpecifications });
+      items.push({ kind: "product", source_id: product.id, color_code: color.code || "", name: product.title_name || product.name || "设备", device_label: deviceLabel, code: product.name || product.id, image_path: color.image_path || product.image_path || "", price: baseCny, price_cny: baseCny, price_usd: baseUsd, reference_price: baseCny, quantity: 1, locked: true, configuration_role: "base_device", device_specifications: deviceSpecifications });
 
       const priceLines = (value) => new Map(((value || {}).lines || []).map((line) => [line.source_id, toFiniteNumber(line.amount)]));
       const cnyLines = priceLines(cnyPricing);
@@ -2875,6 +3513,7 @@ async function quoteShare(code) {
         items.push({ kind: isPower ? "surcharge" : "option", source_id: option.id, name: option.name, device_label: deviceLabel, code: option.code || "", image_path: option.image_path || "", price: priceCny, price_cny: priceCny, price_usd: priceUsd, reference_price: priceCny, quantity: 1, locked: isPower, configuration_role: isPower ? "base_power" : "optional", category_id: category.id, category_name: category.name || "", category_name_en: category.name_en || "", category_sort_order: isPower ? -1 : (category.sort_order ?? categoryIndex), sort_order: option.sort_order ?? optionIndex });
       }));
     });
+    closeBusinessDetail("share");
     await openQuoteEditor({ configId: share.config_id, title: `分享配置 ${code}`, items, currency: "CNY", sourceShareId: share.id, sourceType: "share", sourceDocumentVersion: share.document_version || 1, sourceDocumentId: share.id, sourceCode: share.code || code, customerName: share.customer_name || share.sender_name || "", customerEmail: share.customer_email || share.sender_email || "", customerPhone: share.customer_phone || share.sender_phone || "", language: state.catalogLanguage === "en" ? "en" : "zh", recipientUserId: share.created_by || "", recipientIsInferred: true, recipientLabel: share.sender_name || share.customer_name || share.sender_email || "分享创建者" });
   } catch (failure) { showToast(failure.message); }
 }
@@ -2884,7 +3523,7 @@ async function logout(event) {
   if (editor && event?.type === "click" && !await confirmQuoteDiscard(editor)) return;
   ++sessionGeneration;
   if (editor) { editor.close(); editor.remove(); }
-  closeInquiryDrawer(); closeShareDrawer();
+  closeBusinessDetail();
   resetDashboard();
   try { await api("/api/v1/auth/logout", { method: "POST" }); } catch (_) {}
   sessionStorage.removeItem(TOKEN_KEY); state.user = null; $("#admin-app").hidden = true; $("#login-page").hidden = false;
@@ -3043,18 +3682,36 @@ function bindEvents() {
   $("#share-page-next")?.addEventListener("click", () => { if (state.sharePage * state.sharePageSize < state.shareTotal) { state.sharePage += 1; loadShares().catch((failure) => showToast(failure.message, "error")); } });
   let inquirySearchTimer;
   $("#inquiry-filter-form")?.addEventListener("submit", (event) => { event.preventDefault(); clearTimeout(inquirySearchTimer); state.inquiryQuery = $("#inquiry-query").value.trim(); state.inquiryStatus = $("#inquiry-status-filter").value; state.inquiryPage = 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); });
-  $("#inquiry-filter-reset")?.addEventListener("click", () => { $("#inquiry-filter-form").reset(); state.inquiryQuery = ""; state.inquiryStatus = "all"; state.inquiryQueue = "all"; state.inquiryPage = 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); });
+  $("#inquiry-filter-reset")?.addEventListener("click", () => {
+    state.inquiryScope = state.inquiryCreatedFrom = state.inquiryCreatedTo = ""; $("#inquiry-filter-form").reset(); state.inquiryQuery = ""; state.inquiryStatus = "all"; state.inquiryQueue = "all"; state.inquiryPage = 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); });
   $("#inquiry-query")?.addEventListener("input", () => { ++listRequests.inquiries; clearTimeout(inquirySearchTimer); inquirySearchTimer = setTimeout(() => { state.inquiryQuery = $("#inquiry-query").value.trim(); state.inquiryPage = 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); }, 350); });
   $("#inquiry-status-filter")?.addEventListener("change", () => { state.inquiryStatus = $("#inquiry-status-filter").value; state.inquiryPage = 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); });
   $("#inquiry-page-prev")?.addEventListener("click", () => { if (state.inquiryPage > 1) { state.inquiryPage -= 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); } });
   $("#inquiry-page-next")?.addEventListener("click", () => { if (state.inquiryPage * state.inquiryPageSize < state.inquiryTotal) { state.inquiryPage += 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); } });
   let quoteSearchTimer;
-  $("#quote-filter-form")?.addEventListener("submit", (event) => { event.preventDefault(); clearTimeout(quoteSearchTimer); state.quoteQuery = $("#quote-query").value.trim(); state.quoteStatus = $("#quote-status-filter").value; loadQuotes().catch((failure) => showToast(failure.message, "error")); });
-  $("#quote-query")?.addEventListener("input", () => { ++listRequests.quotes; clearTimeout(quoteSearchTimer); quoteSearchTimer = setTimeout(() => { state.quoteQuery = $("#quote-query").value.trim(); loadQuotes().catch((failure) => showToast(failure.message, "error")); }, 350); });
-  $("#quote-status-filter")?.addEventListener("change", () => { state.quoteStatus = $("#quote-status-filter").value; loadQuotes().catch((failure) => showToast(failure.message, "error")); });
-  $("#quote-filter-reset")?.addEventListener("click", () => { clearTimeout(quoteSearchTimer); $("#quote-filter-form").reset(); state.quoteQuery = ""; state.quoteStatus = "all"; state.quoteDue = false; loadQuotes().catch((failure) => showToast(failure.message, "error")); });
+  const applyQuoteFilters = () => {
+    clearTimeout(quoteSearchTimer);
+    state.quoteQuery = $("#quote-query").value.trim();
+    state.quoteStatus = $("#quote-status-filter").value;
+    if (state.quoteStatus !== "sent") {
+      state.quoteDue = false;
+      $("#quote-due-filter").value = "all";
+    }
+    state.quotePage = 1;
+    loadQuotes().catch(failure => showToast(failure.message, "error"));
+  };
+  $("#quote-filter-form")?.addEventListener("submit", (event) => { event.preventDefault(); applyQuoteFilters(); });
+  $("#quote-query")?.addEventListener("input", () => { ++listRequests.quotes; clearTimeout(quoteSearchTimer); quoteSearchTimer = setTimeout(() => { state.quoteQuery = $("#quote-query").value.trim(); state.quotePage = 1; loadQuotes().catch((failure) => showToast(failure.message, "error")); }, 350); });
+  $("#quote-status-filter")?.addEventListener("change", applyQuoteFilters);
+  $("#quote-filter-reset")?.addEventListener("click", () => { clearTimeout(quoteSearchTimer); $("#quote-filter-form").reset(); state.quoteQuery = ""; state.quoteStatus = "all"; state.quoteDue = false; state.quotePage = 1; state.quoteCreatedFrom = state.quoteCreatedTo = ""; loadQuotes().catch((failure) => showToast(failure.message, "error")); });
+  $("#new-quote-button")?.addEventListener("click", () => {
+    openQuoteEditor({ title: "", items: [], sourceType: "direct" })
+      .catch(error => showToast(error.message, "error"));
+  });
+  $("#quote-page-prev").addEventListener("click", () => { state.quotePage--; loadQuotes().catch(failure => showToast(failure.message, "error")); });
+  $("#quote-page-next").addEventListener("click", () => { state.quotePage++; loadQuotes().catch(failure => showToast(failure.message, "error")); });
   $("#refresh-audit")?.addEventListener("click", loadData);
-  addLanguageToggles(); addProductButton(); addCatalogLanguageSwitches();
+  addLanguageToggles(); addProductButton();
   $("#menu-button").addEventListener("click", openSidebar);
   $("#sidebar-backdrop").addEventListener("click", closeSidebar);
   document.addEventListener("click", (event) => {
@@ -3073,6 +3730,12 @@ function bindEvents() {
         closeTableActionMenus(tableMenu);
         positionTableActionMenu(tableMenu);
       }, 0);
+    } else if (event.target.closest(".table-actions-menu > div button")) {
+      const menu = event.target.closest(".table-actions-menu");
+      requestAnimationFrame(() => {
+        if (document.activeElement?.closest(".table-actions-menu") === menu) $("summary", menu)?.focus();
+        menu.open = false;
+      });
     } else if (!event.target.closest(".table-actions-menu")) {
       closeTableActionMenus();
     }
@@ -3092,7 +3755,7 @@ function bindEvents() {
     const quoteHistoryButton = event.target.closest("[data-quote-history]"); if (quoteHistoryButton) viewQuoteHistory(quoteHistoryButton.dataset.quoteHistory);
     const quoteDeliverButton = event.target.closest("[data-quote-deliver]"); if (quoteDeliverButton) deliverQuote(quoteDeliverButton.dataset.quoteDeliver).catch((failure) => showToast(failure.message, "error"));
     const exportQuoteButton = event.target.closest("[data-export-quote]"); if (exportQuoteButton) { const quote = state.quotes.find((item) => item.id === exportQuoteButton.dataset.exportQuote); if (quote) exportQuote(quote); }
-    const editQuoteButton = event.target.closest("[data-edit-quote]"); if (editQuoteButton) { const quote = state.quotes.find((item) => item.id === editQuoteButton.dataset.editQuote); if (quote) editQuote(quote); }
+    const editQuoteButton = event.target.closest("[data-edit-quote]"); if (editQuoteButton) { api(`/api/v1/quotes/${encodeURIComponent(editQuoteButton.dataset.editQuote)}`).then(editQuote).catch(error => showToast(error.message, "error")); }
     const editCustomerProfileButton = event.target.closest("[data-edit-customer-profile]"); if (editCustomerProfileButton) { const profile = state.customerProfiles.find((item) => item.id === editCustomerProfileButton.dataset.editCustomerProfile); if (profile) openCustomerProfileEditor(profile); }
     const customerProfileHistoryButton = event.target.closest("[data-customer-profile-history]"); if (customerProfileHistoryButton) viewCustomerProfileHistory(customerProfileHistoryButton.dataset.customerProfileHistory).catch((failure) => showToast(failure.message, "error"));
     const lookupButton = event.target.closest("[data-lookup-share]");
@@ -3103,10 +3766,17 @@ function bindEvents() {
     }
     const exportButton = event.target.closest("[data-export-share]"); if (exportButton) exportSharePdf(exportButton.dataset.exportShare);
     const quoteActionButton = event.target.closest("[data-quote-share]"); if (quoteActionButton) quoteShare(quoteActionButton.dataset.quoteShare);
+    const viewQuoteButton = event.target.closest("[data-view-quote]"); if (viewQuoteButton) void viewQuoteDetails(viewQuoteButton.dataset.viewQuote);
     const viewInquiryButton = event.target.closest("[data-view-inquiry]"); if (viewInquiryButton) viewInquiry(viewInquiryButton.dataset.viewInquiry);
     const exportInquiryButton = event.target.closest("[data-export-inquiry]"); if (exportInquiryButton) exportInquiryPdf(exportInquiryButton);
     const takeInquiryButton = event.target.closest("[data-take-inquiry]"); if (takeInquiryButton) takeInquiry(takeInquiryButton);
     const quoteInquiryButton = event.target.closest("[data-quote-inquiry]"); if (quoteInquiryButton) quoteInquiry(quoteInquiryButton);
+    const inactiveShare = event.target.closest("[data-view-inactive-share]");
+    if (inactiveShare) {
+      const share = state.shares.find(item => item.code === inactiveShare.dataset.viewInactiveShare);
+      if (share) void viewInactiveShare(share);
+    }
+    const editInquiryButton = event.target.closest("[data-edit-inquiry]"); if (editInquiryButton) void editInquiry(editInquiryButton.dataset.editInquiry);
     const openInquiryQuoteButton = event.target.closest("[data-open-inquiry-quote]"); if (openInquiryQuoteButton) openInquiryQuote(openInquiryQuoteButton);
     const productButton = event.target.closest("[data-edit-product]"); if (productButton) openProductEditor(productButton.dataset.editProduct);
     const mappingNoteButton = event.target.closest("[data-edit-mapping-note]"); if (mappingNoteButton) openMappingNoteEditor(mappingNoteButton.dataset.editMappingNote);
@@ -3209,7 +3879,7 @@ function reviewCustomerProfile(current, draft) {
   const review = document.createElement("dialog");
   review.className = "catalog-editor-dialog catalog-editor-dialog--medium";
   review.setAttribute("aria-label", "核对客户资料差异");
-  review.innerHTML = `<form method="dialog" class="dialog-card catalog-editor-card"><header><h2>核对客户资料差异</h2><button class="icon-button" value="cancel" aria-label="关闭">×</button></header><div class="catalog-editor-body"><p>共享资料与本次输入不同。核对后选择；保留输入不会立即保存。</p><div class="table-wrap"><table><thead><tr><th>字段</th><th>当前共享资料</th><th>本次输入</th></tr></thead><tbody>${profileDiffRows(current, draft)}</tbody></table></div></div><footer><button class="button button-quiet" value="cancel">取消</button><button class="button button-secondary" value="load">加载共享资料</button><button class="button button-primary" value="keep">已核对，保留本次输入</button></footer></form>`;
+  review.innerHTML = `<form method="dialog" class="dialog-card catalog-editor-card"><header><h2>核对客户资料差异</h2><button class="icon-button" value="cancel" aria-label="关闭">×</button></header><div class="catalog-editor-body"><p>客户资料与本次输入不同。核对后选择；保留输入不会立即保存。</p><div class="table-wrap"><table class="customer-profile-diff-table"><thead><tr><th>字段</th><th>当前客户资料</th><th>本次输入</th></tr></thead><tbody>${profileDiffRows(current, draft)}</tbody></table></div></div><footer><button class="button button-quiet" value="cancel">取消</button><button class="button button-secondary" value="load">加载客户资料</button><button class="button button-primary" value="keep">已核对，保留本次输入</button></footer></form>`;
   document.body.appendChild(review);
   return new Promise(resolve => {
     review.addEventListener("close", () => { const choice = review.returnValue; review.remove(); opener?.focus(); resolve(choice); }, {once: true});

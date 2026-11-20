@@ -17,7 +17,7 @@ def test_nas_bridge_guard_failure_and_banner():
     try:
         with patch('deploy.local_dev_server.MODE', 'nas'):
             status, body, cache = request('GET', '/')
-            assert status == 200 and b'NAS LIVE' in body and cache == 'no-store'
+            assert status == 200 and b'NAS DEBUG' in body and b'WRITABLE' in body and b'NAS LIVE' not in body and cache == 'no-store'
         with patch('deploy.local_dev_server.HTTPConnection') as upstream:
             assert request('POST', '/not-api')[0] == 404
             assert request('POST', '/api/v1/test', {'Origin':'http://evil.example'})[0] == 403

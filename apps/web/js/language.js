@@ -8,7 +8,7 @@
       shareUnavailable: "当前不可用", shareAvailable: "可加入", missingContent: "缺失或已停用",
       shareImportSuccess: "已加入购物车", shareImportPartial: "可用内容已加入，失效内容未处理", shareQuantityAdjusted: "部分数量已达到购物车上限",
       share: "复制分享码", selected: "已选配置快捷导航", summary: "配置清单",
-      summaryTitle: "当前选配", reset: "重置", model: "型号", empty: "尚未选择任何配置项",
+      summaryTitle: "定制设备", reset: "重置", model: "型号", empty: "尚未选择任何配置项",
       saveCart: "保存配置到购物车",
       viewSummary: "查看配置清单", closeSummary: "关闭配置清单", optionalFeatures: "设备可选配置",
       loginTitle: "登录账号", login: "登录", register: "注册", name: "姓名", nameHint: "请输入姓名",
@@ -16,8 +16,8 @@
       guest: "游客浏览", authHint: "登录后可保存配置。", user: "用户", customer: "客户", sales: "业务员",
       admin: "管理员", logout: "退出登录", shareTitle: "配置分享码", shareDesc: "将此 6 位代码发给业务员。",
       copyHint: "点击代码复制", expires: "有效期至", cartEmpty: "购物车为空", close: "关闭",
-      closeCart: "关闭购物车", closeShare: "关闭分享", footer: "配置仅供参考，请联系销售报价。",
-      footerCompany: "博特恩检测设备（苏州）有限公司", footerContact: "销售咨询：",
+      closeCart: "关闭购物车", closeShare: "关闭分享", footer: "配置仅供参考。",
+      footerCompany: "博特恩检测设备（苏州）有限公司", footerContact: "销售咨询：", footerAddress: "江苏省昆山开发区马塘路108号", footerPhone: "+86 15951138695",
       selectAll: "全选", clearAll: "全不选", shareAction: "分享", deleteAction: "删除", overview: "设备概况",
       overviewDescription: "设备描述", overviewSpecifications: "参数表", specificationName: "参数", specificationValue: "数值",
       overviewExpand: "展开", overviewCollapse: "折叠",
@@ -50,7 +50,7 @@
       cartContactSales: "联系销售获取报价", cartView: "详情",
       loginToContactSales: "登录后联系销售", inquiryCartEmpty: "购物车为空，暂时无法提交询价。", inquiryConfigInvalid: "当前设备选配不完整，请检查后再询价。",
       inquiryTitle: "联系销售获取报价", inquiryConfirmCopy: "请确认需要提交给销售人员的内容。提交后，销售人员将基于此配置与您联系。",
-      inquiryMessage: "备注（选填）", inquiryMessageHint: "例如：请通过邮箱联系我", submitInquiry: "提交询价", submitting: "提交中…",
+      inquiryMessage: "备注", inquiryMessageHint: "例如：请通过邮箱联系我", submitInquiry: "提交询价", submitting: "提交中…",
       inquirySubmitted: "询价已提交，销售人员将与您联系。询价编号：", inquiryFailed: "询价提交失败", devices: "设备",
       removeDevice: "删除设备配置", removeCatalogGroup: "删除{type}", confirmRemoveCatalogGroup: "确定从购物车移除全部 {type}（{count} 个项目，共 {quantity} 件）吗？",
       contactSalesLink: "联系销售获取报价", salesContactTitle: "联系销售",
@@ -85,16 +85,16 @@
       shareUnavailable: "Unavailable", shareAvailable: "Available", missingContent: "Missing or disabled",
       shareImportSuccess: "Added to cart", shareImportPartial: "Available items were added. Unavailable items were skipped", shareQuantityAdjusted: "Some quantities reached the cart limit",
       share: "Copy Share Code", selected: "Selected Configuration", summary: "Configuration Summary",
-      summaryTitle: "Selected Configuration", reset: "Reset", model: "Model", empty: "No Configuration Selected",
+      summaryTitle: "Custom Equipment", reset: "Reset", model: "Model", empty: "No Configuration Selected",
       saveCart: "Save Configuration to Cart",
-      viewSummary: "View", closeSummary: "Close", optionalFeatures: "Optional Features",
+      viewSummary: "View configuration", closeSummary: "Close configuration", optionalFeatures: "Optional Features",
       loginTitle: "Sign in", login: "Sign in", register: "Register", name: "Name", nameHint: "Your name",
       identifier: "Email or phone", identifierHint: "Email / phone", password: "Password", passwordHint: "8+ characters",
       guest: "Continue as guest", authHint: "Sign in to save configurations.", user: "User", customer: "Customer", sales: "Sales",
       admin: "Admin", logout: "Sign out", shareTitle: "Share Code", shareDesc: "Send this 6-digit code to sales.",
       copyHint: "Tap code to copy", expires: "Expires", cartEmpty: "Cart is empty", close: "Close",
-      closeCart: "Close cart", closeShare: "Close share", footer: "For reference only. Contact sales for a quote.",
-      footerCompany: "BOTEN TESTING EQUIPMENT SUZHOU CO., LTD.", footerContact: "Inquiry:",
+      closeCart: "Close cart", closeShare: "Close share", footer: "For reference only.",
+      footerCompany: "BOTEN TESTING EQUIPMENT SUZHOU CO., LTD.", footerContact: "INQUIRY:", footerAddress: "No.108 Matang Road, Kunshan Development Zone, Suzhou, Jiangsu, China 215333", footerPhone: "+86 17625542926",
       selectAll: "Select all", clearAll: "Clear all", shareAction: "Share", deleteAction: "Delete", overview: "Overview",
       overviewDescription: "Description", overviewSpecifications: "Specifications", specificationName: "Specification", specificationValue: "Value",
       overviewExpand: "Expand", overviewCollapse: "Collapse",
@@ -127,7 +127,7 @@
       cartContactSales: "Contact Sales for a Quote", cartView: "View",
       loginToContactSales: "Sign in to Contact Sales", inquiryCartEmpty: "Your cart is empty, so an inquiry cannot be submitted.", inquiryConfigInvalid: "Complete the current device configuration before requesting a quote.",
       inquiryTitle: "Contact Sales for a Quote", inquiryConfirmCopy: "Review the content for sales. After submission, a sales representative will contact you about this request.",
-      inquiryMessage: "Note(Optional)", inquiryMessageHint: "For example: please contact me by email", submitInquiry: "Submit Inquiry", submitting: "Submitting…",
+      inquiryMessage: "Notes", inquiryMessageHint: "For example: please contact me by email", submitInquiry: "Submit Inquiry", submitting: "Submitting…",
       inquirySubmitted: "Inquiry submitted. Sales will contact you. Inquiry number: ", inquiryFailed: "Inquiry submission failed", devices: "Devices",
       removeDevice: "Remove Device Configuration", removeCatalogGroup: "Remove {type}", confirmRemoveCatalogGroup: "Remove all {type} ({count} items, {quantity} total) from the cart?",
       contactSalesLink: "Contact Sales for a Quote", salesContactTitle: "Contact Sales",
@@ -255,6 +255,21 @@
     const footerContact = document.getElementById("site-footer-contact");
     if (footerCompany) footerCompany.textContent = text.footerCompany;
     if (footerContact) footerContact.textContent = text.footerContact;
+    const footerAddress = document.getElementById("site-footer-address");
+    const footerPhone = document.getElementById("site-footer-phone");
+    if (footerAddress) footerAddress.textContent = text.footerAddress;
+    if (footerPhone) {
+      footerPhone.textContent = text.footerPhone;
+      footerPhone.href = lang === "en" ? "https://wa.me/8617625542926" : "tel:+8615951138695";
+      footerPhone.setAttribute("aria-label", lang === "en" ? `Chat on WhatsApp ${text.footerPhone}` : `拨打 ${text.footerPhone}`);
+    }
+    const footerPhoneExtra = document.getElementById("site-footer-phone-extra");
+    if (footerPhoneExtra) {
+      footerPhoneExtra.hidden = lang !== "en";
+      footerPhoneExtra.textContent = "+86 13681747620";
+      footerPhoneExtra.href = "https://wa.me/8613681747620";
+      footerPhoneExtra.setAttribute("aria-label", "Chat on WhatsApp +86 13681747620");
+    }
     const catalogSearch = document.getElementById("catalog-marketplace-search");
     if (catalogSearch) catalogSearch.placeholder = text.searchCatalogHint;
     const toolsTab = document.getElementById("catalog-tab-tools");
@@ -281,7 +296,11 @@
     const catalogStageToggleLabel = document.getElementById("catalog-stage-toggle-label");
     if (skipLink) skipLink.textContent = text.skipToContent;
     if (brand) brand.setAttribute("aria-label", text.home);
-    if (languageSwitcher) languageSwitcher.setAttribute("aria-label", text.languageSwitcher);
+    if (languageSwitcher) {
+      const button = languageSwitcher.querySelector("button");
+      const label = lang === "en" ? "Switch to Chinese" : "切换到英文";
+      if (button) { button.setAttribute("aria-label", label); button.title = label; }
+    }
     if (cartCount) cartCount.setAttribute("aria-label", text.cartCount);
     document.getElementById("cart-toggle")?.setAttribute("aria-label", text.cartTitle);
     if (configurationArea) configurationArea.setAttribute("aria-label", text.configurationArea);
@@ -313,21 +332,11 @@
     const switcher = document.getElementById("language-switcher");
     if (!switcher) return;
     const lang = localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "zh";
-    switcher.querySelectorAll("[data-language]").forEach(function (button) {
-      button.classList.toggle("active", button.dataset.language === lang);
-      button.setAttribute("aria-pressed", button.dataset.language === lang ? "true" : "false");
-    });
     applyStaticLanguage(lang);
     const overview = document.querySelector(".device-overview");
     if (overview) overview.addEventListener("toggle", function () { applyStaticLanguage(localStorage.getItem(STORAGE_KEY) === "en" ? "en" : "zh"); });
-    switcher.addEventListener("click", function (event) {
-      const button = event.target.closest("[data-language]");
-      if (!button) return;
-      let nextLanguage = button.dataset.language === "en" ? "en" : "zh";
-      if (nextLanguage === lang) {
-        if (!window.matchMedia("(max-width: 899px)").matches) return;
-        nextLanguage = lang === "en" ? "zh" : "en";
-      }
+    switcher.querySelector("button").addEventListener("click", function () {
+      const nextLanguage = lang === "en" ? "zh" : "en";
       if (typeof state !== "undefined" && state?.getSnapshot) {
         sessionStorage.setItem("boten-language-config", JSON.stringify(state.getSnapshot()));
       }

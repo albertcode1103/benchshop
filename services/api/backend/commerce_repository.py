@@ -7,16 +7,23 @@ from datetime import timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .catalog_cart_repository import _catalog_snapshot, get_saved_catalog_item
+from .catalog_order import catalog_code_key
 from .catalog_refactor_repository import CatalogValidationError
-from .config_repository import build_snapshot, get_saved_config, get_share as get_legacy_share
+from .config_repository import _new_config_document_code, build_snapshot, get_saved_config, get_share as get_legacy_share
 from .repository import get_public_product_snapshot
 from .database import get_connection
 from .security import to_iso, utc_now
 
 
-ITEM_TYPES = ("device_config", "tool", "accessory")
+ITEM_TYPES = ("device_config", "standalone_kit", "tool", "accessory")
 SHARE_DAYS = 90
-ITEM_TYPE_ORDER = {"device_config": 0, "tool": 1, "accessory": 2}
+ITEM_TYPE_ORDER = {"device_config": 0, "standalone_kit": 1, "tool": 2, "accessory": 3}
+# SQLite's INTEGER affinity can retain fractional and text values from historical imports.
+VISIBLE_ITEM_QUANTITY_SQL = "typeof(quantity) = 'integer' AND quantity BETWEEN 1 AND 9007199254740991"
+SHARE_MODEL_SQL = """CASE WHEN json_valid(snapshot_json) THEN CASE item_type
+    WHEN 'device_config' THEN COALESCE(json_extract(snapshot_json, '$.zh.product.name'), json_extract(snapshot_json, '$.en.product.name'))
+    WHEN 'standalone_kit' THEN COALESCE(json_extract(snapshot_json, '$.zh.product_model'), json_extract(snapshot_json, '$.en.product_model'))
+END END"""
 # Cart-level sharing and export intentionally act on the entire cart.  Keep the
 # device ceiling aligned with the total cart-item ceiling so a valid cart never
 # fails merely because it contains more than 20 saved device configurations.
@@ -109,6 +116,13 @@ def _share_item_candidate(item: Dict[str, Any], language: str) -> Dict[str, Any]
     snapshot = item.get("snapshot") or {}
     if item_type == "device_config":
         return _device_import_candidate(snapshot, language)
+    if item_type == 'standalone_kit':
+        from .standalone_kit_repository import build_kit_snapshot
+        try:
+            live = build_kit_snapshot(str(snapshot.get('product_id') or ''), str(snapshot.get('option_id') or ''))
+        except CatalogValidationError:
+            return {'available': False, 'missing': [str(snapshot.get('code') or snapshot.get('option_id') or '')]}
+        return {'available': True, 'missing': [], 'product_id': live['product_id'], 'option_id': live['option_id'], 'snapshot': live}
     option_id = str(snapshot.get("option_id") or "")
     try:
         live_snapshot = _catalog_snapshot(option_id)
@@ -230,10 +244,29 @@ def import_share_to_cart(code: str, user_id: str, idempotency_key: str, language
                 snapshot = candidate["snapshot"]
                 name = str(item.get("display_name") or (snapshot.get("product") or {}).get("name") or "Configuration")
                 db.execute(
-                    "INSERT INTO saved_configs (id, user_id, name, product_id, snapshot_json, source_trace_json) VALUES (?, ?, ?, ?, ?, ?)",
-                    (config_id, user_id, name, candidate["product_id"], json.dumps(snapshot, ensure_ascii=False), json.dumps([source_trace], ensure_ascii=False)),
+                    "INSERT INTO saved_configs (id, user_id, name, product_id, snapshot_json, source_trace_json, document_code) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (config_id, user_id, name, candidate["product_id"], json.dumps(snapshot, ensure_ascii=False),
+                     json.dumps([source_trace], ensure_ascii=False), _new_config_document_code()),
                 )
                 imported.append({"item_type": item_type, "id": config_id, "quantity": 1})
+                continue
+
+            if item_type == 'standalone_kit':
+                product_id, option_id = candidate['product_id'], candidate['option_id']
+                existing = db.execute('SELECT id,quantity,source_trace_json FROM saved_kit_items WHERE user_id=? AND product_id=? AND option_id=? AND archived_at IS NULL', (user_id, product_id, option_id)).fetchone()
+                current = int(existing['quantity']) if existing else 0
+                target = min(999, current + requested_quantity)
+                if target < current + requested_quantity:
+                    warnings.append({'item_type': item_type, 'display_name': item.get('display_name') or '', 'code': 'QUANTITY_LIMIT'})
+                source_trace['imported_quantity'] = target - current
+                if existing:
+                    item_id = existing['id']
+                    trace = _merge_source_trace(_decode_source_trace(existing['source_trace_json']), [source_trace] if target > current else [])
+                    db.execute('UPDATE saved_kit_items SET quantity=?,source_trace_json=?,version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?', (target, json.dumps(trace, ensure_ascii=False), item_id))
+                else:
+                    item_id = uuid.uuid4().hex
+                    db.execute('INSERT INTO saved_kit_items(id,user_id,product_id,option_id,quantity,snapshot_json,source_trace_json) VALUES (?,?,?,?,?,?,?)', (item_id, user_id, product_id, option_id, target, json.dumps(candidate['snapshot'], ensure_ascii=False), json.dumps([source_trace], ensure_ascii=False)))
+                imported.append({'item_type': item_type, 'id': item_id, 'quantity': target})
                 continue
 
             option_id = candidate["option_id"]
@@ -321,6 +354,7 @@ def _catalog_document(saved: Dict[str, Any], item_type: str) -> Dict[str, Any]:
         "option_id": saved.get("option_id"),
         "code": saved.get("code") or snapshot.get("code") or "",
         "name": saved.get("name") or "",
+        "sort_name": snapshot.get("name_zh") or "",
         "description": saved.get("description") or "",
         "note": saved.get("note") or "",
         "image_path": saved.get("image_path") or snapshot.get("image_path"),
@@ -342,10 +376,11 @@ def _canonical_cart_order(item: Dict[str, Any]) -> Tuple[Any, ...]:
         return (rank, str(item.get("created_at") or ""), str(item.get("source_id") or ""))
     return (
         rank,
+        str(((item.get('payload') or {}).get('zh') or {}).get('product_id') or '') if item_type == 'standalone_kit' else '',
         int(item.get("catalog_category_sort_order", 2147483647)),
         int(item.get("catalog_sort_order", 2147483647)),
-        str(item.get("display_name") or ""),
-        str(item.get("source_id") or ""),
+        catalog_code_key(((item.get("payload") or {}).get("zh") or {}).get("code") or ""),
+        catalog_code_key(((item.get("payload") or {}).get("zh") or {}).get("sort_name") or item.get("display_name") or ""),
     )
 
 
@@ -368,6 +403,16 @@ def _load_share_item(item_type: str, source_id: str, user_id: str) -> Dict[str, 
             "source_trace": zh.get("source_trace") or [],
         }
 
+    if item_type == 'standalone_kit':
+        with get_connection() as db:
+            row = db.execute('SELECT * FROM saved_kit_items WHERE id=? AND user_id=? AND archived_at IS NULL', (source_id, user_id)).fetchone()
+        if row is None:
+            raise CatalogValidationError('CONFIG_ACCESS_DENIED', 'items')
+        snapshot = json.loads(row['snapshot_json'])
+        def localized(lang):
+            suffix = 'en' if lang == 'en' else 'zh'
+            return {**snapshot, 'name': snapshot.get('name_' + suffix) or '', 'category_name': snapshot.get('category_name_' + suffix) or '', 'product_name': snapshot.get('product_name_' + suffix) or '', 'description': snapshot.get('description_' + suffix) or '', 'note': snapshot.get('note_' + suffix) or '', 'price_cny': snapshot['prices']['CNY']['amount'], 'price_usd': snapshot['prices']['USD']['amount']}
+        return {'item_type': item_type, 'source_id': source_id, 'created_at': row['created_at'], 'quantity': row['quantity'], 'display_name': snapshot.get('name_zh') or snapshot.get('code') or '', 'product_model': snapshot.get('product_model') or '', 'catalog_category_sort_order': snapshot.get('category_sort_order', 2147483647), 'catalog_sort_order': snapshot.get('sort_order', 2147483647), 'payload': {'zh': localized('zh'), 'en': localized('en')}, 'source_trace': _decode_source_trace(row['source_trace_json'])}
     expected_catalog_type = "tools" if item_type == "tool" else "accessories"
     zh_saved = get_saved_catalog_item(source_id, user_id, "zh")
     en_saved = get_saved_catalog_item(source_id, user_id, "en")
@@ -586,18 +631,22 @@ def get_commerce_share(code: str, lang: str = "zh", increment_view: bool = True)
                 (row["id"],),
             )
         rows = db.execute(
-            """
+            f"""
             SELECT id, item_type, source_id, sort_order, quantity,
-                   display_name, snapshot_json, created_at
+                   display_name, snapshot_json, created_at, {SHARE_MODEL_SQL} AS captured_model
             FROM commerce_share_items
-            WHERE share_id = ? ORDER BY sort_order, created_at
+            WHERE share_id = ? AND {VISIBLE_ITEM_QUANTITY_SQL} ORDER BY sort_order, created_at, id
             """,
             (row["id"],),
         ).fetchall()
     result = dict(row)
     decoded = []
+    models = {}
     for source in rows:
         item = dict(source)
+        model = item.pop("captured_model")
+        if model:
+            models[model] = None
         payload = json.loads(item.pop("snapshot_json"))
         item["snapshot"] = payload.get(language) or {}
         if item.get("item_type") == "device_config":
@@ -613,6 +662,7 @@ def get_commerce_share(code: str, lang: str = "zh", increment_view: bool = True)
         decoded.append(item)
     result["config_id"] = result.pop("primary_config_id")
     result["items"] = decoded
+    result["product_summary"] = ", ".join(models)
     result["item_count"] = len(decoded)
     first_device = next((item["snapshot"] for item in decoded if item["item_type"] == "device_config"), None)
     result["snapshot"] = first_device or (decoded[0]["snapshot"] if decoded else {})
@@ -740,10 +790,10 @@ def archive_cart_items(items: Sequence[Dict[str, Any]], user_id: str) -> int:
     with get_connection() as db:
         db.execute("BEGIN IMMEDIATE")
         for item_type, source_id in refs:
-            table = "saved_configs" if item_type == "device_config" else "saved_catalog_items"
+            table = {"device_config": "saved_configs", "standalone_kit": "saved_kit_items", "tool": "saved_catalog_items", "accessory": "saved_catalog_items"}[item_type]
             row = db.execute(
                 "SELECT user_id, version, archived_at{} FROM {} WHERE id = ?".format(
-                    ", catalog_type" if item_type != "device_config" else "", table,
+                    ", catalog_type" if item_type in ("tool", "accessory") else "", table,
                 ),
                 (source_id,),
             ).fetchone()
@@ -753,10 +803,10 @@ def archive_cart_items(items: Sequence[Dict[str, Any]], user_id: str) -> int:
                 raise CatalogValidationError("CONFIG_ACCESS_DENIED", "items")
             if row["archived_at"] is not None or row["version"] != versions[(item_type, source_id)]:
                 raise AccountError("CART_ARCHIVE_VERSION_CONFLICT", field="version", status_code=409)
-            if item_type != "device_config" and row["catalog_type"] != {"tool": "tools", "accessory": "accessories"}[item_type]:
+            if item_type in ("tool", "accessory") and row["catalog_type"] != {"tool": "tools", "accessory": "accessories"}[item_type]:
                 raise CatalogValidationError("CART_ITEM_REFERENCE_INVALID", "items")
         for item_type, source_id in refs:
-            table = "saved_configs" if item_type == "device_config" else "saved_catalog_items"
+            table = {"device_config": "saved_configs", "standalone_kit": "saved_kit_items", "tool": "saved_catalog_items", "accessory": "saved_catalog_items"}[item_type]
             status_update = ", status = 'closed'" if item_type == "device_config" else ""
             cursor = db.execute(
                 "UPDATE {} SET archived_at = CURRENT_TIMESTAMP, version = version + 1, updated_at = CURRENT_TIMESTAMP{} "
@@ -837,18 +887,21 @@ def search_all_shares(
         conditions.append("LOWER(product_summary) LIKE ?")
         params.append("%{}%".format(product_id.strip().lower()))
     if created_from.strip():
-        conditions.append("date(created_at) >= date(?)")
+        conditions.append("date(created_at, '+8 hours') >= date(?)")
         params.append(created_from.strip())
     if created_to.strip():
-        conditions.append("date(created_at) <= date(?)")
+        conditions.append("date(created_at, '+8 hours') <= date(?)")
         params.append(created_to.strip())
     where = "WHERE " + " AND ".join(conditions) if conditions else ""
-    union = """
+    union = f"""
+        WITH visible_items AS NOT MATERIALIZED (
+            SELECT * FROM commerce_share_items WHERE {VISIBLE_ITEM_QUANTITY_SQL}
+        )
         SELECT s.id, s.code, s.config_id, s.created_by, s.expires_at, s.active,
                s.view_count, s.last_viewed_at, s.created_at, s.title, s.language,
-               s.customer_name, s.customer_email, s.item_count,
+               s.customer_name, s.customer_email, s.item_count, s.note,
                COALESCE(NULLIF((SELECT COUNT(*) FROM config_share_items csi WHERE csi.share_id = s.id), 0), 1) AS device_count,
-               0 AS tool_quantity, 0 AS accessory_quantity, c.name,
+               0 AS tool_quantity, 0 AS accessory_quantity, 0 AS kit_quantity, c.name,
                c.product_id AS product_id, u.display_name AS sender_name,
                u.email AS sender_email, u.phone AS sender_phone,
                COALESCE((SELECT GROUP_CONCAT(DISTINCT sc.product_id)
@@ -864,16 +917,23 @@ def search_all_shares(
         SELECT s.id, s.code, s.primary_config_id AS config_id, s.created_by,
                s.expires_at, s.active, s.view_count, s.last_viewed_at,
                s.created_at, s.title, s.language, s.customer_name,
-               s.customer_email, s.item_count,
-               COALESCE((SELECT COUNT(*) FROM commerce_share_items csi WHERE csi.share_id = s.id AND csi.item_type = 'device_config'), 0) AS device_count,
-               COALESCE((SELECT SUM(CASE WHEN csi.quantity > 0 THEN csi.quantity ELSE 0 END) FROM commerce_share_items csi WHERE csi.share_id = s.id AND csi.item_type = 'tool'), 0) AS tool_quantity,
-               COALESCE((SELECT SUM(CASE WHEN csi.quantity > 0 THEN csi.quantity ELSE 0 END) FROM commerce_share_items csi WHERE csi.share_id = s.id AND csi.item_type = 'accessory'), 0) AS accessory_quantity,
+               s.customer_email, (SELECT COUNT(*) FROM visible_items WHERE share_id = s.id) AS item_count, s.note,
+               (SELECT COUNT(*) FROM visible_items WHERE share_id = s.id AND item_type = 'device_config') AS device_count,
+               COALESCE((SELECT SUM(quantity) FROM visible_items WHERE share_id = s.id AND item_type = 'tool'), 0) AS tool_quantity,
+               COALESCE((SELECT SUM(quantity) FROM visible_items WHERE share_id = s.id AND item_type = 'accessory'), 0) AS accessory_quantity,
+               COALESCE((SELECT SUM(quantity) FROM visible_items WHERE share_id = s.id AND item_type = 'standalone_kit'), 0) AS kit_quantity,
                s.title AS name,
                s.product_summary AS product_id, u.display_name AS sender_name,
                u.email AS sender_email, u.phone AS sender_phone,
-               s.product_summary, 2 AS document_version,
+               COALESCE((SELECT GROUP_CONCAT(model, ', ') FROM (
+                   SELECT DISTINCT model FROM (
+                       SELECT {SHARE_MODEL_SQL} AS model FROM visible_items
+                       WHERE share_id = s.id AND item_type IN ('device_config', 'standalone_kit')
+                       ORDER BY sort_order, created_at, id
+                   ) WHERE model IS NOT NULL AND model <> ''
+               )), '') AS product_summary, 2 AS document_version,
                COALESCE((SELECT GROUP_CONCAT(si.display_name || ' ' || si.snapshot_json, ' ')
-                 FROM commerce_share_items si WHERE si.share_id = s.id), '') AS search_blob
+                 FROM visible_items si WHERE si.share_id = s.id), '') AS search_blob
         FROM commerce_shares s JOIN users u ON u.id = s.created_by
     """
     with get_connection() as db:
@@ -893,6 +953,8 @@ def search_all_shares(
     items = [dict(row) for row in rows]
     for item in items:
         item["active"] = bool(item["active"])
+        if item["document_version"] == 2:
+            item["product_id"] = item["product_summary"]
     return {
         "items": items,
         "total": int(total),

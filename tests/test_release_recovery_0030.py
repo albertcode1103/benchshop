@@ -71,7 +71,7 @@ def test_current_schema_backup_and_recovery_rehearsal(tmp_path):
         )
         connection.commit()
     version, before_counts, references = database_info(source)
-    assert version == "20261018_0034"
+    assert version == "20261118_0039"
     assert "commerce_shares" in before_counts and before_counts["commerce_shares"] == 1
     assert references == {"api/v1/media/recovery.png"}
 

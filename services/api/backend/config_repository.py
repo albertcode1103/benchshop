@@ -3,7 +3,7 @@ import secrets
 import sqlite3
 import uuid
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from .database import get_connection
@@ -83,6 +83,10 @@ def _build_v2_snapshot(product: Dict[str, Any], color: str, selections: Dict[str
         option_map = {option["id"]: option for option in group.get("options") or []}
         requested = selections.get(category_id)
         requested_id = requested[0] if isinstance(requested, list) and requested else requested
+        if requested_id and requested_id not in option_map:
+            legacy_id = "base-{}-{}-{}".format(product["id"], group["type"], requested_id)
+            if legacy_id in option_map:
+                requested_id = legacy_id
         if not requested_id and group.get("required") and option_map:
             requested_id = next(iter(option_map))
         if requested_id and requested_id not in option_map:
@@ -202,6 +206,10 @@ def build_snapshot(product_id: str, color: str, selections: Dict[str, Any], lang
     return _build_legacy_snapshot(product_id, color, selections, language)
 
 
+def _new_config_document_code() -> str:
+    return "CFG-{}-{}".format(datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S"), uuid.uuid4().hex[:4].upper())
+
+
 def save_config(user_id: str, name: str, product_id: str, snapshot: Dict[str, Any], *, idempotency_key=None, request_payload=None) -> Dict[str, Any]:
     from .cart_requests import replay, remember
     payload = request_payload if request_payload is not None else [name, product_id, snapshot]
@@ -213,10 +221,10 @@ def save_config(user_id: str, name: str, product_id: str, snapshot: Dict[str, An
             return previous
         connection.execute(
             """
-            INSERT INTO saved_configs (id, user_id, name, product_id, snapshot_json)
-            VALUES (?, ?, ?, ?, ?)
+            INSERT INTO saved_configs (id, user_id, name, product_id, snapshot_json, document_code)
+            VALUES (?, ?, ?, ?, ?, ?)
             """,
-            (config_id, user_id, name.strip() or snapshot["product"]["name"], product_id, json.dumps(snapshot, ensure_ascii=False)),
+            (config_id, user_id, name.strip() or snapshot["product"]["name"], product_id, json.dumps(snapshot, ensure_ascii=False), _new_config_document_code()),
         )
         result = _decode(connection.execute("SELECT * FROM saved_configs WHERE id=?", (config_id,)).fetchone())
         remember(connection, user_id, idempotency_key, "config_create", payload, result)

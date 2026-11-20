@@ -1,0 +1,369 @@
+#!/usr/bin/python3 -I
+"""Import a reviewed BenchShop docker-save archive and attest the resulting image."""
+
+import argparse
+from contextlib import contextmanager
+from datetime import datetime, timezone
+import gzip
+import hashlib
+import json
+import os
+from pathlib import Path, PurePosixPath
+import re
+import stat
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zlib
+
+
+ROOT = Path("/opt/benchshop-production")
+LOG = Path("/var/log/benchshop-release.log")
+MAX_BYTES = 2 * 1024**3
+MAX_EXPANDED_BYTES = 8 * 1024**3
+MAX_METADATA_BYTES = 4 * 1024**2
+CHUNK_SIZE = 1024**2
+DIGEST = re.compile(r"sha256:[a-f0-9]{64}")
+
+
+class ImportRejected(ValueError):
+    pass
+
+
+def require(condition, reason):
+    if not condition:
+        raise ImportRejected(reason)
+
+
+def digest(data):
+    return "sha256:" + hashlib.sha256(data).hexdigest()
+
+
+def archive_name(name):
+    require(isinstance(name, str) and "\\" not in name, "invalid archive path")
+    path = PurePosixPath(name)
+    require(not path.is_absolute() and ".." not in path.parts, "invalid archive path")
+    return str(path)
+
+
+def unique_object(pairs):
+    result = {}
+    for key, value in pairs:
+        require(key not in result, "duplicate JSON key in archive")
+        result[key] = value
+    return result
+
+
+def read_metadata(archive, members, name):
+    member = members[archive_name(name)]
+    require(member.isfile() and member.size <= MAX_METADATA_BYTES, "invalid image metadata member")
+    with archive.extractfile(member) as stream:
+        data = stream.read()
+    return data, json.loads(data, object_pairs_hook=unique_object)
+
+
+def config_identity(archive, members, name):
+    data, config = read_metadata(archive, members, name)
+    rootfs = config["rootfs"]
+    layers = rootfs["diff_ids"]
+    require(rootfs["type"] == "layers" and isinstance(layers, list)
+            and all(DIGEST.fullmatch(item) for item in layers), "invalid config layer digests")
+    return digest(data), layers
+
+
+def regular_members(archive):
+    members = {}
+    size = 0
+    for member in archive:
+        name = archive_name(member.name)
+        require(name not in members and (member.isdir() or (member.isfile() and not member.sparse)),
+                "duplicate or unsupported archive member")
+        members[name] = member
+        size += member.size
+        require(len(members) <= 16384 and size <= MAX_EXPANDED_BYTES, "expanded archive exceeds limit")
+    return members
+
+
+def one_image(archive, members):
+    _, manifest = read_metadata(archive, members, "manifest.json")
+    require(isinstance(manifest, list) and len(manifest) == 1, "expected one image in Docker manifest")
+    return manifest[0]
+
+
+def blob_path(descriptor):
+    require(DIGEST.fullmatch(descriptor["digest"]) and not descriptor.get("urls"), "invalid OCI blob descriptor")
+    return "blobs/" + descriptor["digest"].replace(":", "/")
+
+
+def verify_oci(archive, members, tag, source_id, config_path, layer_paths):
+    _, layout = read_metadata(archive, members, "oci-layout")
+    _, index = read_metadata(archive, members, "index.json")
+    images = index["manifests"]
+    require(layout["imageLayoutVersion"] == "1.0.0" and index["schemaVersion"] == 2
+            and isinstance(images, list) and len(images) == 1, "expected one OCI image descriptor")
+    descriptor = images[0]
+    require(descriptor["mediaType"] in ("application/vnd.oci.image.manifest.v1+json",
+                                        "application/vnd.docker.distribution.manifest.v2+json"),
+            "unexpected OCI descriptor type")
+    annotations = descriptor["annotations"]
+    repo, version = tag.split(":")
+    names = {tag, f"docker.io/library/{repo}:{version}"}
+    ref = annotations.get("org.opencontainers.image.ref.name")
+    require(annotations.get("io.containerd.image.name") in names
+            and (ref == version or ref in names), "OCI tags do not match the approved tag")
+    manifest_bytes, manifest = read_metadata(archive, members, blob_path(descriptor))
+    require(descriptor["digest"] == digest(manifest_bytes) and descriptor["size"] == len(manifest_bytes)
+            and manifest["schemaVersion"] == 2, "OCI manifest digest or size mismatch")
+    config = manifest["config"]
+    require(blob_path(config) == config_path and config["digest"] == source_id
+            and config["size"] == members[config_path].size, "OCI config does not match Docker manifest")
+    descriptors = manifest["layers"]
+    require([blob_path(layer) for layer in descriptors] == layer_paths, "OCI layers do not match Docker manifest")
+    for layer, path in zip(descriptors, layer_paths):
+        require(layer["size"] == members[path].size, "OCI layer size mismatch")
+    return [layer["digest"] for layer in descriptors]
+
+
+def layer_digests(archive, member, remaining):
+    require(member.isfile(), "layer must be a regular file")
+    with archive.extractfile(member) as stream:
+        compressed = stream.read(2) == b"\x1f\x8b"
+        stream.seek(0)
+        encoded = "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest()
+        if not compressed:
+            require(member.size <= remaining, "expanded layers exceed limit")
+            return encoded, encoded, member.size
+        stream.seek(0)
+        checksum = hashlib.sha256()
+        size = 0
+        with gzip.GzipFile(fileobj=stream) as layer:
+            while chunk := layer.read(CHUNK_SIZE):
+                size += len(chunk)
+                require(size <= remaining, "expanded layers exceed limit")
+                checksum.update(chunk)
+        return encoded, "sha256:" + checksum.hexdigest(), size
+
+
+def verify_archive(path, tag, expected_source):
+    with tarfile.open(path, "r:*") as archive:
+        members = regular_members(archive)
+        image = one_image(archive, members)
+        require(image["RepoTags"] == [tag], "Docker archive must contain only the approved tag")
+        config_path = archive_name(image["Config"])
+        source_id, diff_ids = config_identity(archive, members, config_path)
+        require(source_id == expected_source, "archive source config digest mismatch")
+        require(isinstance(image["Layers"], list), "invalid Docker layer list")
+        layer_paths = [archive_name(name) for name in image["Layers"]]
+        require(len(layer_paths) == len(diff_ids), "image layer count mismatch")
+
+        if "repositories" in members:
+            _, repositories = read_metadata(archive, members, "repositories")
+            repo, version = tag.split(":")
+            require(set(repositories) == {repo} and set(repositories[repo]) == {version},
+                    "legacy repository tags do not match the approved tag")
+
+        encoded_ids = [None] * len(diff_ids)
+        if "oci-layout" in members or "index.json" in members:
+            encoded_ids = verify_oci(archive, members, tag, source_id, config_path, layer_paths)
+        # Ascending tar offsets avoid restarting outer gzip decompression for each layer.
+        layers = sorted(zip(layer_paths, diff_ids, encoded_ids), key=lambda row: members[row[0]].offset)
+        remaining = MAX_EXPANDED_BYTES
+        for name, diff_id, encoded_id in layers:
+            actual_encoded, actual_diff, size = layer_digests(archive, members[name], remaining)
+            require(actual_diff == diff_id and (encoded_id is None or actual_encoded == encoded_id),
+                    "archive layer digest mismatch")
+            remaining -= size
+    return diff_ids
+
+
+def stage_archive(source, destination, approved_sha):
+    checksum = hashlib.sha256()
+    size = 0
+    with destination.open("xb") as staged:
+        while chunk := source.read(CHUNK_SIZE):
+            size += len(chunk)
+            require(size <= MAX_BYTES, "archive exceeds 2 GiB limit")
+            checksum.update(chunk)
+            staged.write(chunk)
+    require(size > 0 and checksum.hexdigest() == approved_sha, "archive SHA-256 mismatch")
+    return size
+
+
+class Docker:
+    def run(self, *args):
+        return subprocess.run(
+            ["/usr/bin/docker", "--host=unix:///var/run/docker.sock", "image", *args],
+            env={"PATH": "/usr/bin:/bin", "LC_ALL": "C", "HOME": "/root"},
+            capture_output=True, text=True,
+        )
+
+    @staticmethod
+    def output(result):
+        require(result.returncode == 0, result.stderr.strip() or "Docker image command failed")
+        return result.stdout
+
+    def inspect(self, tag):
+        result = self.run("inspect", "--format", "{{json .}}", tag)
+        if result.returncode and ("No such image:" in result.stderr or "No such object:" in result.stderr):
+            return None
+        image = json.loads(self.output(result))
+        return image["Id"], image["RootFS"]["Layers"]
+
+    def load(self, archive):
+        self.output(self.run("load", "--input", str(archive)))
+
+    def exported_config(self, image_id, staging):
+        path = staging / "runtime.tar"
+        try:
+            # ECS Docker 29 can return an index digest. Read the actual image's config,
+            # using the immutable runtime ID instead of trusting the inbound archive digest.
+            self.output(self.run("save", "--output", str(path), image_id))
+            with tarfile.open(path, "r:*") as archive:
+                members = regular_members(archive)
+                image = one_image(archive, members)
+                config_id, _ = config_identity(archive, members, image["Config"])
+                return config_id
+        finally:
+            path.unlink(missing_ok=True)
+
+
+def verify_runtime(docker, runtime, source_id, diff_ids, staging):
+    runtime_id, installed_layers = runtime
+    require(DIGEST.fullmatch(runtime_id) and installed_layers == diff_ids, "runtime layer digest mismatch")
+    if runtime_id != source_id:
+        require(docker.exported_config(runtime_id, staging) == source_id, "runtime config digest mismatch")
+    return runtime_id
+
+
+def write_receipt(releases, receipt):
+    receipts = releases / "imports"
+    receipts.mkdir(mode=0o700, exist_ok=True)
+    path = receipts / f"{receipt['imported_at']}-{receipt['service']}.json"
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=receipts, delete=False) as output:
+        tmp = Path(output.name)
+        try:
+            json.dump(receipt, output, ensure_ascii=False, indent=2)
+            output.write("\n")
+            output.flush()
+            os.fsync(output.fileno())
+        except Exception:
+            output.close()
+            tmp.unlink(missing_ok=True)
+            raise
+    try:
+        os.link(tmp, path)
+    finally:
+        tmp.unlink()
+    return path
+
+
+def import_candidate(source, archive, approved_sha, source_id, tag, service, releases, operator, docker):
+    require(service in ("api", "web") and re.fullmatch(rf"benchshop-candidate:{service}-[A-Za-z0-9_.-]+", tag)
+            and len(tag.split(":")[1]) <= 128, "tag must identify the approved BenchShop service")
+    require(re.fullmatch(r"[a-f0-9]{64}", approved_sha) and DIGEST.fullmatch(source_id), "invalid approved digest")
+    with tempfile.TemporaryDirectory(prefix=".image-import-", dir=releases) as directory:
+        staging = Path(directory)
+        staged = staging / "candidate.tar"
+        size = stage_archive(source, staged, approved_sha)
+        diff_ids = verify_archive(staged, tag, source_id)
+        existing = docker.inspect(tag)
+        if existing is not None:
+            try:
+                runtime_id = verify_runtime(docker, existing, source_id, diff_ids, staging)
+            except ImportRejected as exc:
+                raise ImportRejected(f"tag already points to a different image: {tag} ({exc})") from exc
+        else:
+            docker.load(staged)
+            runtime = docker.inspect(tag)
+            require(runtime is not None, "loaded image is missing the approved tag")
+            runtime_id = verify_runtime(docker, runtime, source_id, diff_ids, staging)
+
+        require(docker.inspect(tag) == (runtime_id, diff_ids), "approved tag changed during verification")
+        return write_receipt(releases, {
+            "imported_at": datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ"),
+            "service": service,
+            "archive": archive,
+            "archive_sha256": approved_sha,
+            "archive_bytes": size,
+            "image_ref": tag,
+            "source_image_id": source_id,
+            "image_id": runtime_id,
+            "operator": operator,
+            "layer_diff_ids": diff_ids,
+        })
+
+
+@contextmanager
+def open_candidate(root, relative):
+    path = PurePosixPath(relative)
+    require(path.parts and "\\" not in relative and not path.is_absolute() and ".." not in path.parts,
+            "candidate must be inside the candidates directory")
+    require(path.name.endswith((".tar", ".tar.gz", ".tgz")), "expected a Docker archive")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    directory = os.open(root, flags)
+    try:
+        for part in path.parts[:-1]:
+            child = os.open(part, flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
+        with os.fdopen(fd, "rb") as handle:
+            info = os.fstat(handle.fileno())
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1
+                    and 0 < info.st_size <= MAX_BYTES, "candidate must be a regular archive within the size limit")
+            yield handle
+    finally:
+        os.close(directory)
+
+
+def protected_directory(path):
+    info = path.lstat()
+    require(stat.S_ISDIR(info.st_mode) and info.st_uid == 0 and info.st_mode & 0o022 == 0,
+            f"directory must be root-owned and protected: {path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("archive", help="relative path under /opt/benchshop-production/candidates")
+    parser.add_argument("--service", choices=("api", "web"), required=True)
+    parser.add_argument("--tag", required=True, help="exact archive tag, benchshop-candidate:<service>-<release>")
+    parser.add_argument("--image-id", required=True, help="approved source image config digest")
+    parser.add_argument("--sha256", required=True, help="approved archive SHA-256 before transfer")
+    parser.add_argument("--confirm", action="store_true", required=True)
+    args = parser.parse_args()
+
+    import fcntl
+
+    try:
+        require(os.geteuid() == 0, "must run as root via the approved import entry")
+        os.umask(0o077)
+        releases = ROOT / "releases"
+        protected_directory(ROOT)
+        protected_directory(releases)
+        receipts = releases / "imports"
+        receipts.mkdir(mode=0o700, exist_ok=True)
+        protected_directory(receipts)
+        with (releases / ".image-import.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            with open_candidate(ROOT / "candidates", args.archive) as source:
+                receipt = import_candidate(source, PurePosixPath(args.archive).name, args.sha256,
+                                           args.image_id, args.tag, args.service, releases,
+                                           os.environ.get("SUDO_USER", "root"), Docker())
+        text = receipt.read_text(encoding="utf-8")
+        data = json.loads(text)
+        with LOG.open("a", encoding="utf-8") as log:
+            log.write(f"{datetime.now(timezone.utc).isoformat()} image-import receipt={receipt.name}"
+                      f" service={args.service} tag={args.tag} sha256={args.sha256}\n")
+        print(text, end="")
+        print("image imported and verified; containers were not touched")
+        print(f"runtime_image_id={data['image_id']}")
+    except (ValueError, OSError, tarfile.TarError, KeyError, TypeError, AttributeError, EOFError, zlib.error) as exc:
+        print(f"import rejected: {exc}", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+

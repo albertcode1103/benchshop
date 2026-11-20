@@ -37,7 +37,7 @@ const { chromium } = require('playwright');
       await page.evaluate(()=>new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r))));
       assert(await page.locator('.summary-content').evaluate(e=>e.scrollTop>0),'save feedback not scrolled into view');
      }
-     const before=await page.locator('.summary-actions').boundingBox();
+     const before=await page.locator('#summary-panel .summary-actions').boundingBox();
      assert.equal(await page.locator('#summary-model #summary-base-options .summary-base-row').count(),2);
      assert.equal(await page.locator('#summary-list .summary-base-row').count(),0);
      for(const entry of await page.locator('#summary-model .summary-label, #summary-model-code, #summary-model-name, #summary-base-options dt, #summary-base-options dd').all()) {
@@ -50,7 +50,7 @@ const { chromium } = require('playwright');
       await body.evaluate(e=>e.scrollTop=e.scrollHeight);
       if(width<1024)await page.locator('#summary-panel').evaluate(e=>e.scrollTop=200);
      }
-     const after=await page.locator('.summary-actions').boundingBox();
+     const after=await page.locator('#summary-panel .summary-actions').boundingBox();
      if(width>=1024) assert.equal((await page.locator('#summary-model').boundingBox()).y,modelBefore.y,'base module moved with optional list');
      assert.equal(after.y,before.y,`${lang} ${width} ${long}: footer moved during scrolling`);
      assert(after.y>=0&&after.y+after.height<=height,'footer clipped');

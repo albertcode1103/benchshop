@@ -36,7 +36,7 @@ const { chromium } = require('playwright');
       });
       assert(saved.anchor, 'language anchor must exist');
       // Programmatic click avoids scrolling to the header before capturing location.
-      await page.evaluate(()=>document.querySelector('#language-switcher [data-language="en"]').click());
+      await page.evaluate(()=>document.querySelector('#language-switcher button').click());
       await page.waitForTimeout(1800);
       const afterOffset = await page.locator('#'+saved.anchor).evaluate(e=>e.getBoundingClientRect().top);
       assert(Math.abs(afterOffset-saved.offset)<6,`language anchor lost: ${width}, ${saved.offset} -> ${afterOffset}`);

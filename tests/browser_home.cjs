@@ -3,6 +3,11 @@ const {chromium} = require('playwright');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const origin = 'http://127.0.0.1:8082';
+// showDevice waits for image decoding before publishing the visible model.
+async function modelIs(page, expected) {
+  await page.waitForFunction(value => document.querySelector('#home-device-model').textContent === value, expected);
+  assert.equal(await page.locator('#home-device-model').textContent(), expected);
+}
 async function fixture(context, control) {
   await context.route('**/api/**', async route => {
     const request = route.request(), url = new URL(request.url()), path = url.pathname;
@@ -30,22 +35,22 @@ async function fixture(context, control) {
       await page.goto(origin);
       await page.locator('#home-device:not([disabled])').waitFor();
       assert.equal(await page.locator('body').getAttribute('data-selection-view'),'home');
-      assert.equal(await page.locator('#home-device-model').textContent(),lang==='zh'?'BOTEN QA':'BOTEN SECOND');
+      await modelIs(page, lang==='zh'?'BOTEN QA':'BOTEN SECOND');
       if (lang === 'zh') {
         const before = await page.evaluate(()=>JSON.stringify(state.getSnapshot()));
         await page.locator('#home-device-next').click();
-        assert.equal(await page.locator('#home-device-model').textContent(),'BOTEN SECOND');
+        await modelIs(page, 'BOTEN SECOND');
         assert.equal(await page.evaluate(()=>JSON.stringify(state.getSnapshot())),before,'carousel must not change configuration');
         await page.locator('#home-device').click();
         assert.equal(await page.evaluate(()=>state.currentModelId),'second');
         await page.locator('a.brand').click();
         await page.locator('#home-device-prev').click();
-        assert.equal(await page.locator('#home-device-model').textContent(),'BOTEN QA');
+        await modelIs(page, 'BOTEN QA');
         await page.locator('#home-device-next').focus();
         await page.keyboard.press('ArrowLeft');
-        assert.equal(await page.locator('#home-device-model').textContent(),'BOTEN SECOND');
+        await modelIs(page, 'BOTEN SECOND');
         await page.keyboard.press('ArrowRight');
-        assert.equal(await page.locator('#home-device-model').textContent(),'BOTEN QA');
+        await modelIs(page, 'BOTEN QA');
       } else assert.equal(await page.locator('#home-carousel-arrows').isVisible(),false);
       assert.equal(await page.locator('#summary-toggle').isVisible(),false);
       assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,`overflow ${width}`);
@@ -89,12 +94,11 @@ async function fixture(context, control) {
       await context.addInitScript(()=>sessionStorage.setItem('boten_user_token','fixture-only'));
       await fixture(context,{}); const page=await context.newPage();
       await page.goto(origin);await page.waitForLoadState('networkidle');
-      await page.locator('#account-toggle').click();
-      await page.locator('#account-theme-toggle').click();
+      await page.locator('#header-theme-toggle').click();
       assert.equal(await page.locator('body').getAttribute('data-selection-view'),'home');
       await page.keyboard.press('Escape');
       await page.locator('#language-switcher button:visible').click();
-      await page.waitForFunction(()=>document.querySelector('#home-title')?.textContent==='Test Equipment & Service Tools');
+      await page.waitForFunction(()=>document.querySelector('#home-title')?.textContent==='Common Rail\nDiesel System\nTest Equipment');
       await page.locator('#home-device:not([disabled])').waitFor();
       await page.waitForLoadState('networkidle');
       assert.equal(await page.locator('body').getAttribute('data-selection-view'),'home');

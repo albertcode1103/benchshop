@@ -25,6 +25,7 @@ async function initApp() {
   window.botenHomeDeviceStatus?.("ready");
   initializeState();
   bindRenderer(state);
+  window.initializeStandaloneKits?.(state);
   initSalesContact();
   await initAuth();
   if (typeof initCustomerShareViewer === "function") initCustomerShareViewer();

@@ -1,0 +1,52 @@
+{
+  "generated_at": "2026-11-20T10:18:00+08:00",
+  "status": "blocked_no_independent_build_host",
+  "environment_type": "none_available",
+  "linux_arch": null,
+  "tool_versions": {
+    "local": "Windows; no Docker, WSL, Podman or Linux build engine",
+    "ecs": "production 0038; not an independent build host",
+    "nas": "Docker 28.5.2, Buildx 0.29.1, Compose 2.40.3, Trivy 0.76.2; shared with the NAS 8080 debug stack, not independent"
+  },
+  "access": {
+    "ssh_alias": null,
+    "ci_job_url": null,
+    "account": null,
+    "validity": null,
+    "reason": "No compliant independent Linux amd64 host or controlled CI job exists; no access details are fabricated."
+  },
+  "image_source_and_vulnerability_db": {
+    "independent_host_access": "not applicable; no independent host",
+    "nas_only": "private proxy/APK mirror and Trivy DB 2026-11-19 are available to the NAS build host; this does not make it independent"
+  },
+  "inputs": {
+    "root": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/",
+    "build_inputs": {
+      "path": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/benchshop-0039-build-inputs.tar.gz",
+      "sha256": "65635b4e6eafdde8acc4a6a63278981c6b6969b5435b39bda8094a5782ee0015"
+    },
+    "security_rebuild_review": {
+      "path": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/benchshop-0039-security-rebuild-review.zip",
+      "sha256": "c13d5184f527a65f69b523a2c0dd4901c7cb2e06b9d554a7d6c2864095aedffd",
+      "contents": ["OVERLAY.SHA256SUMS", "REVIEW.md", "deploy/Dockerfile.api", "deploy/Dockerfile.web", "security/apks/libcrypto3-3.5.9-r1.apk", "security/apks/libssl3-3.5.9-r1.apk", "security/apks/zlib-1.4-r0.apk", "tls-review/Dockerfile", "tls-review/default.conf"]
+    },
+    "rollback_inputs": {
+      "path": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/benchshop-0038-rollback-security-build-inputs.tar.gz",
+      "sha256": "c71a5dddca89a50a5bacd51f1e1f3d6cff60cb1764a766649276a30ef4446d8e"
+    },
+    "entry_review": {
+      "path": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/benchshop-0039-entry-review.zip",
+      "sha256": "bef65135bd3c596f891cc99f99c693cb57e109bf6661f29f049e832364bd3327"
+    },
+    "verification": "all four SHA-256 values match the handover table; no file was copied to an independent host because none exists"
+  },
+  "private_artifact_location": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-sec-artifacts-20261120T164547Z/",
+  "private_artifact_note": "NAS private artifacts are not readable by the ECS project account; project owner must use the private NAS channel.",
+  "blocker": "Independent Linux amd64 Docker/Buildx/Compose host or controlled CI is not available. NAS is the only Linux Docker host and is shared with the 8080 debug stack; local has no Docker/WSL; ECS is production. Providing a false SSH alias or CI URL would be unsafe.",
+  "required_from_user": [
+    "An independent Linux amd64 host or controlled CI job with Docker, Buildx, Compose and vulnerability DB access.",
+    "SSH alias or CI job URL, project account/key delivery through the private channel, operation scope and validity.",
+    "Private input and artifact directories on that host/CI."
+  ],
+  "scope": "Independent build/scan/isolated tests only; no ECS install, import, deploy, stop-write or TLS switch; WeChat disabled."
+}

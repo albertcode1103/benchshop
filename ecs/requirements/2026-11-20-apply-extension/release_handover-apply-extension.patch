@@ -1,0 +1,43 @@
+--- /d/Project/benchshop/output/ecs-preflight-0039-20261119/review-extract-20261119/release_handover.py	2026-11-19 23:41:56.000000000 +0800
++++ /d/Project/benchshop/ecs/requirements/2026-11-20-apply-extension/release_handover.py	2026-11-20 12:26:28.485186000 +0800
+@@ -440,20 +440,33 @@
+         return reject("Apply requires recorded preflight, maintenance and backup, with stack_ready pending")
+     artifacts = manifest["artifacts"]
+     plan_path = RELEASES / "plans" / (manifest["plan_id"] + ".json")
++    plan_bytes = protected(plan_path).read_bytes()
++    if hashlib.sha256(plan_bytes).hexdigest() != artifacts["plan"]["sha256"]:
++        return reject("Release plan artifact mismatch")
++    plan = json.loads(plan_bytes)
++    active_compose = RELEASES / "compose.ecs.yml"
++    plan_compose_value = plan.get("compose_ecs_path")
++    if plan_compose_value:
++        if not plan_compose_value.startswith((RELEASES / "templates").as_posix() + "/"):
++            return reject("Approved Compose is outside the templates directory")
++        plan_compose = Path(plan_compose_value)
++    else:
++        plan_compose = active_compose
++    if plan.get("compose_ecs_sha256") != artifacts["compose"]["sha256"]:
++        return reject("Approved Compose digest mismatch")
++    if plan.get("previous_compose_ecs_path") and plan.get("previous_compose_ecs_path") != active_compose.as_posix():
++        return reject("Previous Compose baseline path mismatch")
++    previous_compose_sha = plan.get("previous_compose_ecs_sha256")
++    if previous_compose_sha and hashlib.sha256(protected(active_compose).read_bytes()).hexdigest() != previous_compose_sha:
++        return reject("Previous Compose baseline digest mismatch")
+     web_config = RELEASES.parent / "deploy" / "ecs-web"
+-    expected = {"plan": plan_path, "compose": RELEASES / "compose.ecs.yml",
++    expected = {"plan": plan_path, "compose": plan_compose,
+                 "release_entry": Path("/usr/local/bin/benchshop-release"),
+                 "web_nginx": web_config / "nginx.conf", "web_site": web_config / "site.conf"}
+     for key, path in expected.items():
+         if artifacts[key]["path"] != path.as_posix():
+             return reject(key + " does not match the path used by the release entry")
+         protected(path)
+-    plan_bytes = protected(plan_path).read_bytes()
+-    if hashlib.sha256(plan_bytes).hexdigest() != artifacts["plan"]["sha256"]:
+-        return reject("Release plan artifact mismatch")
+-    plan = json.loads(plan_bytes)
+-    if plan.get("compose_ecs_sha256") != artifacts["compose"]["sha256"]:
+-        return reject("Approved Compose digest mismatch")
+     if plan.get("image_source") != "offline" or plan.get("verification_sha256") != artifacts["source_verification"]["sha256"]:
+         return reject("Approved source verification digest mismatch")
+     for service in ("api", "web"):

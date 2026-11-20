@@ -1,5 +1,8 @@
 let serverCart = [];
 let editingConfig = null;
+let cartLoadFailed = false;
+let saveConfigRequestKey = null;
+const pendingInquiryAttempts = new Map();
 
 const cartText = (key, zh, en) => {
   const translated = window.botenI18n?.t(key);
@@ -78,6 +81,7 @@ function savedCatalogToCartItem(saved) {
     catalogType: saved.catalog_type,
     code: saved.code || "",
     name: saved.name || "",
+    sortName: saved.snapshot?.name_zh || saved.sort_name || saved.name || "",
     description: saved.description || "",
     imagePath: saved.image_path || "",
     quantity: Number(saved.quantity || 1),
@@ -87,6 +91,17 @@ function savedCatalogToCartItem(saved) {
     updatedAt: saved.updated_at,
     snapshot: saved.snapshot || {}
   };
+}
+
+function savedKitToCartItem(saved) {
+  const snapshot = saved.snapshot || {};
+  const suffix = cartLanguage() === 'en' ? 'en' : 'zh';
+  return {itemType: 'standalone_kit', id: saved.id, version: Number(saved.version || 1),
+    productId: snapshot.product_id, categoryId: snapshot.category_id,
+    modelName: snapshot.product_model || '', categoryName: snapshot[`category_name_${suffix}`] || snapshot.category_name || '',
+    code: snapshot.code || '', name: snapshot[`name_${suffix}`] || snapshot.name || '', quantity: Number(saved.quantity || 1),
+    categorySortOrder: Number(snapshot.category_sort_order ?? Number.MAX_SAFE_INTEGER),
+    sortOrder: Number(snapshot.sort_order ?? Number.MAX_SAFE_INTEGER), snapshot};
 }
 
 function compareCartChronology(left, right) {
@@ -99,13 +114,13 @@ function compareCatalogSystemOrder(left, right) {
   if (byCategory) return byCategory;
   const byOrder = Number(left.sortOrder) - Number(right.sortOrder);
   if (byOrder) return byOrder;
-  const byCode = String(left.code || "").localeCompare(String(right.code || ""), undefined, { numeric: true });
-  return byCode || String(left.id || "").localeCompare(String(right.id || ""));
+  return window.compareCatalogSortText(left.code, right.code) || window.compareCatalogSortText(left.sortName, right.sortName);
 }
 
 function orderCartItems(items) {
   return [
     ...items.filter((item) => item.itemType === "device_config").sort(compareCartChronology),
+    ...items.filter((item) => item.itemType === 'standalone_kit').sort((a, b) => String(a.productId).localeCompare(String(b.productId)) || compareCatalogSystemOrder(a, b)),
     ...items.filter((item) => item.catalogType === "tools").sort(compareCatalogSystemOrder),
     ...items.filter((item) => item.catalogType === "accessories").sort(compareCatalogSystemOrder),
   ];
@@ -127,25 +142,32 @@ async function refreshServerCart() {
     serverCart = []; renderCartCount(); renderCartPanel(); notifyCatalogCartUpdated(); return;
   }
   try {
-    const [configs, catalogItems] = await Promise.all([
+    const [configs, catalogItems, kitItems] = await Promise.all([
       authRequest(`/configs?lang=${cartLanguage()}`),
-      authRequest(`/cart/catalog-items?lang=${cartLanguage()}`)
+      authRequest(`/cart/catalog-items?lang=${cartLanguage()}`),
+      authRequest('/cart/kit-items')
     ]);
     serverCart = orderCartItems([
       ...configs.items.map(savedConfigToCartItem),
+      ...kitItems.items.map(savedKitToCartItem),
       ...catalogItems.items.map(savedCatalogToCartItem)
     ]);
+    cartLoadFailed = false;
   } catch (error) {
     console.error("Failed to load cart", error);
-    serverCart = [];
+    cartLoadFailed = true;
+    if (serverCart.length) {
+      setCartStatus(cartText("loadFailedPartial", "购物车刷新失败，显示的是上次加载的内容。", "Cart refresh failed; showing the last loaded items."), "error");
+    }
   }
   renderCartCount(); renderCartPanel(); notifyCatalogCartUpdated();
+  return !cartLoadFailed;
 }
 
 window.refreshCatalogCartOnly = async function refreshCatalogCartOnly() {
   if (!isAuthenticated()) return refreshServerCart();
   const catalogItems = await authRequest(`/cart/catalog-items?lang=${cartLanguage()}`);
-  const deviceItems = serverCart.filter((item) => item.itemType === "device_config");
+  const deviceItems = serverCart.filter((item) => ['device_config', 'standalone_kit'].includes(item.itemType));
   serverCart = orderCartItems([
     ...deviceItems,
     ...catalogItems.items.map(savedCatalogToCartItem)
@@ -158,15 +180,16 @@ window.refreshCatalogCartOnly = async function refreshCatalogCartOnly() {
 function renderCartCount() {
   const badge = document.getElementById("cart-count");
   if (!badge) return;
-  badge.textContent = serverCart.length;
+  const units = serverCart.reduce((total, item) => total + Math.max(1, Number(item.quantity) || 1), 0);
+  badge.textContent = units;
+  badge.setAttribute("aria-label", cartText("cartBadge", `购物车共 ${units} 件`, `Cart contains ${units} items`));
   badge.hidden = serverCart.length === 0;
 }
 
 function renderCartActions() {
   const hasItems = serverCart.length > 0 && isAuthenticated();
   const headerActions = [
-    ["cart-pdf", "exportCombinedPdf", "导出 PDF", "Export PDF"],
-    ["cart-share", "shareSelected", "分享", "Share"],
+    ["cart-share-export", "cartShareExport", "分享或导出", "Share or Export"],
     ["cart-close", "closeCart", "关闭", "Close"],
     ["cart-clear", "clearCartAction", "清空", "Clear"],
   ];
@@ -177,7 +200,7 @@ function renderCartActions() {
     button.setAttribute("aria-label", label);
     const text = button.querySelector(".cart-action-label");
     if (text) text.textContent = label;
-    if (id !== "cart-close") button.disabled = !hasItems || (id === "cart-pdf" && cartPdfPending) || (id === "cart-clear" && cartClearPending);
+    if (id !== "cart-close") button.disabled = !hasItems || (id === "cart-share-export" && cartShareExportPending) || (id === "cart-clear" && cartClearPending);
   });
   const inquiry = document.getElementById("cart-inquiry");
   if (inquiry) {
@@ -209,12 +232,44 @@ function catalogCartItems(type) {
   return serverCart.filter((item) => item.catalogType === type).sort(compareCatalogSystemOrder);
 }
 
-function renderCatalogCartGroup(type, items) {
-  const toolMode = type === "tools";
-  const title = toolMode ? cartText("serviceTools", "维修工具", "Service Tools") : cartText("accessories", "设备附件", "Accessories");
+function cartGroupItems(type, productId) {
+  return type === "kits"
+    ? serverCart.filter(item => item.itemType === "standalone_kit" && kitModelKey(item) === productId)
+    : catalogCartItems(type);
+}
+
+function kitModelKey(item) {
+  return String(item.productId || item.modelName || item.id);
+}
+
+function cartGroupTitle(type, items) {
+  if (type === "tools") return cartText("serviceTools", "维修工具", "Service Tools");
+  if (type === "accessories") return cartText("accessories", "设备附件", "Accessories");
+  const model = items[0]?.modelName;
+  return model ? cartText("kitCartModel", "适用于 {model} 的测试套件", "Test Kits for {model}").replace("{model}", model)
+    : cartText("testKits", "测试套件", "Test Kits");
+}
+
+function renderCartGroupRows(type, items, renderRow) {
+  if (type !== "kits") return items.map(renderRow).join("");
+  const categories = new Map();
+  for (const item of items) {
+    const label = item.categoryName || cartText("uncategorized", "未分类", "Uncategorized");
+    const key = item.categoryId || label;
+    if (!categories.has(key)) categories.set(key, {label, items:[]});
+    categories.get(key).items.push(item);
+  }
+  return [...categories.values()].map(group => `<section class="cart-kit-category">
+    <h3>${escapeCartHtml(group.label)}</h3>${group.items.map(renderRow).join("")}</section>`).join("");
+}
+
+function renderCatalogCartGroup(type, items, productId = "") {
+  const title = cartGroupTitle(type, items);
+  const key = escapeCartHtml(productId);
   const totalQuantity = items.reduce((total, item) => total + Number(item.quantity || 1), 0);
-  const rows = items.map((item) => `<div class="cart-catalog-group-row"><span><small>${escapeCartHtml(window.normalizeCatalogCode(item.code) || "--")}</small><strong>${escapeCartHtml(window.catalogDisplayName(item.name, item.code) || "--")}</strong></span><b>× ${item.quantity}</b></div>`).join("");
-  return `<article class="cart-item cart-catalog-group-card" data-catalog-cart-group="${type}">
+  const rows = renderCartGroupRows(type, items, item => `<div class="cart-catalog-group-row">
+    <span><small>${escapeCartHtml(window.normalizeCatalogCode(item.code) || "--")}</small><strong>${escapeCartHtml(window.catalogDisplayName(item.name, item.code) || "--")}</strong></span><b>× ${item.quantity}</b></div>`);
+  return `<article class="cart-item cart-catalog-group-card" data-catalog-cart-group="${type}" data-kit-model="${key}">
     <header class="cart-item-toolbar">
       <div class="cart-item-toolbar-label"><span class="cart-item-kind-title">${escapeCartHtml(title)}</span></div>
       <div class="cart-item-actions"><button class="btn btn-secondary btn-sm" type="button" data-edit-catalog-group="${type}">${cartText("editAction", "修改", "Edit")}</button><button class="btn btn-danger btn-sm" type="button" data-delete-catalog-group="${type}">${cartText("deleteAction", "删除", "Delete")}</button></div>
@@ -235,46 +290,62 @@ function renderCartPanel() {
     renderCartActions(); return;
   }
   if (serverCart.length === 0) {
-    itemsEl.innerHTML = ""; emptyEl.hidden = false;
-    emptyEl.textContent = cartText("noSaved", "暂无已保存配置", "No saved configurations");
-    renderCartActions(); return;
+    itemsEl.innerHTML = "";
+    emptyEl.hidden = false;
+    if (cartLoadFailed) {
+      emptyEl.innerHTML = `${escapeCartHtml(cartText("loadFailed", "购物车加载失败", "Unable to load cart"))} <button type="button" id="cart-retry" class="btn btn-secondary btn-sm">${escapeCartHtml(cartText("retry", "重试", "Retry"))}</button>`;
+      const retry = document.getElementById("cart-retry");
+      if (retry) retry.addEventListener("click", () => refreshServerCart());
+    } else {
+      emptyEl.textContent = cartText("noSaved", "暂无已保存配置", "No saved configurations");
+    }
+    renderCartActions();
+    return;
   }
   emptyEl.hidden = true;
   const displayUnits = serverCart.filter((item) => item.itemType === "device_config").map((item) => ({ kind: "device", item }));
+  const kitGroups = new Map();
+  serverCart.filter(item => item.itemType === 'standalone_kit').forEach(item => {
+    const key = kitModelKey(item);
+    if (!kitGroups.has(key)) kitGroups.set(key, []);
+    kitGroups.get(key).push(item);
+  });
+  kitGroups.forEach((items, productId) => displayUnits.push({kind: "catalog", type: "kits", items, productId}));
   ["tools", "accessories"].forEach((type) => {
     const items = catalogCartItems(type);
     if (items.length) displayUnits.push({ kind: "catalog", type, items });
   });
   let deviceIndex = 0;
-  itemsEl.innerHTML = displayUnits.map((unit) => unit.kind === "device" ? renderDeviceCartCard(unit.item, ++deviceIndex) : renderCatalogCartGroup(unit.type, unit.items)).join("");
+  itemsEl.innerHTML = displayUnits.map(unit => unit.kind === "device"
+    ? renderDeviceCartCard(unit.item, ++deviceIndex)
+    : renderCatalogCartGroup(unit.type, unit.items, unit.productId)).join("");
   itemsEl.querySelectorAll(".cart-item-edit").forEach((button) => button.addEventListener("click", () => beginConfigEdit(button.dataset.id)));
   itemsEl.querySelectorAll(".cart-item-details").forEach((button) => button.addEventListener("click", () => showCartDetails(button.dataset.id)));
   itemsEl.querySelectorAll("[data-cart-category]").forEach((button) => button.addEventListener("click", () => showCartDetails(button.dataset.id, button.dataset.cartCategory)));
   itemsEl.querySelectorAll(".cart-item-delete").forEach((button) => button.addEventListener("click", () => removeDeviceCartItem(button.dataset.id, button)));
-  itemsEl.querySelectorAll("[data-edit-catalog-group]").forEach((button) => button.addEventListener("click", () => showCatalogGroupDialog(button.dataset.editCatalogGroup)));
-  itemsEl.querySelectorAll("[data-delete-catalog-group]").forEach((button) => button.addEventListener("click", () => removeCatalogCartGroup(button.dataset.deleteCatalogGroup, button)));
+  itemsEl.querySelectorAll("[data-edit-catalog-group]").forEach((button) => button.addEventListener("click", () => showCatalogGroupDialog(button.dataset.editCatalogGroup, button.closest("[data-kit-model]").dataset.kitModel)));
+  itemsEl.querySelectorAll("[data-delete-catalog-group]").forEach((button) => button.addEventListener("click", () => removeCatalogCartGroup(button.dataset.deleteCatalogGroup, button, button.closest("[data-kit-model]").dataset.kitModel)));
   renderCartActions();
 }
 
-function showCatalogGroupDialog(type) {
-  const items = catalogCartItems(type);
-  if (!items.length) return;
-  const toolMode = type === "tools";
-  const typeLabel = toolMode ? cartText("serviceTools", "维修工具", "Service Tools") : cartText("accessories", "设备附件", "Accessories");
+function showCatalogGroupDialog(type, productId) {
+  const items = cartGroupItems(type, productId);
+  if (!items.length || document.querySelector(".catalog-group-dialog[open]")) return;
+  const typeLabel = cartGroupTitle(type, items);
   const title = cartText("editCatalogGroup", "修改{type}", "Edit {type}").replace("{type}", typeLabel);
   const dialog = document.createElement("dialog");
   dialog.className = "share-dialog cart-detail-dialog catalog-group-dialog is-editing";
   dialog.setAttribute("aria-labelledby", "catalog-group-dialog-title");
-  const rows = items.map((item) => `<article class="catalog-cart-dialog-row" data-catalog-dialog-item="${escapeCartHtml(item.id)}" data-version="${item.version}" data-original-quantity="${item.quantity}">
+  const rows = renderCartGroupRows(type, items, item => `<article class="catalog-cart-dialog-row" data-catalog-dialog-item="${escapeCartHtml(item.id)}" data-version="${item.version}" data-original-quantity="${item.quantity}">
     <div class="catalog-cart-dialog-copy"><small>${escapeCartHtml(window.normalizeCatalogCode(item.code) || "--")}</small><strong>${escapeCartHtml(window.catalogDisplayName(item.name, item.code) || "--")}</strong></div>
-    <div class="catalog-cart-dialog-quantity"><span class="catalog-dialog-stepper"><button type="button" data-catalog-quantity-step="-1" aria-label="${cartText("decreaseQuantity", "减少数量", "Decrease quantity")}">−</button><input type="number" min="1" max="999" step="1" value="${item.quantity}" inputmode="numeric" aria-label="${cartText("quantity", "数量", "Quantity")}：${escapeCartHtml(item.name || item.code || "")}"><button type="button" data-catalog-quantity-step="1" aria-label="${cartText("increaseQuantity", "增加数量", "Increase quantity")}">+</button></span></div>
+    <div class="catalog-cart-dialog-quantity"><span class="catalog-dialog-stepper"><button type="button" data-catalog-quantity-step="-1" aria-label="${cartText("decreaseQuantity", "减少数量", "Decrease quantity")}">−</button><input type="number" min="1" max="999" step="1" value="${item.quantity}" required inputmode="numeric" aria-label="${cartText("quantity", "数量", "Quantity")}：${escapeCartHtml(item.name || item.code || "")}"><button type="button" data-catalog-quantity-step="1" aria-label="${cartText("increaseQuantity", "增加数量", "Increase quantity")}">+</button></span></div>
     <button class="btn btn-secondary btn-sm catalog-dialog-delete" type="button" data-mark-catalog-delete aria-pressed="false">${cartText("deleteAction", "删除", "Delete")}</button>
-  </article>`).join("");
+  </article>`);
   dialog.innerHTML = `<form method="dialog" class="share-dialog-card catalog-group-dialog-card">
-    <header class="share-dialog-header"><div><span class="auth-kicker">${escapeCartHtml(typeLabel)}</span><h2 id="catalog-group-dialog-title">${escapeCartHtml(title)}</h2><p class="cart-detail-model">${cartText("catalogGroupSummary", "共 {count} 项", "{count} items").replace("{count}", items.length)}</p></div><button class="btn btn-text btn-sm" type="submit" value="cancel" aria-label="${cartText("close", "关闭", "Close")}">✕</button></header>
+    <header class="share-dialog-header"><div><span class="auth-kicker">${escapeCartHtml(typeLabel)}</span><h2 id="catalog-group-dialog-title">${escapeCartHtml(title)}</h2><p class="cart-detail-model">${cartText("catalogGroupSummary", "共 {count} 项", "{count} items").replace("{count}", items.length)}</p></div><button class="btn btn-text btn-sm" type="submit" value="cancel" formnovalidate aria-label="${cartText("close", "关闭", "Close")}">✕</button></header>
     <div class="cart-detail-content catalog-group-dialog-list">${rows}</div>
     <div class="cart-operation-status catalog-group-dialog-status" role="alert" tabindex="-1" hidden></div>
-    <footer class="catalog-group-dialog-footer"><button class="btn btn-secondary" type="submit" value="cancel">${cartText("cancelAction", "取消", "Cancel")}</button><button class="btn btn-primary" type="submit" value="save">${cartText("saveChanges", "保存修改", "Save Changes")}</button></footer>
+    <footer class="catalog-group-dialog-footer"><button class="btn btn-secondary" type="submit" value="cancel" formnovalidate>${cartText("cancelAction", "取消", "Cancel")}</button><button class="btn btn-primary" type="submit" value="save">${cartText("saveChanges", "保存修改", "Save Changes")}</button></footer>
   </form>`;
   document.body.appendChild(dialog);
   const returnFocus = document.activeElement;
@@ -294,49 +365,74 @@ function showCatalogGroupDialog(type) {
     button.textContent = marked ? cartText("undoDelete", "撤销删除", "Undo Delete") : cartText("deleteAction", "删除", "Delete");
   }));
 
-  dialog.querySelector("form").addEventListener("submit", async (event) => {
-    if (event.submitter?.value !== "save") return;
+  let saving = false;
+  dialog.addEventListener("cancel", event => { if (saving) event.preventDefault(); });
+  dialog.querySelector("form").addEventListener("submit", async event => {
+    if (event.submitter?.value !== "save") {
+      if (saving) event.preventDefault();
+      return;
+    }
     event.preventDefault();
+    if (saving) return;
+    const rows = [...dialog.querySelectorAll("[data-catalog-dialog-item]")];
+    const refs = new Map(items.map(item => [item.id, item]));
+    const changes = rows.map(row => ({
+      item: refs.get(row.dataset.catalogDialogItem),
+      remove: row.classList.contains("marked-for-delete"),
+      quantity: Number(row.querySelector("input").value),
+    })).filter(entry => entry.remove || entry.quantity !== entry.item.quantity);
+    if (!changes.length) { dialog.close(); return; }
     const saveButton = event.submitter;
     const original = saveButton.textContent;
     const status = dialog.querySelector(".catalog-group-dialog-status");
-    saveButton.disabled = true;
+    const controls = [...dialog.querySelectorAll("button:not([disabled]), input:not([disabled])")];
+    saving = true;
+    controls.forEach(control => { control.disabled = true; });
     saveButton.textContent = cartText("saving", "保存中…", "Saving…");
     status.hidden = true;
+    let applied = 0;
     try {
-      const rows = [...dialog.querySelectorAll("[data-catalog-dialog-item]")];
-      const removed = rows.filter((row) => row.classList.contains("marked-for-delete"));
-      for (const row of rows.filter((candidate) => !candidate.classList.contains("marked-for-delete"))) {
-        const quantity = Math.max(1, Math.min(999, Number(row.querySelector("input").value || 1)));
-        if (quantity === Number(row.dataset.originalQuantity)) continue;
-        await authRequest(`/cart/catalog-items/${encodeURIComponent(row.dataset.catalogDialogItem)}`, {
-          method: "PATCH",
-          body: JSON.stringify({ version: Number(row.dataset.version), quantity, lang: cartLanguage() })
+      for (const {item, quantity} of changes.filter(entry => !entry.remove)) {
+        const kit = item.itemType === "standalone_kit";
+        const payload = {version: item.version, quantity};
+        if (!kit) payload.lang = cartLanguage();
+        await authRequest(`/cart/${kit ? "kit-items" : "catalog-items"}/${encodeURIComponent(item.id)}`, {
+          method: "PATCH", body: JSON.stringify(payload),
         });
+        applied += 1;
       }
+      const removed = changes.filter(entry => entry.remove);
       if (removed.length) {
         await authRequest("/cart/batch-archive", {
           method: "POST",
-          body: JSON.stringify({ items: removed.map((row) => ({ item_type: toolMode ? "tool" : "accessory", id: row.dataset.catalogDialogItem, version: Number(row.dataset.version) })), lang: cartLanguage() })
+          body: JSON.stringify({ items: removed.map(({item}) => ({item_type:item.itemType, id:item.id, version:item.version})), lang:cartLanguage() }),
         });
+        applied += removed.length;
       }
-      await refreshServerCart();
+      const refreshed = await refreshServerCart();
       dialog.close();
+      if (!refreshed) setCartStatus(cartText("savedRefreshFailed", "修改已保存，购物车刷新失败。请重新加载后核对。", "Changes saved, but the cart could not be refreshed. Reload to review."), "error");
     } catch (error) {
-      if (error.code === "CART_ARCHIVE_VERSION_CONFLICT" || error.code === "CART_ARCHIVE_VERSION_REQUIRED") {
-        try { await refreshServerCart(); } catch (_) { /* Keep the original rejection visible. */ }
-        dialog.close();
-        setCartStatus(`${cartText("removeFailed", "删除失败", "Remove failed")}: ${error.message}`, "error");
-        return;
-      }
-      status.textContent = `${cartText("saveFailed", "保存失败", "Save failed")}：${error.message}`;
-      status.hidden = false;
-      status.focus();
-      saveButton.disabled = false;
+      const refreshed = await refreshServerCart();
+      dialog.close();
+      const result = cartText("groupCartPartial", "已完成 {done}/{total} 项修改。", "Applied {done} of {total} changes.")
+        .replace("{done}", applied).replace("{total}", changes.length);
+      const next = refreshed ? cartText("groupCartReview", "请核对购物车后重试。", "Review the cart before retrying.")
+        : cartText("groupCartReload", "刷新失败，请重新加载后核对。", "Refresh failed. Reload the page to review.");
+      setCartStatus(`${result} ${error.message} ${next}`, "error");
+    } finally {
+      saving = false;
+      controls.forEach(control => { control.disabled = false; });
       saveButton.textContent = original;
     }
   });
-  dialog.addEventListener("close", () => { dialog.remove(); returnFocus?.focus?.(); }, { once: true });
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    const target = returnFocus?.isConnected ? returnFocus
+      : document.querySelector(`[data-catalog-cart-group="${CSS.escape(type)}"][data-kit-model="${CSS.escape(productId || "")}"] [data-edit-catalog-group]`)
+        || document.getElementById("cart-close");
+    target?.focus({preventScroll:true});
+  }, { once: true });
   dialog.showModal();
 }
 
@@ -483,16 +579,24 @@ async function saveCurrentConfigToServer() {
       const saved = await authRequest(`/configs?lang=${cartLanguage()}`);
       const matches = saved.items.filter(item => item.snapshot?.product?.id === payload.product_id);
       const choice = matches.length ? await chooseDuplicateConfiguration(matches) : "new";
-      if (!choice) return;
+      if (!choice) { saveConfigRequestKey = null; return; }
       if (choice === "new") {
-        await authRequest("/configs", { method: "POST", body: JSON.stringify(payload) });
+        saveConfigRequestKey ||= `config-${createPdfRequestKey()}`;
+        await authRequest("/configs", { method: "POST", body: JSON.stringify({ ...payload, idempotency_key: saveConfigRequestKey }) });
+        saveConfigRequestKey = null;
       } else {
+        saveConfigRequestKey = null;
         await authRequest(`/configs/${encodeURIComponent(choice.id)}`, { method: "PUT", body: JSON.stringify({ ...payload, version: choice.version }) });
       }
     }
     await refreshServerCart(); openCartPanel();
   } catch (error) {
-    setConfigSaveStatus(`${cartText("saveFailed", "保存失败", "Save failed")}: ${error.message}`, "error");
+    if (error.status === 409 || error.code === "CATALOG_CART_VERSION_CONFLICT") {
+      saveConfigRequestKey = null;
+      setConfigSaveStatus(cartText("saveConflict", "与上次保存冲突，请重新保存", "Save conflicted with a previous attempt; please save again"), "error");
+    } else {
+      setConfigSaveStatus(`${cartText("saveFailed", "保存失败", "Save failed")}: ${error.message}`, "error");
+    }
   } finally {
     currentConfigSaving = false;
     updateCurrentConfigurationAvailability();
@@ -644,73 +748,105 @@ async function copyShareCode() {
   }
 }
 
-function requestShareNote(quota, forPdf = false) {
+function requestCartShareExport(initialNote = "") {
   return new Promise((resolve) => {
     const dialog = document.createElement("dialog");
     dialog.className = "share-dialog cart-share-note-dialog";
     dialog.setAttribute("aria-labelledby", "cart-share-note-title");
     dialog.innerHTML = `<form method="dialog" class="share-dialog-card cart-share-note-card">
-      <header class="share-dialog-header"><div><span class="auth-kicker">SHARE</span><h2 id="cart-share-note-title">${cartText("shareSettings", "创建分享", "Create Share")}</h2><p>${cartText("shareNoteHint", "可以填写一条给接收人的分享备注。", "Add a short note for the recipient.")}</p></div><button class="btn btn-text btn-sm" type="submit" value="cancel" aria-label="${cartText("close", "关闭", "Close")}">✕</button></header>
-      <div class="simple-dialog-body"><label class="cart-share-note-field"><span>${cartText("shareNote", "分享备注（选填）", "Share note (optional)")}</span><textarea maxlength="30" rows="3" placeholder="${cartText("shareNotePlaceholder", "最多输入30个字符", "Up to 30 characters")}"></textarea><small><span data-share-note-count>0</span> / 30</small></label></div>
-      <footer class="cart-share-note-actions"><button class="btn btn-secondary" type="submit" value="cancel">${cartText("cancelAction", "取消", "Cancel")}</button><button class="btn btn-primary" type="submit" value="confirm">${cartText("createShare", "生成分享码", "Create Share Code")}</button></footer>
+      <header class="share-dialog-header">
+        <h2 id="cart-share-note-title">${cartText("cartShareExport", "分享或导出", "Share or Export")}</h2>
+        <button class="btn btn-text btn-sm" type="button" aria-label="${cartText("close", "关闭", "Close")}">✕</button>
+      </header>
+      <div class="simple-dialog-body">
+        <div class="cart-share-note-field">
+          <label for="cart-share-note">${cartText("cartNoteRequired", "备注（必填）", "Note (required)")}</label>
+          <textarea id="cart-share-note" rows="3" required aria-describedby="cart-share-note-count" placeholder="${cartText("shareNotePlaceholder", "最多输入 30 个字符", "Up to 30 characters")}"></textarea>
+          <small id="cart-share-note-count" aria-label="${cartText("cartNoteLimit", "最多 30 个字符", "Maximum 30 characters")}"><span data-share-note-count>0</span> / 30</small>
+        </div>
+      </div>
+      <footer class="cart-share-note-actions">
+        <button class="btn btn-secondary" type="submit" value="pdf">${cartText("exportCombinedPdf", "导出 PDF", "Export PDF")}</button>
+        <button class="btn btn-primary" type="submit" value="share">${cartText("cartCreateShareCode", "创建分享码", "Create Share Code")}</button>
+      </footer>
     </form>`;
-    document.body.appendChild(dialog);
-    if (quota?.limited) {
-      const usage = document.createElement("p");
-      usage.textContent = `${cartText("activeShares", "有效分享", "Active shares")}: ${quota.used}/${quota.limit}`;
-      dialog.querySelector(".simple-dialog-body").prepend(usage);
-    }
     const textarea = dialog.querySelector("textarea");
-    if (forPdf) dialog.querySelector('[value="confirm"]').textContent = cartText("createPdf", "创建 PDF", "Create PDF");
-    const reuseHint = document.createElement("p");
-    reuseHint.textContent = cartText("shareReuseHint", "配置内容和备注相同则复用有效分享；备注不同会新建分享并占用名额。", "Matching content and note reuse an active share. A different note creates a new share and uses a slot.");
-    dialog.querySelector(".cart-share-note-field").before(reuseHint);
     const counter = dialog.querySelector("[data-share-note-count]");
-    textarea.addEventListener("input", () => {
+    const updateNote = () => {
       const characters = Array.from(textarea.value);
       if (characters.length > 30) textarea.value = characters.slice(0, 30).join("");
-      counter.textContent = String(Array.from(textarea.value).length);
+      counter.textContent = String(Math.min(characters.length, 30));
+      textarea.setCustomValidity("");
+    };
+    textarea.value = initialNote;
+    updateNote();
+    textarea.addEventListener("input", updateNote);
+    dialog.querySelector("form").addEventListener("submit", (event) => {
+      if (textarea.value.trim()) return;
+      event.preventDefault();
+      textarea.setCustomValidity(cartText("cartNoteMissing", "请填写备注", "Enter a note"));
+      textarea.reportValidity();
     });
+    dialog.querySelector(".share-dialog-header button").addEventListener("click", () => dialog.close());
     dialog.addEventListener("close", () => {
-      const note = dialog.returnValue === "confirm" ? textarea.value.trim() : null;
+      const action = dialog.returnValue;
+      const note = textarea.value.trim();
       dialog.remove();
-      resolve(note);
+      resolve(action ? { action, note } : null);
     }, { once: true });
+    textarea.autofocus = window.matchMedia("(min-width: 701px)").matches;
+    document.body.appendChild(dialog);
     dialog.showModal();
-    if (window.matchMedia("(min-width: 701px)").matches) requestAnimationFrame(() => textarea.focus());
   });
 }
 
-let shareCartPending = false;
+let cartShareExportPending = false;
+async function openCartShareExport() {
+  const items = allCartItems();
+  if (!items.length || cartShareExportPending) return;
+  const owner = currentUser?.id;
+  const button = document.getElementById("cart-share-export");
+  cartShareExportPending = true;
+  renderCartActions();
+  try {
+    const previous = cartPdfAttempt?.owner === owner ? cartPdfAttempt : null;
+    const selection = await requestCartShareExport(previous?.body.note);
+    if (!selection) return;
+    if (currentUser?.id !== owner) {
+      setCartStatus(cartText("cartAccountChanged", "账号已变更，请重新打开购物车。", "Your account changed. Reopen the cart."), "error");
+      return;
+    }
+    setCartStatus();
+    button.setAttribute("aria-busy", "true");
+    button.removeAttribute("aria-label");
+    button.querySelector(".cart-action-label").textContent = cartText("generating", "生成中…", "Generating…");
+    if (selection.action === "share") await shareCart(items, selection.note);
+    else await exportCartPdf(items, selection.note);
+  } finally {
+    cartShareExportPending = false;
+    button.removeAttribute("aria-busy");
+    renderCartActions();
+    if (document.getElementById("cart-panel")?.classList.contains("open")) button.focus({ preventScroll: true });
+  }
+}
+
 async function offerShareManagement() {
   if (await confirmCartRemoval(cartText("shareQuotaFull", "有效分享已达10份。是否前往个人中心关闭或删除分享以释放名额？购物车内容会保留。", "You have 10 active shares. Open your account to close or delete a share? Your cart will be retained."), cartText("shareQuotaTitle", "分享名额已满", "Share limit reached"), { danger: false, confirmLabel: cartText("manageShares", "管理分享", "Manage shares") })) {
     window.location.href = "./account/#my-shares";
   }
 }
 
-async function shareCart() {
-  const items = allCartItems();
-  if (!items.length || shareCartPending) return;
-  shareCartPending = true;
-  const button = document.getElementById("cart-share"); const original = button.innerHTML;
-  button.disabled = true;
+async function shareCart(items, note) {
   try {
-    setCartStatus();
-    const { quota } = await authRequest("/customer/me/shares?page_size=1");
-    const note = await requestShareNote(quota);
-    if (note === null) return;
-    button.textContent = cartText("generating", "生成中…", "Generating…");
     const share = await authRequest("/cart/share", { method: "POST", body: JSON.stringify({ items, lang: cartLanguage(), note, reuse_existing: true }) });
     showShareResult(share);
   } catch (error) {
     if (error.code === "SHARE_QUOTA_EXCEEDED") await offerShareManagement();
     else setCartStatus(`${cartText("shareFailed", "分享失败", "Share failed")}: ${error.message}`, "error");
   }
-  finally { shareCartPending = false; button.innerHTML = original; renderCartActions(); }
 }
 
 let cartPdfAttempt = null;
-let cartPdfPending = false;
 function createPdfRequestKey() {
   if (typeof window.crypto?.randomUUID === "function") return window.crypto.randomUUID();
   // getRandomValues is also available on HTTP LAN origins; randomUUID is not.
@@ -721,38 +857,28 @@ function createPdfRequestKey() {
   const hex = Array.from(bytes, value => value.toString(16).padStart(2, "0")).join("");
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
-async function exportCartPdf() {
-  if (cartPdfPending) return;
-  const items = allCartItems();
-  if (!items.length && !cartPdfAttempt) return;
-  cartPdfPending = true;
-  const button = document.getElementById("cart-pdf");
-  button.dataset.idleMarkup ||= button.innerHTML;
-  const original = button.dataset.idleMarkup;
-  button.disabled = true; button.textContent = cartText("generating", "生成中…", "Generating…");
+async function exportCartPdf(items, note) {
+  const owner = currentUser?.id;
+  const payload = { items, lang: cartLanguage(), note };
+  const signature = JSON.stringify(payload);
   try {
-    setCartStatus();
-    if (!cartPdfAttempt) {
-      const { quota } = await authRequest("/customer/me/shares?page_size=1");
-      const note = await requestShareNote(quota, true);
-      if (note === null) return;
-      cartPdfAttempt = { items: JSON.parse(JSON.stringify(items)), lang: cartLanguage(), note, idempotency_key: createPdfRequestKey(), reuse_existing: true };
+    if (cartPdfAttempt?.owner !== owner || cartPdfAttempt?.signature !== signature) {
+      cartPdfAttempt = { owner, signature, body: { ...payload, idempotency_key: createPdfRequestKey() } };
     }
-    if (!cartPdfAttempt.share) cartPdfAttempt.share = await authRequest("/cart/share", { method: "POST", body: JSON.stringify(cartPdfAttempt) });
-    const response = await fetch(`${CATALOG_API_BASE}/api/v1/shares/${encodeURIComponent(cartPdfAttempt.share.code)}/pdf?lang=${cartPdfAttempt.lang}`, {
-      headers: { Authorization: `Bearer ${sessionStorage.getItem(USER_TOKEN_KEY)}` },
+    const response = await fetch(`${CATALOG_API_BASE}/api/v1/cart/export/pdf`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionStorage.getItem(USER_TOKEN_KEY)}` },
+      body: JSON.stringify(cartPdfAttempt.body),
     });
     if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.detail || `PDF (${response.status})`); }
     const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement("a");
-    link.href = url; link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || `ShareBench-BOTEN${cartPdfAttempt.share.code}.pdf`; document.body.appendChild(link); link.click(); link.remove();
-    setCartStatus(`${cartPdfAttempt.share.reused ? cartText("shareReused", "已复用内容和备注相同的有效分享", "Reused active share with matching content and note") : cartText("shareCode", "分享码", "Share code")}: ${cartPdfAttempt.share.code}`);
+    link.href = url; link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || "BOTEN-configurations.pdf"; document.body.appendChild(link); link.click(); link.remove();
+    setCartStatus(cartText("pdfExported", "配置单已导出", "Configuration exported"));
     cartPdfAttempt = null;
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
-    if (error.code === "SHARE_QUOTA_EXCEEDED") { cartPdfAttempt = null; await offerShareManagement(); }
-    else setCartStatus(`${cartText("pdfFailed", "PDF 导出失败，点击重试，不会重复创建分享", "PDF failed. Retry without creating another share")}: ${error.message}`, "error");
+    setCartStatus(`${cartText("cartPdfExportFailed", "PDF 导出失败，请重试", "PDF export failed. Please try again")}: ${error.message}`, "error");
   }
-  finally { cartPdfPending = false; if (cartPdfAttempt) button.textContent = cartText("retryPdf", "重试 PDF", "Retry PDF"); else button.innerHTML = original; renderCartActions(); }
 }
 
 let cartClearPending = false;
@@ -795,30 +921,31 @@ function removeDeviceCartItem(id, button) {
   void archiveCartItems([{ item_type: "device_config", id, version: item.version }], button, message, cartText("removeDevice", "删除设备配置", "Remove Device Configuration"));
 }
 
-function removeCatalogCartGroup(type, button) {
-  const items = catalogCartItems(type);
+function removeCatalogCartGroup(type, button, productId) {
+  const items = cartGroupItems(type, productId);
   if (!items.length) return;
-  const typeLabel = type === "tools" ? cartText("serviceTools", "维修工具", "Service Tools") : cartText("accessories", "设备附件", "Accessories");
+  const typeLabel = cartGroupTitle(type, items);
   const quantity = items.reduce((total, item) => total + Number(item.quantity || 0), 0);
   const message = cartText("confirmRemoveCatalogGroup", "确定从购物车移除全部 {type}（{count} 个项目，共 {quantity} 件）吗？", "Remove all {type} ({count} items, {quantity} total) from the cart?")
     .replace("{type}", typeLabel).replace("{count}", items.length).replace("{quantity}", quantity);
   void archiveCartItems(items.map((item) => ({ item_type: item.itemType, id: item.id, version: item.version })), button, message, cartText("removeCatalogGroup", "删除{type}", "Remove {type}").replace("{type}", typeLabel));
 }
 
-function inquiryIdempotencyKey(sourceType) {
-  const suffix = window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-  return `inquiry-${sourceType}-${suffix}`;
+function cartInquiryItemsSignature() {
+  return JSON.stringify(serverCart.map(item => [item.itemType, item.id, item.version, item.quantity]));
 }
 
 function inquirySummary(sourceType) {
   if (sourceType === "cart") {
     const devices = serverCart.filter((item) => item.itemType === "device_config");
+    const kits = serverCart.filter((item) => item.itemType === 'standalone_kit');
     const tools = catalogCartItems("tools");
     const accessories = catalogCartItems("accessories");
     const totalToolQuantity = tools.reduce((total, item) => total + Number(item.quantity || 0), 0);
     const totalAccessoryQuantity = accessories.reduce((total, item) => total + Number(item.quantity || 0), 0);
     return [
       devices.length ? `${cartText("devices", "设备", "Devices")} · ${devices.length}` : "",
+      kits.length ? `${cartText('testKits', '测试套件', 'Test Kits')} · ${kits.reduce((total, item) => total + Number(item.quantity || 0), 0)}` : '',
       tools.length ? `${cartText("serviceTools", "维修工具", "Service Tools")} · ${totalToolQuantity}` : "",
       accessories.length ? `${cartText("accessories", "设备附件", "Accessories")} · ${totalAccessoryQuantity}` : "",
     ].filter(Boolean);
@@ -833,74 +960,163 @@ function inquirySummary(sourceType) {
   ].filter(Boolean).map((value) => String(value));
 }
 
+function initInquiryCountries(form, initialCountry) {
+  const country = form.elements.phone_country;
+  const callingCode = form.querySelector("#inquiry-calling-code");
+  const feedback = form.querySelector(".inquiry-country-feedback");
+  const message = feedback.querySelector("[role=status]");
+  const retry = feedback.querySelector("button");
+  const submit = form.querySelector("[value=submit]");
+  const updateCode = () => { callingCode.textContent = country.selectedOptions[0]?.dataset.callingCode || ""; };
+  country.addEventListener("change", updateCode);
+
+  async function load() {
+    const retryHadFocus = document.activeElement === retry;
+    retry.disabled = true;
+    country.disabled = true;
+    submit.disabled = true;
+    feedback.classList.remove("error");
+    message.textContent = cartText("inquiryCountriesLoading", "正在加载国家列表…", "Loading countries…");
+    try {
+      const countries = await requestPhoneCountries(cartLanguage());
+      for (const { name, code, calling_code } of countries) {
+        const option = new Option(name, code);
+        option.dataset.callingCode = calling_code;
+        country.add(option);
+      }
+      country.value = initialCountry || "";
+      updateCode();
+      country.disabled = false;
+      submit.disabled = false;
+      message.textContent = "";
+      feedback.hidden = true;
+      if (retryHadFocus && document.activeElement === document.body && form.closest("dialog").open) {
+        (country.matches(":disabled") ? submit : country).focus();
+      }
+    } catch (_) {
+      message.textContent = cartText("inquiryCountriesFailed", "国家列表加载失败。", "The country list could not be loaded.");
+      feedback.classList.add("error");
+      retry.hidden = false;
+      retry.disabled = false;
+    }
+  }
+  retry.addEventListener("click", load);
+  void load();
+}
+
 function openInquiryDialog(sourceType) {
-  if (sourceType === "cart" && !serverCart.length) {
+  const isCart = sourceType === "cart";
+  const owner = currentUser?.id;
+  if (!owner) return;
+  const attemptKey = `${owner}:${sourceType}`;
+  const previous = pendingInquiryAttempts.get(attemptKey);
+  const retryEmptyCart = isCart && !serverCart.length && previous;
+  if (isCart && !serverCart.length && !retryEmptyCart) {
     setCartStatus(cartText("inquiryCartEmpty", "购物车为空，暂时无法提交询价。", "Your cart is empty, so an inquiry cannot be submitted."), "error");
     return;
   }
   let summary;
   let currentPayload = null;
+  const cartSignature = isCart ? cartInquiryItemsSignature() : "";
   try {
     if (sourceType === "current_device") {
       const { product_id, color, selections, lang } = currentConfigPayload().payload;
       currentPayload = { product_id, color, selections, lang };
     }
-    summary = inquirySummary(sourceType);
+    summary = retryEmptyCart ? previous.summary : inquirySummary(sourceType);
   } catch (error) {
     setConfigSaveStatus(`${cartText("inquiryConfigInvalid", "当前设备选配不完整，请检查后再询价。", "Complete the current device configuration before requesting a quote.")}`, "error");
     return;
   }
   const returnFocus = document.activeElement;
-  const isCart = sourceType === "cart";
   const dialog = document.createElement("dialog");
   dialog.className = "share-dialog cart-confirm-dialog inquiry-dialog";
   dialog.setAttribute("aria-labelledby", "inquiry-dialog-title");
+  const requiredMark = '<span class="inquiry-required" aria-hidden="true">*</span>';
+  const optionalLabel = `<small class="inquiry-optional">${cartText("inquiryOptional", "选填", "Optional")}</small>`;
   dialog.innerHTML = `<form method="dialog" class="share-dialog-card cart-confirm-card inquiry-dialog-card">
     <header class="share-dialog-header">
-      <div><span class="auth-kicker">${isCart ? "CART INQUIRY" : "CONFIGURATION INQUIRY"}</span><h2 id="inquiry-dialog-title">${cartText("inquiryTitle", "联系销售获取报价", "Contact Sales for a Quote")}</h2></div>
-      <button class="btn btn-text btn-sm" type="submit" value="cancel" aria-label="${cartText("close", "关闭", "Close")}">✕</button>
+      <h2 id="inquiry-dialog-title">${cartText("inquiryTitle", "联系销售获取报价", "Contact Sales for a Quote")}</h2>
+      <button class="btn btn-ghost inquiry-dialog-close" type="button" data-inquiry-cancel aria-label="${cartText("close", "关闭", "Close")}">✕</button>
     </header>
     <div class="inquiry-dialog-content">
-      <p class="cart-confirm-message">${cartText("inquiryConfirmCopy", "请确认需要提交给销售人员的内容。提交后，销售人员将基于此配置与您联系。", "Review the content for sales. After submission, a sales representative will contact you about this request.")}</p>
-      <ul class="inquiry-summary-list">${summary.map((line) => `<li>${escapeCartHtml(line)}</li>`).join("")}</ul>
-      <label class="inquiry-message-field"><span>${cartText("inquiryMessage", "补充说明（选填）", "Additional notes (optional)")}</span><textarea name="message" maxlength="1000" rows="3" placeholder="${cartText("inquiryMessageHint", "例如：请通过邮箱联系我", "For example: please contact me by email")}"></textarea></label>
+      <div class="inquiry-fields">
+        <fieldset class="inquiry-contact-fields">
+          <legend class="sr-only">${cartText("inquiryContactDetails", "联系方式", "Contact details")}</legend>
+          <label class="inquiry-contact-full"><span>${cartText("inquiryName", "姓名", "Name")} ${requiredMark}</span><input name="display_name" autocomplete="name" maxlength="100" required></label>
+          <label><span>${cartText("inquiryCountry", "国家", "Country")} ${requiredMark}</span><select id="inquiry-country" name="phone_country" class="device-select" autocomplete="country" aria-describedby="inquiry-country-status" required><option value="">${cartText("inquirySelectCountry", "请选择国家", "Select country")}</option></select></label>
+          <div class="inquiry-contact-field"><label for="inquiry-phone">${cartText("inquiryPhone", "电话", "Phone")} ${requiredMark}</label><span class="inquiry-phone-input"><span id="inquiry-calling-code"></span><input id="inquiry-phone" name="phone" type="tel" autocomplete="tel-national" aria-describedby="inquiry-calling-code" maxlength="40" required></span></div>
+          <label class="inquiry-contact-full"><span>${cartText("inquiryEmail", "邮箱", "Email")} ${optionalLabel}</span><input name="email" type="email" autocomplete="email" maxlength="320"></label>
+        </fieldset>
+        <div class="cart-operation-status inquiry-country-feedback"><span id="inquiry-country-status" role="status"></span><button type="button" class="btn btn-secondary" hidden>${cartText("inquiryRetryCountries", "重新加载国家列表", "Retry loading countries")}</button></div>
+        <label class="inquiry-message-field"><span>${cartText("inquiryMessage", "备注", "Notes")} ${optionalLabel}</span><textarea name="message" maxlength="1000" rows="2"></textarea></label>
+        <details class="inquiry-request-summary"><summary>${cartText("inquiryItems", "询价清单", "Inquiry items")}</summary><ul class="inquiry-summary-list">${summary.map((line) => `<li>${escapeCartHtml(line)}</li>`).join("")}</ul></details>
+      </div>
       <p class="cart-operation-status inquiry-dialog-status" role="alert" tabindex="-1" hidden></p>
     </div>
-    <footer class="cart-confirm-actions"><button class="btn btn-secondary" type="submit" value="cancel">${cartText("cancelAction", "取消", "Cancel")}</button><button class="btn btn-primary" type="submit" value="submit">${cartText("submitInquiry", "提交询价", "Submit Inquiry")}</button></footer>
+    <footer class="cart-confirm-actions"><button class="btn btn-secondary" type="button" value="cancel" data-inquiry-cancel>${cartText("cancelAction", "取消", "Cancel")}</button><button class="btn btn-primary" type="submit" value="submit">${cartText("submitInquiry", "提交询价", "Submit Inquiry")}</button></footer>
   </form>`;
   document.body.appendChild(dialog);
-  const idempotencyKey = inquiryIdempotencyKey(sourceType);
-  dialog.querySelector("form").addEventListener("submit", async (event) => {
-    if (event.submitter?.value !== "submit") return;
+  const form = dialog.querySelector("form");
+  const contactFields = dialog.querySelector(".inquiry-contact-fields");
+  const initialContact = previous?.body.contact || currentUser;
+  const contactNames = ["phone_country", "display_name", "phone", "email"];
+  contactNames.forEach((name) => { form.elements[name].value = initialContact[name] || ""; });
+  initInquiryCountries(form, initialContact.phone_country);
+  dialog.querySelectorAll("[data-inquiry-cancel]").forEach(button => button.addEventListener("click", () => dialog.close()));
+  contactFields.disabled = Boolean(retryEmptyCart);
+  const notes = dialog.querySelector("[name=message]");
+  if (previous) notes.value = previous.body.message;
+  notes.readOnly = Boolean(retryEmptyCart);
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (event.submitter?.value !== "submit") return;
     const submit = event.submitter;
+    if (submit.disabled) return;
     const status = dialog.querySelector(".inquiry-dialog-status");
     submit.disabled = true;
     const original = submit.textContent;
     submit.textContent = cartText("submitting", "提交中…", "Submitting…");
     status.hidden = true;
+    let attempt;
     try {
-      const message = dialog.querySelector("[name=message]").value.trim();
+      if (currentUser?.id !== owner) throw new Error(cartText("inquiryAccountChanged", "账号已变更，请重新打开询价。", "Your account has changed. Reopen the inquiry."));
+      const message = notes.value.trim();
       const endpoint = isCart ? "/customer/inquiries/cart" : "/customer/inquiries/current-configuration";
-      const body = isCart
-        ? { lang: cartLanguage(), message, idempotency_key: idempotencyKey }
-        : { ...currentPayload, message, idempotency_key: idempotencyKey };
-      const inquiry = await authRequest(endpoint, { method: "POST", body: JSON.stringify(body) });
+      const contact = retryEmptyCart ? previous.body.contact
+        : Object.fromEntries(contactNames.map(name => [name, form.elements[name].value.trim()]));
+      const request = { ...(isCart ? { lang: cartLanguage() } : currentPayload), message, contact };
+      const signature = JSON.stringify([request, cartSignature]);
+      attempt = pendingInquiryAttempts.get(attemptKey);
+      const retry = retryEmptyCart || attempt?.signature === signature;
+      if (retryEmptyCart) attempt = previous;
+      if (!retry) {
+        if (isCart && cartInquiryItemsSignature() !== cartSignature) {
+          throw new Error(cartText("inquiryCartChanged", "购物车已变化，请重新打开询价确认。", "Your cart changed. Reopen the inquiry to review it."));
+        }
+        const idempotency_key = `inquiry-${sourceType}-${window.crypto?.randomUUID?.() || `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`}`;
+        attempt = { signature, body: { ...request, idempotency_key }, summary };
+        pendingInquiryAttempts.set(attemptKey, attempt);
+      }
+      const inquiry = await authRequest(endpoint, { method: "POST", body: JSON.stringify(attempt.body) });
+      if (pendingInquiryAttempts.get(attemptKey) === attempt) pendingInquiryAttempts.delete(attemptKey);
       const inquiryNumber = String(inquiry.inquiry_number || "");
       status.innerHTML = `${escapeCartHtml(cartText("inquirySubmitted", "询价已提交，销售人员将与您联系。询价编号：", "Inquiry submitted. Sales will contact you. Inquiry number: "))}<strong translate="no">${escapeCartHtml(inquiryNumber)}</strong>`;
       status.classList.remove("error");
       status.hidden = false;
-      dialog.querySelector(".cart-confirm-message").hidden = true;
-      dialog.querySelector(".inquiry-summary-list").hidden = true;
-      dialog.querySelector(".inquiry-message-field").hidden = true;
+      dialog.querySelector(".inquiry-fields").hidden = true;
       const footer = dialog.querySelector(".cart-confirm-actions");
       footer.innerHTML = `<a class="btn btn-primary" href="./account/#my-inquiries">${cartText("viewMyInquiries", "查看我的询价", "View My Inquiries")}</a>`;
       footer.querySelector("a").focus({ preventScroll: true });
     } catch (error) {
+      if (attempt && [400, 404, 409, 422].includes(error.status) && pendingInquiryAttempts.get(attemptKey) === attempt) {
+        pendingInquiryAttempts.delete(attemptKey);
+      }
       status.textContent = `${cartText("inquiryFailed", "询价提交失败", "Inquiry submission failed")}: ${error.message}`;
       status.classList.add("error");
       status.hidden = false;
-      status.focus();
+      const field = error.field && form.elements.namedItem(error.field);
+      (field && !field.matches(":disabled") ? field : status).focus();
       submit.disabled = false;
       submit.textContent = original;
     }
@@ -998,8 +1214,7 @@ function initCart() {
   document.getElementById("cart-close")?.addEventListener("click", closeCartPanel);
   document.getElementById("cart-clear")?.addEventListener("click", clearCurrentCart);
   document.getElementById("cart-backdrop")?.addEventListener("click", closeCartPanel);
-  document.getElementById("cart-share")?.addEventListener("click", () => requireLogin(shareCart));
-  document.getElementById("cart-pdf")?.addEventListener("click", () => requireLogin(exportCartPdf));
+  document.getElementById("cart-share-export")?.addEventListener("click", () => requireLogin(openCartShareExport));
   document.getElementById("cart-inquiry")?.addEventListener("click", requestCartInquiry);
   window.addEventListener("beforeunload", (event) => { if (editingConfig) { event.preventDefault(); event.returnValue = ""; } });
   document.addEventListener("keydown", (event) => {

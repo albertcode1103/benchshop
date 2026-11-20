@@ -1,0 +1,51 @@
+{
+  "generated_at": "2026-11-20T13:04:00+08:00",
+  "status": "installed_verified_no_apply",
+  "installed": {
+    "entry_path": "/usr/local/bin/benchshop-release",
+    "entry_sha256": "5ed61497406cd8463632077023a1c4b6ee52aadf0197fc50b87dbbe7b6be7d03",
+    "entry_owner_mode": "root:root 0755",
+    "helper_path": "/usr/local/lib/benchshop/release_handover.py",
+    "helper_sha256": "4f6554681c86a4cee8a2bea3843c4f87b808d3838e00a9a41ed36117f7951e4a",
+    "helper_owner_mode": "root:root 0755",
+    "project_account_can_write": false
+  },
+  "backups": {
+    "previous_entry": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.fe378330.bak",
+    "previous_entry_sha256": "fe37833050b1af05122a4d49e3c4e91c6e90c716a620d154f3d5677752123a01",
+    "previous_helper": "/opt/benchshop-handover/verification/0039-entry-backups/release_handover.py.509f3d05.bak",
+    "previous_helper_sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb",
+    "owner_mode": "root:root 0600"
+  },
+  "review_evidence": {
+    "project_log": "D:/Project/benchshop/output/ecs-0039-apply-extension-review/project-review-v2/isolated.log",
+    "project_log_sha256": "00ba11ab9452d2f70298c8576409029cea1bffaa29a5d92cddff15f3a32717ba",
+    "project_checks": "39 checks + 12 legacy PASS",
+    "management_checks": "entry bash -n + 12 PASS; helper py_compile + 59 PASS"
+  },
+  "read_only_plan_verify": {
+    "plan_id": "20261120T043125Z",
+    "source_evidence": true,
+    "compose_match": true,
+    "current_api_previous_match": true,
+    "current_web_previous_match": true,
+    "candidate_match": false,
+    "rc": 0
+  },
+  "production": {
+    "api_health": "healthy",
+    "readiness": "OK",
+    "db_revision": "20261115_0038",
+    "tls_changed": false,
+    "wechat_enabled": false
+  },
+  "not_executed": [
+    "apply",
+    "candidate start",
+    "stop-write",
+    "database migration",
+    "TLS import",
+    "TLS switch"
+  ],
+  "next": "Template apply is now code-enabled but still requires approved handover receipts, maintenance/stop-write, final backup and explicit user authorization. TLS candidate remains unimported."
+}

@@ -1,0 +1,126 @@
+{
+  "generated_at": "2026-11-17T22:00:04.319174+08:00",
+  "scope": "handover tool install and verification only; no release, stop, TLS or data change; WeChat disabled",
+  "package": {
+    "zip_sha256": "66786ccc48fec3083669ddf57332e85c15bffe6d2b2630ee17b458d150638660",
+    "sha256sums": "9/9 OK",
+    "patch_applied_sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+    "candidate_sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5"
+  },
+  "linux": {
+    "distro": "Ubuntu 24.04.5 LTS",
+    "python": "3.12.3",
+    "bash": "5.2.21",
+    "pytest": "9.2.0",
+    "pytest_result": "43 passed, 0 skipped",
+    "bash_n": "pass",
+    "help_handover": "present"
+  },
+  "permission_tests": {
+    "root_owner_0700": "accepted",
+    "symlink": "rejected",
+    "non_root_owner": "rejected",
+    "group_writable_0770": "rejected",
+    "group_writable_0775": "rejected",
+    "other_writable_0707": "rejected",
+    "world_writable_0777": "rejected"
+  },
+  "install": {
+    "installed_at": "2026-11-17T21:58:46+08:00",
+    "old_entry_sha256": "19fe6209eea1ef46e1c838a8caf4de948fd56952cd281c8ef3bbfd34604726a9",
+    "old_entry_backup": {
+      "path": "/opt/benchshop-production/releases/importer-backups/benchshop-release.handover-20261117T135846Z",
+      "owner": "root",
+      "group": "root",
+      "mode": "0600",
+      "sha256": "19fe6209eea1ef46e1c838a8caf4de948fd56952cd281c8ef3bbfd34604726a9"
+    },
+    "entry": {
+      "path": "/usr/local/bin/benchshop-release",
+      "owner": "root",
+      "group": "root",
+      "mode": "0755",
+      "sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5"
+    },
+    "tool": {
+      "path": "/usr/local/lib/benchshop/release_handover.py",
+      "owner": "root",
+      "group": "root",
+      "mode": "0755",
+      "sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8"
+    },
+    "existing_tool_backup": "none"
+  },
+  "handover_dirs": {
+    "root": {
+      "path": "/opt/benchshop-handover",
+      "owner": "root",
+      "group": "root",
+      "mode": "0755",
+      "type": "directory"
+    },
+    "ancestors": [
+      {
+        "path": "/opt",
+        "owner": "root",
+        "group": "root",
+        "mode": "0755",
+        "type": "directory"
+      },
+      {
+        "path": "/",
+        "owner": "root",
+        "group": "root",
+        "mode": "0755",
+        "type": "directory"
+      }
+    ],
+    "synthetic_plan": {
+      "path": "/opt/benchshop-handover/20990101T000000Z",
+      "owner": "root",
+      "group": "root",
+      "mode": "0700",
+      "type": "directory"
+    }
+  },
+  "restricted_account": {
+    "status": "passed",
+    "status_output": {
+      "completed": [],
+      "next": "preflight"
+    },
+    "invalid_plan_rc": 2,
+    "invalid_stage_rc": 2,
+    "missing_confirm_rc": 2,
+    "synthetic_check_rc": 1,
+    "synthetic_check_passed": false,
+    "ledger_sha256": "56a029336fb1bc41cc6023c2b990bc164f0cadd9f006906c292abd9780dea984",
+    "ledger_unchanged": true
+  },
+  "existing_commands": {
+    "verify_plan": "20261117T111539Z",
+    "source_evidence": true,
+    "compose_match": true,
+    "previous_match": false,
+    "candidate_match": true
+  },
+  "public": {
+    "homepage": 200,
+    "admin": 200,
+    "api_ready_code": 200,
+    "api_ready_body": {
+      "status": "ready"
+    },
+    "wechat_code": 200,
+    "wechat_body": {
+      "enabled": false
+    }
+  },
+  "notes": [
+    "Synthetic plan 20990101T000000Z is for installation verification only and is not a production plan.",
+    "Synthetic check is expected to fail because it has no real evidence; the ledger was unchanged.",
+    "No sudoers change; existing benchshop-release sudo entry reused."
+  ],
+  "failures": [],
+  "result": "installed_and_verified"
+}

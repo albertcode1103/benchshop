@@ -29,6 +29,11 @@
     const value = language === "en" ? en : zh;
     return String(value || "").trim() || (language === "en" ? "[English pending]" : "—");
   }
+  function bilingualName(zh, en) {
+    const chinese = String(zh || "").trim();
+    const english = String(en || "").trim();
+    return `<span class="catalog-bilingual-name"><span lang="zh-CN"${chinese ? "" : ' class="catalog-name-missing"'}>${escapeHtml(chinese || "中文名称未填写")}</span><span lang="${english ? "en" : "zh-CN"}"${english ? "" : ' class="catalog-name-missing"'}>${escapeHtml(english || "英文名称未填写")}</span></span>`;
+  }
   function optionalCategories() {
     const root = state.configCatalog.find((item) => item.id === ROOT_IDS.optional);
     return root?.children || [];
@@ -67,11 +72,10 @@
     }
     hint.hidden = !state.productOrderDraft;
     hint.textContent = state.productOrderSaving ? "正在保存排序…" : "填写目标序号，点击“插入”或按 Enter，其他设备自动顺移；最后点击“保存排序”生效。";
-    const english = state.catalogLanguage === "en";
     $("#products-table").innerHTML = (state.productOrderDraft || state.products).map((product, index, list) => `
       <tr>
-        <td><strong>${escapeHtml(english ? (product.name_en || product.name) : product.name)}</strong></td>
-        <td>${escapeHtml(localized(product.title_name, product.title_name_en))}</td>
+        <td><strong translate="no">${escapeHtml(product.name || product.name_en)}</strong></td>
+        <td>${bilingualName(product.title_name, product.title_name_en)}</td>
         <td><span class="badge ${product.enabled ? "good" : "off"}">${productStatusLabel(product)}</span></td>
         <td class="align-right">${state.productOrderDraft ? `<div class="product-order-position"><label><span>序号</span><input type="number" min="1" max="${list.length}" step="1" required inputmode="numeric" value="${index + 1}" data-product-order-position="${escapeHtml(product.id)}" aria-label="${escapeHtml(product.name)}的目标序号" aria-describedby="product-order-hint"></label><button type="button" class="button button-secondary" data-insert-product-order="${escapeHtml(product.id)}">插入</button></div>` : `<button class="table-action" type="button" data-edit-product="${escapeHtml(product.id)}">编辑</button>`}</td>
       </tr>
@@ -381,7 +385,11 @@
       }).join("")}</div></section>`;
     }).join("");
     $("#mapping-editor").innerHTML = groups || `<div class="editor-empty">${lang === "en" ? "No matching configurations" : "没有符合条件的可选配置"}</div>`;
-    $$('[data-mapping-filter]').forEach((button) => button.classList.toggle("active", button.dataset.mappingFilter === editor.filter));
+    $$('[data-mapping-filter]').forEach((button) => {
+      const selected = button.dataset.mappingFilter === editor.filter;
+      button.classList.toggle("active", selected);
+      button.setAttribute("aria-pressed", String(selected));
+    });
     const expand = $("#mapping-expand-all");
     if (expand) expand.textContent = editor.collapsed.size ? "展开全部" : "全部折叠";
   };
@@ -771,15 +779,14 @@
   }
 
   function renderCatalogItems(category) {
-    const language = state.catalogLanguage;
     const items = category.options || [];
     if (!items.length) return '<div class="catalog-empty">该分类暂未添加配置项目。</div>';
-    return `<div class="config-catalog-table"><table class="catalog-v2-table">
+    return `<div class="config-catalog-table table-wrap" tabindex="0" role="region" aria-label="${escapeHtml(category.name || category.name_en || '产品列表')}，可左右滚动"><table class="catalog-v2-table">
       <colgroup><col class="catalog-col-code"><col class="catalog-col-name"><col class="catalog-col-image"><col class="catalog-col-price"><col class="catalog-col-status"><col class="catalog-col-actions"></colgroup>
-      <thead><tr><th>编号</th><th>名称与描述</th><th>图片</th><th>参考价格</th><th>状态</th><th class="align-right">操作</th></tr></thead>
+      <thead><tr><th>编号</th><th>产品名称</th><th>图片</th><th>参考价格</th><th>状态</th><th class="align-right">操作</th></tr></thead>
       <tbody>${items.map((item, itemIndex) => `<tr>
         <td><strong>${escapeHtml(item.code)}</strong></td>
-        <td class="catalog-item-copy"><strong>${escapeHtml(localized(item.name, item.name_en, language))}</strong>${localized(item.description, item.description_en, language) !== "—" && localized(item.description, item.description_en, language) !== "[English pending]" ? `<small>${escapeHtml(localized(item.description, item.description_en, language))}</small>` : ""}</td>
+        <td class="catalog-item-copy">${bilingualName(item.name, item.name_en)}</td>
         <td class="config-image-cell">${renderCatalogThumbnail(item)}</td>
         <td class="catalog-price-cell"><span class="catalog-price-with-note"><span class="catalog-price-values"><span><strong>${Number(item.price || 0).toLocaleString("zh-CN")}</strong><span class="catalog-currency-mark" aria-label="人民币">¥</span></span><span><strong>${Number(item.price_usd || 0).toLocaleString("en-US")}</strong><span class="catalog-currency-mark" aria-label="美元">$</span></span></span><button class="catalog-note-button" type="button" aria-label="查看 ${escapeHtml(item.code)} 的备注" data-catalog-note="${escapeHtml(catalogInformationNote(item) || "暂无备注")}">?</button></span></td>
         <td><span class="badge ${item.enabled ? "good" : "off"}">${item.enabled ? "启用" : "停用"}</span></td>
@@ -842,13 +849,11 @@
 
   function renderCatalogCategory(category, { root = false } = {}) {
     const collapsed = state.collapsedCategories.has(category.id);
-    const name = localized(category.name, category.name_en);
-    const description = localized(category.description, category.description_en);
     return `<section class="config-catalog-group catalog-v2-group ${collapsed ? "collapsed" : ""}" data-catalog-category="${escapeHtml(category.id)}">
       <header>
         <button type="button" class="catalog-collapse-target" data-collapse-category="${escapeHtml(category.id)}" aria-expanded="${String(!collapsed)}">
           <span class="disclosure-chevron" aria-hidden="true"></span>
-          <div><h3>${escapeHtml(name)}</h3>${description !== "—" && description !== "[English pending]" ? `<p>${escapeHtml(description)}</p>` : ""}</div>
+          <div><h3>${bilingualName(category.name, category.name_en)}</h3></div>
         </button>
         <div class="catalog-group-actions">
           <span>${category.options?.length || 0} 项</span>
@@ -899,7 +904,7 @@
       const count = groups.reduce((total, category) => total + category.options.length, 0);
       target.innerHTML = `<div class="catalog-list-filters">
         <label><span>搜索编号或名称</span><input type="search" name="catalog_query" autocomplete="off" spellcheck="false" data-catalog-list-query value="${escapeHtml(filters.query)}" placeholder="编号或名称…"></label>
-        <div class="catalog-list-chips" role="group" aria-label="分类筛选">${[{ id: "all", name: "全部", name_en: "All" }, ...active.children].map((category) => `<button type="button" class="button button-secondary ${filters.category === category.id ? "active" : ""}" data-catalog-list-category="${escapeHtml(category.id)}" aria-pressed="${filters.category === category.id}">${escapeHtml(localized(category.name, category.name_en))}</button>`).join("")}</div>
+        <div class="catalog-list-chips" role="group" aria-label="分类筛选">${[{ id: "all", name: "全部", name_en: "All" }, ...active.children].map((category) => `<button type="button" class="button button-secondary ${filters.category === category.id ? "active" : ""}" data-catalog-list-category="${escapeHtml(category.id)}" aria-pressed="${filters.category === category.id}">${bilingualName(category.name, category.name_en)}</button>`).join("")}</div>
         <p aria-live="polite">共 ${count} 项</p>
       </div><div class="catalog-category-content">${groups.some((category) => !query || category.options.length) ? groups.filter((category) => !query || category.options.length).map((category) => renderCatalogCategory(category)).join("") : '<div class="catalog-empty">没有匹配项目，请切换分类或修改搜索条件。</div>'}</div>`;
       if (query) $$('[data-move-catalog-item]', target).forEach((button) => { button.disabled = true; button.title = "清空搜索后调整排序"; });
@@ -964,6 +969,7 @@
   }
 
   function setCatalogDialogLanguage(dialog, language) {
+    if (dialog.classList.contains("catalog-v2-dialog")) return;
     dialog.dataset.contentLanguage = language;
     $$('[data-content-lang]', dialog).forEach((field) => { field.hidden = field.dataset.contentLang !== language; });
     $$('.lang-toggle', dialog).forEach((button) => {
@@ -990,34 +996,52 @@
       ["description_zh", "description_en"]
     ].filter(([source]) => form.elements[source]);
     const values = Object.fromEntries(pairs.map(([source]) => [source, form.elements[source].value.trim()]));
-    await runButtonAction(button, "生成中…", async () => {
+    const snapshot = pairs.flat().map(name => [name, form.elements[name].value]);
+    const save = form.querySelector('button[value="default"]');
+    form.dataset.generatingDraft = "true";
+    const saveDisabled = save.disabled;
+    save.disabled = true;
+    try { await runButtonAction(button, "生成中…", async () => {
       const items = await requestTranslationDrafts(values);
+      if (!form.isConnected || !form.closest("dialog")?.open) return;
+      if (snapshot.some(([name, value]) => form.elements[name].value !== value)) {
+        showToast("内容已更改，未应用本次英文草稿，请重新生成或手动填写。", "error");
+        return;
+      }
       let complete = true;
       pairs.forEach(([source, target]) => {
         const result = items[source];
-        if (result?.complete && result.draft) form.elements[target].value = result.draft;
+        if (result?.complete && typeof result.draft === "string") form.elements[target].value = result.draft;
         else if (values[source]) complete = false;
       });
       if (form.elements.translation_status) form.elements.translation_status.value = complete ? "machine_draft" : "missing";
-      setCatalogDialogLanguage(form.closest("dialog"), "en");
       showToast(complete ? "英文草稿已生成，请校对后保存" : "部分内容无法可靠翻译，请人工填写英文", complete ? "status" : "error");
-    });
+    }); } finally {
+      delete form.dataset.generatingDraft;
+      save.disabled = saveDisabled;
+    }
   }
 
-  function openCatalogDialog({ title, subtitle = "", body, footerControl = "", onSave, onDelete = null, initialLanguage = state.catalogLanguage || "zh", dialogClass = "" }) {
+  function openCatalogDialog({ title, subtitle = "", body, footerControl = "", onSave, onDelete = null, dialogClass = "" }) {
     const dialog = document.createElement("dialog");
     dialog.className = `catalog-editor-dialog catalog-v2-dialog ${dialogClass}`.trim();
     dialog.dataset.dynamic = "true";
     dialog.innerHTML = `<form method="dialog" class="dialog-card catalog-editor-card" novalidate>
-      <header><div class="catalog-dialog-heading"><span class="eyebrow">CATALOG EDITOR</span><h2>${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ""}</div><div class="dialog-actions"><div class="catalog-language dialog-language" role="group" aria-label="编辑内容语言"><button type="button" class="lang-toggle" data-lang="zh" aria-pressed="false">中文</button><button type="button" class="lang-toggle" data-lang="en" aria-pressed="false">EN</button></div><button class="icon-button" value="cancel" aria-label="关闭">×</button></div></header>
+      <header><div class="catalog-dialog-heading"><span class="eyebrow">CATALOG EDITOR</span><h2>${escapeHtml(title)}</h2>${subtitle ? `<p>${escapeHtml(subtitle)}</p>` : ""}</div><div class="dialog-actions"><button class="icon-button" value="cancel" aria-label="关闭">×</button></div></header>
       <div class="catalog-editor-body">${body}<div class="form-error" role="alert" tabindex="-1" hidden></div></div>
       <footer class="catalog-dialog-footer"><div class="catalog-dialog-danger">${onDelete ? '<button class="button button-danger catalog-delete-action" type="button">删除</button>' : ""}</div><div class="catalog-dialog-footer-actions">${footerControl}<button class="button button-quiet" value="cancel">取消</button><button class="button button-primary" value="default">保存</button></div></footer>
     </form>`;
     document.body.appendChild(dialog);
     const form = $("form", dialog);
     const opener = document.activeElement;
-    setCatalogDialogLanguage(dialog, initialLanguage);
-    $$('.lang-toggle', dialog).forEach((button) => button.addEventListener("click", () => setCatalogDialogLanguage(dialog, button.dataset.lang)));
+    $('[data-generate-catalog-english]', dialog)?.addEventListener("click", async (event) => {
+      const button = event.currentTarget;
+      try {
+        if ((form.elements.name_en.value.trim() || form.elements.description_en.value.trim()) &&
+            !await confirmAction("重新生成英文草稿", "生成结果将替换对应英文内容，请校对后保存。", "生成草稿")) return;
+        await generateCatalogDraft(form, button);
+      } catch (failure) { const error = $('.form-error', dialog); error.textContent = failure.message; error.hidden = false; error.focus(); }
+    });
     $('.catalog-delete-action', dialog)?.addEventListener("click", async (event) => {
       try {
         await runButtonAction(event.currentTarget, "处理中…", async () => {
@@ -1028,6 +1052,7 @@
     form.addEventListener("submit", async (event) => {
       event.preventDefault();
       if (event.submitter?.value === "cancel") { dialog.close(); return; }
+      if (form.dataset.generatingDraft) { showToast("请等待英文草稿生成完成后再保存。", "error"); return; }
       const error = $('.form-error', dialog);
       error.hidden = true;
       try {
@@ -1058,9 +1083,8 @@
   }
 
   function translationFields(values = {}, { nameLabel = "配置名称", descriptionLabel = "配置描述" } = {}) {
-    return `<section class="catalog-form-section catalog-copy-section"><div class="catalog-form-heading"><div><h3>中英文内容</h3><p>字段标题保持中文，右上角切换当前编辑的内容语言。</p></div></div><div class="catalog-field-list">
-      <label class="catalog-field language-value-field"><span>${escapeHtml(nameLabel)}</span><input name="name_zh" data-content-lang="zh" maxlength="300" required value="${escapeHtml(values.name || values.name_zh || "")}" placeholder="填写中文名称"><input name="name_en" data-content-lang="en" maxlength="300" required value="${escapeHtml(values.name_en || "")}" placeholder="Enter the English name"></label>
-      <label class="catalog-field language-value-field"><span>${escapeHtml(descriptionLabel)}</span><textarea name="description_zh" data-content-lang="zh" rows="1" maxlength="10000" placeholder="填写中文描述">${escapeHtml(values.description || values.description_zh || "")}</textarea><textarea name="description_en" data-content-lang="en" rows="1" maxlength="10000" placeholder="Enter the English description">${escapeHtml(values.description_en || "")}</textarea></label>
+    return `<section class="catalog-form-section catalog-copy-section"><div class="catalog-form-heading"><div><h3>中英文内容</h3><p>同时维护两种语言；英文草稿需校对后保存。</p></div><button type="button" class="button button-secondary" data-generate-catalog-english>生成英文草稿</button></div><div class="catalog-bilingual-fields">
+      ${[["zh", "中文", values.name ?? values.name_zh, values.description ?? values.description_zh], ["en", "英文", values.name_en, values.description_en]].map(([lang, label, name, description]) => `<fieldset><legend>${label}</legend><label class="catalog-field"><span>${label}${escapeHtml(nameLabel)}</span><input name="name_${lang}" lang="${lang === "zh" ? "zh-CN" : "en"}" maxlength="300" required value="${escapeHtml(name || "")}" placeholder="${lang === "zh" ? "填写中文名称" : "Enter the English name"}"></label><label class="catalog-field"><span>${label}${escapeHtml(descriptionLabel)}</span><textarea name="description_${lang}" lang="${lang === "zh" ? "zh-CN" : "en"}" rows="3" maxlength="10000" placeholder="${lang === "zh" ? "填写中文描述" : "Enter the English description"}">${escapeHtml(description || "")}</textarea></label></fieldset>`).join("")}
     </div></section>`;
   }
 
@@ -1071,7 +1095,7 @@
       subtitle: "维护当前目录的二级分类及中英文显示内容",
       dialogClass: "catalog-category-editor-dialog",
       body: `<input type="hidden" name="version" value="${escapeHtml(category?.version || 1)}">
-        ${translationFields(category || {}, { nameLabel: "分类名称" })}
+        ${translationFields(category || {}, { nameLabel: "分类名称", descriptionLabel: "分类描述" })}
         <input type="hidden" name="translation_status" value="${escapeHtml(category?.translation_status || "machine_draft")}"><section class="catalog-form-section catalog-settings-section"><div class="catalog-form-heading"><div><h3>显示设置</h3><p>排序值越小越靠前，也可在目录列表中使用上下箭头调整。</p></div></div><div class="catalog-field-list"><label class="catalog-field"><span>排序</span><input name="sort_order" type="number" step="1" value="${escapeHtml(category?.sort_order || 0)}"></label></div></section>`,
       footerControl: `<label class="compact-check catalog-footer-enabled"><input name="enabled" type="checkbox" ${category?.enabled !== false ? "checked" : ""}><span>启用分类</span></label>`,
       onSave: async (form) => {

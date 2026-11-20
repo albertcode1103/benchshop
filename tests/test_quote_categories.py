@@ -22,7 +22,7 @@ def test_inquiry_to_quote_preserves_distinct_categories_and_amounts():
     groups, _, _, _ = _quote_groups(items)
     story, total = _quote_device_story(groups[0], 1, _styles(), PdfDocumentContext(kind="quote"))
     category_tables = [item for item in story if getattr(item, "repeatRows", None) == 2]
-    assert len(category_tables) == 3  # Base price and two distinct category IDs.
+    assert len(category_tables) == 2  # Two distinct category IDs keep their own titles.
     assert total == 5
     assert source == original
 
@@ -62,7 +62,8 @@ def test_power_precedes_optional_categories_and_pdf_labels_use_language():
     groups, _, _, _ = _quote_groups(items)
     story, _ = _quote_device_story(groups[0], 1, _styles(), PdfDocumentContext(kind="quote", language="en"))
     summary = next(item for item in story if getattr(item, "_cellvalues", None) and len(item._cellvalues[0]) == 2)
-    assert summary._cellvalues[0][0].getPlainText() == "Appearance"
+    assert summary._cellvalues[0][0].getPlainText() == "Base Device Configuration"
+    assert summary._cellvalues[1][0].getPlainText() == "Appearance"
 
 
 def test_recovery_reads_bilingual_immutable_envelope_without_writing():

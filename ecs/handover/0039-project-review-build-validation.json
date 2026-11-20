@@ -1,0 +1,55 @@
+{
+  "generated_at": "2026-11-20T11:02:00+08:00",
+  "status": "project_review_build_validated_on_nas_non_independent",
+  "input": {
+    "security_rebuild_review": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119/benchshop-0039-security-rebuild-review.zip",
+    "security_rebuild_review_sha256": "c13d5184f527a65f69b523a2c0dd4901c7cb2e06b9d554a7d6c2864095aedffd",
+    "build_inputs_sha256": "65635b4e6eafdde8acc4a6a63278981c6b6969b5435b39bda8094a5782ee0015",
+    "overlay_sha256sums": "pass"
+  },
+  "host": {
+    "type": "NAS shared Docker daemon",
+    "independent": false,
+    "docker": "28.5.2",
+    "buildx": "0.29.1",
+    "compose": "2.40.3",
+    "trivy": "0.76.2",
+    "vulnerability_db_updated_at": "2026-11-19T13:02:29Z",
+    "note": "Validation only; this does not satisfy the independent build-host requirement."
+  },
+  "images": {
+    "api": {
+      "tag": "benchshop-review:api-0039",
+      "id": "sha256:767950ad78890480e259101df5ed7f3bfce868fdf67d3d5f1c365474ca70b3bb",
+      "scan": "0 Critical/High/Medium/Low",
+      "report": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/project-review-api-0039-current.json",
+      "report_sha256": "c79649fb0344c9279160be08cc7d67226f12124dcf61675d3d409958936c533a"
+    },
+    "web": {
+      "tag": "benchshop-review:web-0039",
+      "id": "sha256:2c3bccabf7bbf4b5693f0e8c76223eeeae580277453c2e2d9179542d8296d871",
+      "scan": "0 Critical/High/Medium/Low",
+      "report": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/project-review-web-0039-current.json",
+      "report_sha256": "bc15ce3b08874e514913371934b824c4f47acfadfaa002db38c9b5e36cf5ebb8"
+    },
+    "tls": {
+      "tag": "benchshop-review:tls-review",
+      "id": "sha256:045026c5b135ecd219e4fea40bc4de196deafbc51fe219443fb6a8d523f51bfb",
+      "scan": "0 Critical/High/Medium/Low",
+      "report": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/project-review-tls-review-current.json",
+      "report_sha256": "9ca57476d0f6542155d88597c17b70c36fc86f728be9fb62afeadf759caa6cf6"
+    }
+  },
+  "runtime": {
+    "project": "benchshop-review-drill",
+    "api_health": "healthy",
+    "https_root": 200,
+    "https_ready": 200,
+    "wechat_enabled": false,
+    "revision": "20261118_0039",
+    "tls_certificate": "synthetic self-signed certificate",
+    "containers_stopped": true
+  },
+  "scope": "Validation on NAS shared host; no ECS install/import/deploy, no formal TLS change, WeChat disabled.",
+  "remaining_blocker": "Independent Linux amd64 build host or controlled CI still unavailable; project review images must be rebuilt there under the handover requirements."
+}

@@ -7,6 +7,7 @@ from copy import deepcopy
 import json
 from .database import get_connection
 from .inquiry_repository import inquiry_quote_items
+from .quote_lines import quote_device_links
 
 
 def _source_entries(db, quote, language):
@@ -30,11 +31,16 @@ def _source_entries(db, quote, language):
     return entries
 
 
-def _identities(items):
-    sequence = 0
-    for item in items:
-        if item.get("kind") == "product": sequence += 1
-        position = (item.get("device_sequence") or sequence) if item.get("kind") in ("product", "option", "surcharge") else 0
+def _identities(items, links=None):
+    sequences, parents = links if links is not None else quote_device_links(items)
+    for index, item in enumerate(items):
+        kind = item.get("kind")
+        if kind in ("product", "option", "surcharge"):
+            position = sequences.get(parents.get(index, index))
+        elif kind == "standalone_kit":
+            position = item.get("device_key") or ""
+        else:
+            position = 0
         yield (item.get("kind"), position, item.get("source_id")), item
 
 
@@ -71,8 +77,8 @@ def localize_quote_export(quote, language):
     original = dict(_identities(inquiry_quote_items({"items": original_entries}, quote.get("currency", "CNY")))) if original_entries else {}
     translated = dict(_identities(inquiry_quote_items({"items": target_entries}, quote.get("currency", "CNY")))) if target_entries else {}
     for identity, item in _identities(result.get("items") or []):
-        source = original.get(identity, {})
-        target = translated.get(identity, {})
+        source = original.get(identity, {}) if identity[1] is not None else {}
+        target = translated.get(identity, {}) if identity[1] is not None else {}
         for key in ("name", "category_name"):
             # Do not silently replace salesperson edits or reorder categories.
             if source.get(key) and item.get(key) == source[key] and target.get(key):
@@ -84,38 +90,65 @@ def localize_quote_export(quote, language):
     return result
 
 
-def enrich_quote_export_images(quote):
-    """Prefer usable historical images, then exact-ID current main images.
+def _current_image_references(db, item, product_id):
+    """Match current images by catalog identity, including model overrides."""
+    source_id = item.get("source_id")
+    if not source_id:
+        return []
+    if item.get("kind") == "product":
+        rows = db.execute("SELECT code,label,label_en,image_path FROM product_colors WHERE product_id=? AND enabled=1 ORDER BY is_default DESC,sort_order,code", (source_id,)).fetchall()
+        code = item.get("color_code")
+        color = next((spec.get("value") for spec in item.get("device_specifications") or [] if spec.get("key") == "color"), "")
+        matches = [row for row in rows if row["code"] == code] if code else [row for row in rows if color and color in (row["code"], row["label"], row["label_en"])]
+        return [matches[0]["image_path"]] if len(matches) == 1 else []
+    if item.get("kind") not in ("option", "surcharge", "standalone_kit", "tool", "accessory"):
+        return []
+    row = db.execute("SELECT image_path FROM options WHERE id=? AND deleted_at IS NULL", (source_id,)).fetchone()
+    if not row:
+        return []
+    references = []
+    if product_id and item.get("kind") in ("option", "surcharge", "standalone_kit"):
+        mapping = db.execute("SELECT image_override FROM product_options WHERE product_id=? AND option_id=? AND enabled=1", (product_id, source_id)).fetchone()
+        if mapping:
+            references.append(mapping["image_override"])
+    references.append(row["image_path"])
+    return references
 
-    Export-only enrichment never changes stored quotes or their commercial data.
-    Names and codes are never used to match a catalog record.
-    """
+
+def enrich_quote_export_images(quote):
+    """Read current catalog images for this export, then usable captured images."""
     from .pdf_service import _pdf_image_content
     result = deepcopy(quote)
     language = "en" if quote.get("language") == "en" else "zh"
-    cache = {}
+    image_cache = {}
+    reference_cache = {}
+    items = result.get("items") or []
+    links = quote_device_links(items)
+    _, parents = links
     with get_connection() as db:
         entries = _source_entries(db, quote, language)
         try:
             captured = dict(_identities(inquiry_quote_items({"items": entries}, quote.get("currency", "CNY")))) if entries else {}
         except ValueError:
             captured = {}
-        for identity, item in _identities(result.get("items") or []):
-            reference = item.get("image_path") or item.get("image")
-            if _pdf_image_content(reference, cache) is not None:
-                continue
-            reference = captured.get(identity, {}).get("image_path") or ""
-            if _pdf_image_content(reference, cache) is not None:
-                item["image_path"] = reference
-                continue
-            source_id = identity[2]
-            row = None
-            if source_id and item.get("kind") in ("option", "tool", "accessory"):
-                row = db.execute("SELECT image_path FROM options WHERE id=? AND deleted_at IS NULL", (source_id,)).fetchone()
-            elif source_id and item.get("kind") == "product":
-                row = db.execute("SELECT image_path FROM product_colors WHERE product_id=? AND enabled=1 ORDER BY is_default DESC,sort_order,code LIMIT 1", (source_id,)).fetchone()
-            if row and _pdf_image_content(row["image_path"], cache) is not None:
-                item["image_path"] = row["image_path"]
-            elif not item.get("image_path"):
-                item["image_path"] = ""
+        for index, (identity, item) in enumerate(_identities(items, links)):
+            parent = items[parents[index]] if index in parents else {}
+            product_id = item.get("device_key") if item.get("kind") == "standalone_kit" else parent.get("source_id")
+            color_value = tuple((spec.get("key"), spec.get("value")) for spec in item.get("device_specifications") or [])
+            key = (item.get("kind"), item.get("source_id"), product_id, identity[1] is None, item.get("color_code"), color_value)
+            if key not in reference_cache:
+                reference_cache[key] = _current_image_references(db, item, product_id) if identity[1] is not None else []
+            source = captured.get(identity, {}) if identity[1] is not None else {}
+            source_image = source.get("image_path")
+            if item.get("kind") == "product":
+                if item.get("color_code") and source.get("color_code"):
+                    same_color = item["color_code"] == source["color_code"]
+                else:
+                    current_color = next((s.get("value") for s in item.get("device_specifications") or [] if s.get("key") == "color"), "")
+                    source_color = next((s.get("value") for s in source.get("device_specifications") or [] if s.get("key") == "color"), "")
+                    same_color = bool(current_color and current_color == source_color)
+                if not same_color:
+                    source_image = None
+            references = reference_cache[key] + [item.get("image_path") or item.get("image"), source_image]
+            item["image_path"] = next((ref for ref in references if _pdf_image_content(ref, image_cache) is not None), "")
     return result

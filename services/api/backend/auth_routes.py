@@ -100,6 +100,15 @@ def guest_session(request: Request):
 def register(payload: RegisterRequest, request: Request):
     client = request.client.host if request.client else "unknown"
     enforce("register:{}".format(client), limit=10, window_seconds=3600)
+    arguments = registration_arguments(payload, request)
+    try:
+        user = create_user(**arguments)
+    except sqlite3.IntegrityError:
+        raise registration_conflict(arguments)
+    return {"user": user, "session": create_session(user)}
+
+
+def registration_arguments(payload: RegisterRequest, request: Request):
     email = normalize_email(payload.email)
     phone = normalize_phone(payload.phone_country, payload.phone)
     validate_display_name(payload.display_name)
@@ -109,16 +118,23 @@ def register(payload: RegisterRequest, request: Request):
         raise AccountError("ACCOUNT_PHONE_REQUIRED", field="phone")
     if ui_language.startswith("en") and not email:
         raise AccountError("ACCOUNT_EMAIL_REQUIRED", field="email")
-    try:
-        user = create_user(email, phone, payload.password, display_name=payload.display_name, phone_country=payload.phone_country)
-    except sqlite3.IntegrityError:
-        field = contact_conflict_field(email, phone)
-        raise AccountError("ACCOUNT_PHONE_DUPLICATE" if field == "phone" else "ACCOUNT_EMAIL_DUPLICATE", field=field or "contact", status_code=409)
-    return {"user": user, "session": create_session(user)}
+    return dict(email=email, phone=phone, password=payload.password, display_name=payload.display_name,
+                phone_country=payload.phone_country)
+
+
+def registration_conflict(arguments):
+    field = contact_conflict_field(arguments["email"], arguments["phone"])
+    return AccountError("ACCOUNT_PHONE_DUPLICATE" if field == "phone" else "ACCOUNT_EMAIL_DUPLICATE",
+                        field=field or "contact", status_code=409)
 
 
 @router.post("/login")
 def login(payload: LoginRequest, request: Request):
+    user = authenticate_login(payload, request)
+    return {"user": user, "session": create_session(user)}
+
+
+def authenticate_login(payload: LoginRequest, request: Request):
     client = request.client.host if request.client else "unknown"
     identifier = (payload.identifier or "").strip().lower()
     if not identifier:
@@ -130,7 +146,7 @@ def login(payload: LoginRequest, request: Request):
     if user is None:
         raise AccountError("ACCOUNT_CREDENTIALS_INVALID", field="password", status_code=401)
     clear(key)
-    return {"user": user, "session": create_session(user)}
+    return user
 
 
 @router.get("/me")

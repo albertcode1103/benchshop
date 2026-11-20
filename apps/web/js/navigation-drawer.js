@@ -60,7 +60,8 @@
 
     function applyCopy() {
       document.getElementById("catalog-drawer-toggle-label").textContent = text("openProductNavigation", "打开产品导航", "Open product navigation");
-      document.getElementById("catalog-stage-toggle-label").textContent = text("viewCatalog", "目录", "Catalog");
+      const stageLabel = document.getElementById("catalog-stage-toggle-label");
+      if (stageLabel) stageLabel.textContent = text("viewCatalog", "目录", "Catalog");
       document.getElementById("catalog-marketplace-toggle-label").textContent = text("marketplaceCatalog", "目录", "Catalog");
       document.getElementById("catalog-navigation-title").textContent = text("productNavigation", "产品导航", "Product Navigation");
       document.getElementById("catalog-model-title").textContent = text("testEquipment", "检测设备", "Test Equipment");
@@ -78,8 +79,10 @@
       const current = select.value;
       const visibleModels = window.catalogSource === "api" ? models.filter((model) => model.enabled !== false && model.navigationVisible !== false) : [];
       const deviceImage = deviceEntry.querySelector("img");
-      delete deviceImage.dataset.fallback;
-      if (window.BenchShopImages) window.BenchShopImages.set(deviceImage, modelThumbnail(visibleModels[0]), 48); else deviceImage.src = modelThumbnail(visibleModels[0]);
+      if (deviceImage) {
+        delete deviceImage.dataset.fallback;
+        if (window.BenchShopImages) window.BenchShopImages.set(deviceImage, modelThumbnail(visibleModels[0]), 48); else deviceImage.src = modelThumbnail(visibleModels[0]);
+      }
       modelList.innerHTML = visibleModels.map((model) => {
         const value = `device:${model.id}`;
         const active = current === value;
@@ -99,6 +102,7 @@
       const language = localStorage.getItem("boten-language") === "en" ? "en" : "zh";
       ["tools", "accessories"].forEach(async (type) => {
         const image = drawer.querySelector(`[data-catalog-drawer-select="catalog:${type}"] img`);
+        if (!image) return;
         try {
           // Same public, ordered and availability-filtered collection as the marketplace.
           const result = await catalogRequest(`/api/v1/catalog/items?type=${type}&lang=${language}`);

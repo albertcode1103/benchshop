@@ -1,0 +1,58 @@
+{
+  "generated_at": "2026-11-20T12:56:00+08:00",
+  "status": "reviewed_selected_pending_install_authorization",
+  "selected_candidate": {
+    "source": "project-side v2",
+    "entry_path": "D:/Project/benchshop/ecs/requirements/2026-11-20-apply-extension-project-v2/benchshop-release",
+    "entry_sha256": "5ed61497406cd8463632077023a1c4b6ee52aadf0197fc50b87dbbe7b6be7d03",
+    "helper_path": "D:/Project/benchshop/ecs/requirements/2026-11-20-apply-extension-project-v2/release_handover.py",
+    "helper_sha256": "4f6554681c86a4cee8a2bea3843c4f87b808d3838e00a9a41ed36117f7951e4a",
+    "project_review_log": "D:/Project/benchshop/output/ecs-0039-apply-extension-review/project-review-v2/isolated.log",
+    "project_review_log_sha256": "00ba11ab9452d2f70298c8576409029cea1bffaa29a5d92cddff15f3a32717ba"
+  },
+  "review": {
+    "entry_bash_n": "passed",
+    "entry_regression": "12 PASS",
+    "helper_compile": "passed",
+    "helper_suite": "59 passed",
+    "project_isolated": "39 checks + 12 legacy PASS (log hash matches)",
+    "selection_reason": "v2 is stricter than the earlier permission-side candidate: a template plan must carry both previous Compose path and digest; tests cover missing-baseline rejection.",
+    "superseded_permission_candidate": "entry ce3cd990... / helper 044ade50..."
+  },
+  "baseline_installed": {
+    "entry_path": "/usr/local/bin/benchshop-release",
+    "entry_sha256": "fe37833050b1af05122a4d49e3c4e91c6e90c716a620d154f3d5677752123a01",
+    "helper_path": "/usr/local/lib/benchshop/release_handover.py",
+    "helper_sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb"
+  },
+  "retained_backups": {
+    "original_entry": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.a65044ec.bak",
+      "sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+      "owner_mode": "root:root 0600"
+    },
+    "original_helper": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/release_handover.py.existing.bak",
+      "sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+      "owner_mode": "root:root 0600"
+    },
+    "reviewed_plan_binding_entry": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.fc3c8b65.bak",
+      "sha256": "fc3c8b656724841887be004cf341a5c46241114518eae803eb5c9fb94e3c436a",
+      "owner_mode": "root:root 0600"
+    },
+    "current_entry": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.fe378330.bak",
+      "sha256": "fe37833050b1af05122a4d49e3c4e91c6e90c716a620d154f3d5677752123a01",
+      "owner_mode": "root:root 0600"
+    },
+    "current_helper": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/release_handover.py.509f3d05.bak",
+      "sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb",
+      "owner_mode": "root:root 0600"
+    }
+  },
+  "not_installed": true,
+  "current_behavior": "template plan apply remains refused by the currently installed plan-binding entry; no candidate started, no stop-write, no migration, no TLS switch",
+  "next": "Current user must authorize installation of entry 5ed614974 and helper 4f655468. Installation alone does not start a candidate; maintenance/stop-write/final-backup/six-stage remain separately authorized."
+}

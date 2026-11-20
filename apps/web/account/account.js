@@ -146,6 +146,7 @@ function applyProfileCopy() {
 }
 
 function showProfilePanel(name) {
+  if (!document.getElementById("profile-load-error").hidden) return;
   const supported = ["profile", "account-contact", "account-security", "my-shares", "my-inquiries", "my-quotes"];
   const panel = supported.includes(name) ? name : "profile";
   document.querySelectorAll("[data-account-content]").forEach((section) => { section.hidden = section.dataset.accountContent !== panel; });
@@ -490,11 +491,14 @@ async function loadProfileQuotes(page = profileQuotePage) {
       const delivery = quote.delivery || {};
       const archived = quote.lifecycle_status === "archived" || quote.prices_hidden;
       const viewed = Boolean(delivery.viewed_at);
-      const state = archived ? pc.archivedQuote : quote.unread ? (viewed ? pc.updated : pc.newQuote) : pc.viewed;
+      const unavailable = businessText("历史发送版本不可用", "Published version unavailable");
+      const state = quote.unavailable ? unavailable : archived ? pc.archivedQuote : quote.unread ? (viewed ? pc.updated : pc.newQuote) : pc.viewed;
+      const pending = (quote.items || []).some(item => item.price_pending && !Number(item.price));
+      const amount = pending ? (profileLanguage === 'en' ? 'Pending' : '待报价') : profileMoney(quote.total_price, quote.currency);
       return `<article class="profile-business-card${quote.unread ? " is-unread" : ""}">
-        <div class="profile-business-card-main"><strong>${escapeProfileHtml(quote.title)}</strong><span>${escapeProfileHtml(quote.sender?.display_name || quote.sender?.email || "BOTEN")}</span></div>
+        <div class="profile-business-card-main"><strong>${escapeProfileHtml(quote.unavailable ? quote.quote_number || businessText("历史报价", "Historical quotation") : quote.title)}</strong><span>${escapeProfileHtml(quote.sender?.display_name || quote.sender?.email || "BOTEN")}</span></div>
         <div class="profile-business-card-actions">${archived ? "" : `<button class="btn btn-secondary btn-sm" type="button" data-open-quote="${escapeProfileHtml(quote.id)}">${pc.details}</button><button class="btn btn-secondary btn-sm" type="button" data-download-quote="${escapeProfileHtml(quote.id)}">${pc.downloadPdf}</button>`}</div>
-        <div class="profile-business-card-meta"><span class="profile-status-badge${quote.unread ? " is-new" : ""}">${state}</span>${archived ? "" : `<span>${profileMoney(quote.total_price, quote.currency)}</span>`}<span>${pc.sentAt} ${profileDate(delivery.delivered_at)}</span></div>
+        <div class="profile-business-card-meta"><span class="profile-status-badge${quote.unread ? " is-new" : ""}">${state}</span>${archived ? "" : `<span>${amount}</span>`}<span>${pc.sentAt} ${profileDate(delivery.delivered_at)}</span></div>
       </article>`;
     }).join("") : `<div class="profile-list-empty">${pc.emptyQuotes}</div>`;
     decorateBusinessRecords("quotes", result.items);
@@ -629,6 +633,22 @@ function renderProfileDevicePreview(item, index) {
   return `<article class="profile-device-preview${item.available ? "" : " is-unavailable"}"><h4>${profileLanguage === "en" ? "Device" : "设备"} ${index + 1} · ${escapeProfileHtml(product.name || item.display_name || "--")} <span>× ${Number(item.quantity || 1)}</span></h4>${warning}<section class="profile-device-basics"><header><strong>${profileLanguage === "en" ? "Device Information" : "设备信息"}</strong><small>${profileLanguage === "en" ? "Model and base configuration" : "型号与基本配置"}</small></header><div>${basics}</div></section><div class="profile-device-option-groups">${optionGroups || `<p class="profile-device-empty">${profileLanguage === "en" ? "No optional configuration selected." : "该设备未选择其他选配项目"}</p>`}</div></article>`;
 }
 
+function profileKitGroups(items) {
+  const groups = new Map();
+  items.filter(item => item.item_type === 'standalone_kit').forEach(item => {
+    const snapshot = item.snapshot || {};
+    const key = JSON.stringify([snapshot.product_id, snapshot.category_id]);
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
+  });
+  return [...groups.values()].map(entries => {
+    const snapshot = entries[0].snapshot || {};
+    const title = profileLanguage === 'en' ? `For ${snapshot.product_model || ''} · ${snapshot.category_name || ''}` : `适用于 ${snapshot.product_model || ''} 机型 · ${snapshot.category_name || ''}`;
+    const rows = entries.map(item => `<div class="profile-detail-row${item.availability && item.availability !== 'active' || item.available === false ? ' is-unavailable' : ''}"><span>${profileCatalogIdentity(item.snapshot?.code, item.snapshot?.name || item.display_name)}${item.availability && item.availability !== 'active' || item.available === false ? `<small>${escapeProfileHtml(pc.unavailable)}</small>` : ''}</span><strong>× ${Number(item.quantity || 1)}</strong></div>`).join('');
+    return `<section class="profile-detail-group"><h3>${escapeProfileHtml(title)}</h3><div class="profile-detail-list">${rows}</div></section>`;
+  }).join('');
+}
+
 async function openOwnShare(shareId) {
   const result = await profileRequest(`/customer/me/shares/${encodeURIComponent(shareId)}?lang=${profileLanguage}`);
   const devices = result.items.filter((item) => (item.item_type || "device_config") === "device_config");
@@ -642,7 +662,7 @@ async function openOwnShare(shareId) {
       return `<div class="profile-detail-row${item.available ? "" : " is-unavailable"}"><span>${profileCatalogIdentity(snapshot.code, snapshot.name || item.display_name)}${missing}</span><strong>× ${Number(item.quantity || 1)}</strong></div>`;
     }).join("")}</div></section>`;
   }).join("");
-  const body = deviceSection + catalogSections;
+  const body = deviceSection + profileKitGroups(result.items) + catalogSections;
   const note = result.note ? `<section class="profile-detail-group profile-share-note"><h3>${profileLanguage === "en" ? "Configuration Note" : "配置备注"}</h3><p>${escapeProfileHtml(result.note)}</p></section>` : "";
   const heading = [result.title, result.code].filter(Boolean).join(" · ");
   openProfileBusinessDialog(heading, pc.shareDetails, note + (body || `<div class="profile-list-empty">${pc.emptyShares}</div>`));
@@ -650,7 +670,7 @@ async function openOwnShare(shareId) {
 
 async function openOwnInquiry(inquiryId) {
   const inquiry = await profileRequest(`/customer/me/inquiries/${encodeURIComponent(inquiryId)}?lang=${profileLanguage}`);
-  const groups = [["device_config", profileLanguage === "en" ? "Devices" : "设备"], ["tool", profileLanguage === "en" ? "Service Tools" : "维修工具"], ["accessory", profileLanguage === "en" ? "Accessories" : "设备附件"]];
+  const groups = [["device_config", profileLanguage === "en" ? "Devices" : "设备"], ["standalone_kit", ""], ["tool", profileLanguage === "en" ? "Service Tools" : "维修工具"], ["accessory", profileLanguage === "en" ? "Accessories" : "设备附件"]];
   const summary = `<section class="profile-detail-group"><div class="profile-detail-list">
     <div class="profile-detail-row"><span>${pc.inquiryNumber}</span><strong translate="no">${escapeProfileHtml(inquiry.inquiry_number)}</strong></div>
     <div class="profile-detail-row"><span>${pc.inquirySource}</span><strong>${escapeProfileHtml(inquirySourceLabel(inquiry))}</strong></div>
@@ -663,6 +683,7 @@ async function openOwnInquiry(inquiryId) {
   const contents = groups.map(([type, label]) => {
     const items = (inquiry.items || []).filter((item) => (item.item_type || "device_config") === type);
     if (!items.length) return "";
+    if (type === 'standalone_kit') return profileKitGroups(items);
     return `<section class="profile-detail-group"><h3>${label}</h3><div class="profile-detail-list">${items.map((item) => {
       const snapshot = item.snapshot || {};
       const product = snapshot.product || {};
@@ -701,20 +722,37 @@ async function cancelOwnInquiry(button) {
 }
 
 async function openOwnQuote(quoteId) {
-  const quote = await profileRequest(`/customer/me/quotes/${encodeURIComponent(quoteId)}`);
-  const rows = (quote.items || []).map((item) => `<div class="profile-detail-row"><span>${profileCatalogIdentity(item.code, item.name)}<small>${pc.quantity}: ${Number(item.quantity || 1)}</small></span><strong>${profileMoney(Number(item.quantity || 1) * Number(item.price || 0), quote.currency)}</strong></div>`).join("");
-  const body = `<section class="profile-detail-group"><h3>${escapeProfileHtml(quote.sender?.display_name || "BOTEN")}</h3><div class="profile-detail-list">${rows}</div><div class="profile-quote-total"><span>${pc.total}</span><strong>${profileMoney(quote.total_price, quote.currency)}</strong></div></section>`;
+  const quote = await profileRequest(`/customer/me/quotes/${encodeURIComponent(quoteId)}?defer_read=true`);
+  let previousKitGroup = '';
+  const rows = (quote.items || []).map((item) => {
+    const key = item.kind === 'standalone_kit' ? JSON.stringify([item.device_key, item.category_id]) : '';
+    const heading = key && key !== previousKitGroup ? `<h4>${escapeProfileHtml(profileLanguage === 'en' ? `For ${item.device_label || ''} · ${item.category_name || ''}` : `适用于 ${item.device_label || ''} 机型 · ${item.category_name || ''}`)}</h4>` : '';
+    previousKitGroup = key;
+    const amount = item.price_pending && !Number(item.price) ? (profileLanguage === 'en' ? 'Pending' : '待报价') : profileMoney(Number(item.quantity || 1) * Number(item.price || 0), quote.currency);
+    return `${heading}<div class="profile-detail-row"><span>${profileCatalogIdentity(item.code, item.name)}<small>${pc.quantity}: ${Number(item.quantity || 1)}</small></span><strong>${amount}</strong></div>`;
+  }).join("");
+  const pending = (quote.items || []).some(item => item.price_pending && !Number(item.price));
+  const total = pending ? (profileLanguage === 'en' ? 'Pending' : '待报价') : profileMoney(quote.total_price, quote.currency);
+  const body = `<section class="profile-detail-group"><h3>${escapeProfileHtml(quote.sender?.display_name || "BOTEN")}</h3><div class="profile-detail-list">${rows}</div><div class="profile-quote-total"><span>${pc.total}</span><strong>${total}</strong></div></section>`;
   openProfileBusinessDialog(quote.title, pc.quotationDetails, body, `<button class="btn btn-primary" type="button" data-download-quote="${escapeProfileHtml(quote.id)}">${pc.downloadPdf}</button>`);
+  await markProfileQuoteRead(quoteId, quote.read_version);
   await loadProfileQuotes();
 }
 
 async function downloadOwnQuote(quoteId) {
-  const response = await fetch(`${window.BOTEN_API_BASE || ""}/api/v1/customer/me/quotes/${encodeURIComponent(quoteId)}/pdf`, { headers: { Authorization: `Bearer ${sessionStorage.getItem(PROFILE_TOKEN_KEY)}`, "X-UI-Language": profileLanguage === "en" ? "en" : "zh-CN" } });
+  const response = await fetch(`${window.BOTEN_API_BASE || ""}/api/v1/customer/me/quotes/${encodeURIComponent(quoteId)}/pdf?lang=${profileLanguage === "en" ? "en" : "zh"}&defer_read=true`, { headers: { Authorization: `Bearer ${sessionStorage.getItem(PROFILE_TOKEN_KEY)}`, "X-UI-Language": profileLanguage === "en" ? "en" : "zh-CN" } });
   if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.detail || pc.requestFailed); }
   const url = URL.createObjectURL(await response.blob());
   const link = document.createElement("a"); link.href = url; link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || "BOTEN.pdf"; document.body.appendChild(link); link.click(); link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+  await markProfileQuoteRead(quoteId, response.headers.get("X-Quote-Read-Version"));
   await loadProfileQuotes();
+}
+
+async function markProfileQuoteRead(quoteId, version) {
+  if (version) await profileRequest(`/customer/me/quotes/${encodeURIComponent(quoteId)}/read`, {
+    method: "POST", body: JSON.stringify({version})
+  });
 }
 
 async function downloadOwnShare(shareCode) {
@@ -771,6 +809,12 @@ async function signOutProfile() {
 async function initProfilePage() {
   applyProfileCopy();
   if (!sessionStorage.getItem(PROFILE_TOKEN_KEY)) { location.replace("../?auth=login"); return; }
+  document.querySelectorAll("[data-account-panel]").forEach((button) => button.addEventListener("click", () => showProfilePanel(button.dataset.accountPanel)));
+  window.addEventListener("hashchange", () => showProfilePanel(location.hash.slice(1)));
+  for (const kind of ["shares", "inquiries", "quotes"]) {
+    document.getElementById(`profile-${kind}-status`).textContent = pc.loadingBusiness;
+  }
+  showProfilePanel(location.hash.slice(1));
   try {
     [profileUser, profileCountries] = await Promise.all([profileRequest("/auth/profile"), profileRequest(`/auth/countries?lang=${profileLanguage}`)]);
   } catch (error) {
@@ -790,12 +834,10 @@ async function initProfilePage() {
   profileCountries = profileCountries.items;
   document.getElementById("profile-birth-date").max = new Date().toISOString().slice(0, 10);
   renderProfileUser();
-  showProfilePanel(location.hash.slice(1));
   initBusinessFilters();
   loadProfileShares().catch(() => {});
   loadProfileInquiries().catch(() => {});
   loadProfileQuotes().catch(() => {});
-  document.querySelectorAll("[data-account-panel]").forEach((button) => button.addEventListener("click", () => showProfilePanel(button.dataset.accountPanel)));
   document.getElementById("profile-details-form").addEventListener("submit", saveProfileDetails);
   document.getElementById("profile-contact-form").addEventListener("submit", saveProfileContact);
   document.getElementById("profile-reauth-form").addEventListener("submit", confirmProfileContact);
@@ -828,9 +870,11 @@ async function initProfilePage() {
     localStorage.setItem("boten-language", nextLanguage);
     location.reload();
   });
-  window.addEventListener("hashchange", () => showProfilePanel(location.hash.slice(1)));
   document.querySelectorAll("input, select, textarea").forEach((field) => field.addEventListener("input", () => field.removeAttribute("aria-invalid")));
-  document.querySelectorAll(".profile-form").forEach((form) => form.addEventListener("input", () => { form.dataset.dirty = String(JSON.stringify([...new FormData(form)]) !== form.dataset.baseline); }));
+  document.querySelectorAll(".profile-form").forEach((form) => {
+    form.addEventListener("input", () => { form.dataset.dirty = String(JSON.stringify([...new FormData(form)]) !== form.dataset.baseline); });
+    form.inert = false;
+  });
   window.addEventListener("beforeunload", (event) => { if (document.querySelector('.profile-form[data-dirty="true"]')) { event.preventDefault(); event.returnValue = ""; } });
 }
 

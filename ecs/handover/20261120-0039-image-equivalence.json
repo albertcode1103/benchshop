@@ -1,0 +1,178 @@
+{
+  "schema": "benchshop-offline-image-equivalence/v1",
+  "recorded_at": "2026-11-20T04:29:38+00:00",
+  "ecs_instance_id": "i-bp1dg94h9byumxg3zldq",
+  "approved_draft_sha256": "ac4bbe5dc4913e3284a6eebfb2ba119f02aba5b821677beb39d1b5bae2746cb9",
+  "importer_sha256": "852af445527e6baf95e3e1017add2e2a61e6989308c41f938cbd6ab10981ddc5",
+  "installation_receipt_sha256": "7f770135abb55ca39b1bf5b0a6c3e9a9053e8ad4dfc5465463b97e14bb8a6284",
+  "candidate_compose_sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+  "previous_live_baseline": {
+    "plan": "20261117T111539Z",
+    "revision": "20261115_0038",
+    "compose_sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "api_image_id": "sha256:ec3647edc459414343bc802bc30398d0593fe156ef61ab9504779f0665b84f02",
+    "web_image_id": "sha256:2062276f0ade48f278289163ebbb322e48cc068019ada2fa33a636d476605cd9",
+    "source": "previous verified ECS handover and readonly baseline"
+  },
+  "images": {
+    "candidate": {
+      "api": {
+        "receipt_path": "/opt/benchshop-production/releases/imports/20261120T042716544109Z-api.json",
+        "receipt": {
+          "imported_at": "20261120T042716544109Z",
+          "service": "api",
+          "archive": "api-0039-nasr20261120b.tar.gz",
+          "archive_sha256": "34f16d7d2ada4308a89a3c3247fd74f180e23eb8459d6e9962465015c7028efe",
+          "archive_bytes": 188910069,
+          "image_ref": "benchshop-candidate:api-0039-nasr20261120b",
+          "source_image_id": "sha256:269266bee24260884e9a6d97083f081da11599705d39fce93194e003fdb08a15",
+          "image_id": "sha256:710d726e1f36570b67910b2df1c68cfba01ab42b753d035e0f6386edc90f8110",
+          "operator": "benchshop-ops",
+          "layer_diff_ids": [
+            "sha256:75c137aedfb2760f88629236cb7b797630aed0c3d91d626d1d1bb694878fc2ba",
+            "sha256:7bd6d027fc875b5a1381ea6ac95905162cfb2b132bb4929d840003cd1d78e1c0",
+            "sha256:a26f58fa1b9b9fd9d49e1da2afd314c5f866fdff7eabc6499991c01a3738707c",
+            "sha256:6cf2f486e746e9ff3bc52010eb7ed34ee4766eb83bc7105895da35537de7b582",
+            "sha256:812e94a46393441f4dabb6a13404e4b9e89306154c5afaf3f13e5cf527d2d297",
+            "sha256:7c95ce405142ea84ece0bd496524e7e655312f17f2d1c4097e9c013d22664084",
+            "sha256:584fe78fcd31006336ef799cd3271996dca67b5e5ffa5706fee7d51a41b34271",
+            "sha256:8d5ef5ca9be07fdc20c9f18b1f4d18fa5441f990e2d4123cac3f75d5e89eddd9",
+            "sha256:5302a0377ad093ba37cfb6cf94bf8aa6d245fcaf0e56fa3b596196b90747197b",
+            "sha256:ba73e819322d157e6723747c9e3d922f27f04956f87145392f1b0fc3b5e11321",
+            "sha256:d2f51a6b40d907a526e860665fde9d47193ed68be470fb764bc516374f77fb31",
+            "sha256:5603294ed1279e0a5bd5b56fcc0d9241a74706759b9a5c73b01959d05c60cf97",
+            "sha256:9b6371cc063547d67d3bf67b6bccf905e219a3ea6996fd0141a14770ddb2a328",
+            "sha256:b9a39fe74c15aff9be986fdde8bc2a1bbacceaa00ffa7dda1189083f68e1697a",
+            "sha256:e578596617ae086a9f8f21064f15c62afcb2320afd049b727b658d584eab74e5",
+            "sha256:e47f4a990458ad30982e6d6c98584453e24c2947d59ae3557b6ac6d20c2d3430",
+            "sha256:560cff8a92d8b12b183abd8484a186baed5c7ad2c07e9ac562c0e03ccc0bf480",
+            "sha256:57fac47c4861fc496baa99bbb55a74bc2b727ba11694cec416f8b8f609f3b9d4",
+            "sha256:90449628c9326b277ab29ce2019999537453052c9d7f1ec74d04c0c694a4b1d8",
+            "sha256:cb60cb8c50e2745ab2c6001293aaabd1ffc2a0651235303514ec4befad4476b5"
+          ]
+        },
+        "nas_ordered_layer_diff_ids_sha256": "d948a555bb7437f43e0496a893fbdc14689c5630e6c073948f42ffc41db51746",
+        "layer_count": 20,
+        "approved_archive_oci_manifest": "sha256:710d726e1f36570b67910b2df1c68cfba01ab42b753d035e0f6386edc90f8110",
+        "approved_scan_report_sha256": "41a5ab1d05ed0cc7bab11a60cec61dc8d4fafce8f23ea697e243cbbadc78cf03"
+      },
+      "web": {
+        "receipt_path": "/opt/benchshop-production/releases/imports/20261120T042801844864Z-web.json",
+        "receipt": {
+          "imported_at": "20261120T042801844864Z",
+          "service": "web",
+          "archive": "web-0039-nasr20261120b.tar.gz",
+          "archive_sha256": "90523aea07d31e5da28ce4beccdf87da0f4939f32359f899145c219067c9a0e3",
+          "archive_bytes": 256606029,
+          "image_ref": "benchshop-candidate:web-0039-nasr20261120b",
+          "source_image_id": "sha256:db3bcdfa0dd6384f401cf483e38193559bb5fb245d33856424c1c5174a04e8a4",
+          "image_id": "sha256:698244c1e5a4f29cc1d363ed08ad7c353b57c205a60f048e0a25a2df0d09a46e",
+          "operator": "benchshop-ops",
+          "layer_diff_ids": [
+            "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+            "sha256:8e99d0d5ac98b6f187d4829b75455eda450be324244b4af39239bc54ced984b7",
+            "sha256:33ea3d8ba714b8d2685df2ff1b17d16502dca547570f089fe7bd57cce68052b7",
+            "sha256:79143eefbb3dec28f146ecd11c7bfcb845447194a62c2da11238f94895c75144",
+            "sha256:4faadc94c8436387e259f78acb74db251c37893b22ba347d2f6bc922cfc6871d",
+            "sha256:9c6d62ce1209b02439c7856711cb512515b066847f30a4fa72bffa2d31d9e19e",
+            "sha256:e5ac1fcefe9b9af6b1004a10de28c38993a18308726a8234218c8b685c6628f1",
+            "sha256:b6ceaecf6b44db4086a8bed457f76f4a65ad36246c01a4854633d849c7b58009",
+            "sha256:4e829390e3fb0b6c1e1f9d7e3a60efe3b7a7b607fba8127014560e3ceec88d8a",
+            "sha256:d35a826bbac870fd9fc362d6e7bf153946e153bfb1352b5efe073c32508af09a",
+            "sha256:21c529c302b27d01b29588f5dc115bcc0f5932e9259d216a06ee879aba4a83da",
+            "sha256:4aae8c611308d0e39a5791511c569ef3579255bdcb45ba6637a0660ee2952ff3",
+            "sha256:cdffb987d594d7452f8c13974fe3e26f45b8d9d5768b95340ac78dd9de37c9e9",
+            "sha256:32146fea90d2871fa3fe9cc7bd5b7e5fa1904c0d8c4185cfa0717a543b1c1d15"
+          ]
+        },
+        "nas_ordered_layer_diff_ids_sha256": "2e1ecea448a3f30c0a3f7956caa353470d95f44e405a6ce55b09494bb4611b24",
+        "layer_count": 14,
+        "approved_archive_oci_manifest": "sha256:698244c1e5a4f29cc1d363ed08ad7c353b57c205a60f048e0a25a2df0d09a46e",
+        "approved_scan_report_sha256": "d149109e5a051796de0f43026a73879deb09731c493f69aa0cfcc10591092c72"
+      }
+    },
+    "rollback": {
+      "api": {
+        "receipt_path": "/opt/benchshop-production/releases/imports/20261120T042845196889Z-api.json",
+        "receipt": {
+          "imported_at": "20261120T042845196889Z",
+          "service": "api",
+          "archive": "api-0038-nasr20261120b.tar.gz",
+          "archive_sha256": "c48e2defb025d03239a706a1b91712dd6db442e988a39e106e5c49b169d4c3ec",
+          "archive_bytes": 188896151,
+          "image_ref": "benchshop-candidate:api-0038-nasr20261120b",
+          "source_image_id": "sha256:c486c744aa43ebaf8e060c6891352b15c23653bc10dfd3b383f543c141716ac3",
+          "image_id": "sha256:687674e683f5f7cc59c3fa1561f432760284bed7ef51e1e6ab9cfddac475934a",
+          "operator": "benchshop-ops",
+          "layer_diff_ids": [
+            "sha256:75c137aedfb2760f88629236cb7b797630aed0c3d91d626d1d1bb694878fc2ba",
+            "sha256:7bd6d027fc875b5a1381ea6ac95905162cfb2b132bb4929d840003cd1d78e1c0",
+            "sha256:a26f58fa1b9b9fd9d49e1da2afd314c5f866fdff7eabc6499991c01a3738707c",
+            "sha256:6cf2f486e746e9ff3bc52010eb7ed34ee4766eb83bc7105895da35537de7b582",
+            "sha256:812e94a46393441f4dabb6a13404e4b9e89306154c5afaf3f13e5cf527d2d297",
+            "sha256:7c95ce405142ea84ece0bd496524e7e655312f17f2d1c4097e9c013d22664084",
+            "sha256:584fe78fcd31006336ef799cd3271996dca67b5e5ffa5706fee7d51a41b34271",
+            "sha256:8d5ef5ca9be07fdc20c9f18b1f4d18fa5441f990e2d4123cac3f75d5e89eddd9",
+            "sha256:5302a0377ad093ba37cfb6cf94bf8aa6d245fcaf0e56fa3b596196b90747197b",
+            "sha256:ba73e819322d157e6723747c9e3d922f27f04956f87145392f1b0fc3b5e11321",
+            "sha256:d2f51a6b40d907a526e860665fde9d47193ed68be470fb764bc516374f77fb31",
+            "sha256:b21f00f77bdae7e03ac2ef7eedfeb2a62b73c8cc720e2302e539d08e8f65df30",
+            "sha256:8cc3bcb4956238807b3ce9c8fec53b0d8c423f4543735ccf8a11baa3ab4503b3",
+            "sha256:95f118765ae354d94dd96b6ced03c21d1eab94428ccadc9b64633bcc966a6d5c",
+            "sha256:7607bd6d032dbb35b2065bf874c29b5d0f91040814e213a6cb0a869f942ab73e",
+            "sha256:7a1ec7fcee940939fb20f13c9c55f6dd6e4fc6f1e0f6e087cfd8856f8e72baca",
+            "sha256:60055c43b514cb398d7e383ee1013bbcd4df3426f768562601cbeb0a161cf1e2",
+            "sha256:e5111a378fcd7365ffad880a3660b0706fdae0499eeb50aaebc1ee5935e1df91",
+            "sha256:b7a8b2138fab67ff12458aadba4226253970d9ad775774411b08be9801955271",
+            "sha256:6f60d719a37a7c981ce8f4b9781c83928eb417e03c5a2583495361025a7a14d7"
+          ]
+        },
+        "nas_ordered_layer_diff_ids_sha256": "c493c7b077ecf288f0033e5bbab774e66b941e3da896479cacdf9ab1efbc9731",
+        "layer_count": 20,
+        "approved_archive_oci_manifest": "sha256:687674e683f5f7cc59c3fa1561f432760284bed7ef51e1e6ab9cfddac475934a",
+        "approved_scan_report_sha256": "bad5acf8d0726ae223d2d46763b56a57690ce94a047c4881d4d62a664761072b"
+      },
+      "web": {
+        "receipt_path": "/opt/benchshop-production/releases/imports/20261120T042932392792Z-web.json",
+        "receipt": {
+          "imported_at": "20261120T042932392792Z",
+          "service": "web",
+          "archive": "web-0038-nasr20261120b.tar.gz",
+          "archive_sha256": "0fbdfc6eaebe4ded82c3e8a7009b231faa9945af3e94dfbb55b6e08748431206",
+          "archive_bytes": 256554650,
+          "image_ref": "benchshop-candidate:web-0038-nasr20261120b",
+          "source_image_id": "sha256:ecddebedb7e230aa2fbee5b9c0b853c4ca9a94a20e2590348fc226544e9416e8",
+          "image_id": "sha256:f38089b89d19c6762f5e34807ab1f108ddc2d990bf5e7d4b3c486f02ad20c924",
+          "operator": "benchshop-ops",
+          "layer_diff_ids": [
+            "sha256:75f1d9657d880da5f75298e8f40e9928bb6e260c50d26f97af196845307e3064",
+            "sha256:8e99d0d5ac98b6f187d4829b75455eda450be324244b4af39239bc54ced984b7",
+            "sha256:33ea3d8ba714b8d2685df2ff1b17d16502dca547570f089fe7bd57cce68052b7",
+            "sha256:79143eefbb3dec28f146ecd11c7bfcb845447194a62c2da11238f94895c75144",
+            "sha256:4faadc94c8436387e259f78acb74db251c37893b22ba347d2f6bc922cfc6871d",
+            "sha256:9c6d62ce1209b02439c7856711cb512515b066847f30a4fa72bffa2d31d9e19e",
+            "sha256:e5ac1fcefe9b9af6b1004a10de28c38993a18308726a8234218c8b685c6628f1",
+            "sha256:b6ceaecf6b44db4086a8bed457f76f4a65ad36246c01a4854633d849c7b58009",
+            "sha256:4e829390e3fb0b6c1e1f9d7e3a60efe3b7a7b607fba8127014560e3ceec88d8a",
+            "sha256:d35a826bbac870fd9fc362d6e7bf153946e153bfb1352b5efe073c32508af09a",
+            "sha256:46df2b7f816a38ad97bb108bd42e1a22dc7f23492fff65d91091bea124bdf843",
+            "sha256:09b8500cd81463cb2c18c03079950499b6ff2410f5456656d6fb9f056e980fe7",
+            "sha256:a62f76d59e854d1d04a8c263b6800dce1b2adf5273c856a90bf4c05587f4d15e",
+            "sha256:a7837fcda542e81f4b5d79268387345ef95cad32eea3061a865bd557486dcddd"
+          ]
+        },
+        "nas_ordered_layer_diff_ids_sha256": "4a29a47e1c659ddcf1daf24f2f4dd43cc743ffdfa61e40edcb97d51948946e98",
+        "layer_count": 14,
+        "approved_archive_oci_manifest": "sha256:f38089b89d19c6762f5e34807ab1f108ddc2d990bf5e7d4b3c486f02ad20c924",
+        "approved_scan_report_sha256": "530402345eee5ca21f1ba6a2f25f7670bea116e81687233da9e971bb73f76557"
+      }
+    }
+  },
+  "verification": {
+    "all_destination_archive_hashes_matched_approved_draft": true,
+    "importer_verified_source_configuration_and_ordered_layers_for_each_tag": true,
+    "all_receipt_layer_sequences_match_approved_nas_images": true,
+    "build_independent_host": false,
+    "tls_candidate_imported": false
+  }
+}

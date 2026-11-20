@@ -92,6 +92,7 @@ function renderCustomerSharePreview(preview) {
   const note = document.getElementById("customer-share-note");
   const groups = [
     ["device_config", customerShareText("cartDevices", "设备配置", "Device Configurations")],
+    ["standalone_kit", customerShareText("testKits", "测试套件", "Test Kits")],
     ["tool", customerShareText("serviceTools", "维修工具", "Service Tools")],
     ["accessory", customerShareText("accessories", "设备附件", "Accessories")]
   ];
@@ -102,6 +103,22 @@ function renderCustomerSharePreview(preview) {
     const items = preview.items.filter((item) => item.item_type === type);
     if (!items.length) return "";
     if (type === "device_config") return `<section class="customer-share-group customer-share-device-group"><div class="customer-share-devices">${items.map(renderCustomerShareDevice).join("")}</div></section>`;
+    if (type === 'standalone_kit') {
+      const kitGroups = new Map();
+      items.forEach(item => {
+        const snapshot = item.snapshot || {};
+        const key = JSON.stringify([snapshot.product_id, snapshot.category_id]);
+        if (!kitGroups.has(key)) kitGroups.set(key, []);
+        kitGroups.get(key).push(item);
+      });
+      return [...kitGroups.values()].map(entries => {
+        const snapshot = entries[0].snapshot || {};
+        const title = localStorage.getItem('boten-language') === 'en'
+          ? `For ${snapshot.product_model || ''} · ${snapshot.category_name || ''}`
+          : `适用于 ${snapshot.product_model || ''} 机型 · ${snapshot.category_name || ''}`;
+        return `<section class="cart-item customer-share-group"><h3>${escapeCustomerShare(title)}</h3><div class="customer-share-items">${entries.map(item => `<article class="customer-share-item${item.available ? '' : ' is-unavailable'}"><div class="customer-share-item-main">${customerShareCatalogIdentity(item.snapshot?.code, item.snapshot?.name, '--')}<span>× ${Number(item.quantity || 1)}</span></div><span class="customer-share-availability">${item.available ? customerShareText('shareAvailable', '可加入', 'Available') : customerShareText('shareUnavailable', '当前不可用', 'Unavailable')}</span></article>`).join('')}</div></section>`;
+      }).join('');
+    }
     return `<section class="cart-item cart-catalog-group-card customer-share-group"><h3>${escapeCustomerShare(title)}</h3><div class="customer-share-items customer-share-catalog-card">${items.map((item) => `
       <article class="customer-share-item${item.available ? "" : " is-unavailable"}">
         <div class="customer-share-item-main">${customerShareItemCode(item) ? `<small>${escapeCustomerShare(customerShareItemCode(item))}</small>` : ""}<strong>${escapeCustomerShare(customerShareItemTitle(item))}</strong><span>${customerShareText("quantity", "数量", "Quantity")} ${Number(item.quantity || 1)}</span></div>

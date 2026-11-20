@@ -1,0 +1,601 @@
+#!/usr/bin/env bash
+# Controlled BenchShop release wrapper.
+# Uses the reviewed compose.ecs.yml directly; never stacks the legacy override.
+set -euo pipefail
+
+PROJECT=benchshop-production
+ROOT=/opt/benchshop-production
+CANDIDATES="$ROOT/candidates"
+RELEASES="$ROOT/releases"
+PLANS="$RELEASES/plans"
+COMPOSE_ECS="$RELEASES/compose.ecs.yml"
+DATA_DIR="$ROOT/data"
+LOG=/var/log/benchshop-release.log
+# This reviewed variant pins the existing 0038 artifacts. Later releases require their own review.
+COMPOSE_0038_SHA=89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae
+API_0038_SOURCE=sha256:c987deaf946fde623392ca18d0fe5269704c250c687429f78acdd4d3368666dd
+WEB_0038_SOURCE=sha256:bc8884b74da74bdb3e0017d49bb8f55cb21112ba9900f2f5842a812753b20bee
+HANDOVER_0039_SHA=4f6554681c86a4cee8a2bea3843c4f87b808d3838e00a9a41ed36117f7951e4a
+
+usage() {
+  cat <<'EOF'
+benchshop-release <command>
+  plan <manifest.json> [--compose-template <protected path>]  validate candidate + write root-owned plan
+  list                       list plans
+  show <plan-id>             show a plan
+  verify <plan-id>           compare current image IDs/config with plan
+  apply <plan-id> --confirm  deploy api/web images from a plan
+  rollback <plan-id> --confirm  refuse image-only rollback; see the reviewed full-stack procedure
+  maintenance-stop --confirm  stop api/web for maintenance
+  maintenance-start --confirm start api/web after maintenance
+  handover status <plan-id>
+  handover check <plan-id> <stage>
+  handover record <plan-id> <stage> --confirm
+  help
+
+Manifest (under /opt/benchshop-production/candidates):
+  registry form:
+  {
+    "api_image": "repo@sha256:<64 hex>",
+    "web_image": "repo@sha256:<64 hex>",
+    "notes": "optional"
+  }
+  offline form (after benchshop-image-import):
+  {
+    "source": "offline",
+    "api_image": "benchshop-candidate:api-...",
+    "api_image_id": "sha256:<64 hex>",
+    "web_image": "benchshop-candidate:web-...",
+    "web_image_id": "sha256:<64 hex>",
+    "notes": "optional"
+  }
+
+Offline tags are mutable; the plan pins the expected image ID and apply/rollback
+refuse if the tag no longer resolves to that ID.
+
+Release uses /opt/benchshop-production/releases/compose.ecs.yml with
+BENCHSHOP_API_IMAGE / BENCHSHOP_WEB_IMAGE / BOTEN_DATA_DIR.
+The legacy docker-compose.override.yml is never used.
+0038 and 0039 apply stage the application stack under TLS maintenance. TLS
+cutover and full-stack restore use the approved maintenance procedure.
+EOF
+}
+
+log() { printf '%s user=%s cmd=%s\n' "$(date -Is)" "${SUDO_USER:-unknown}" "$*" >> "$LOG"; }
+is_plan_id() { [[ "$1" =~ ^[0-9]{8}T[0-9]{6}Z$ ]]; }
+require_confirm() { [ "${1:-}" = "--confirm" ] || { echo "refusing without --confirm" >&2; exit 2; }; }
+require_config() { [ -f "$COMPOSE_ECS" ] && [ ! -L "$COMPOSE_ECS" ] || { echo "missing compose: $COMPOSE_ECS" >&2; exit 3; }; }
+
+is_0038_plan() {
+  python3 - "$1" "$COMPOSE_0038_SHA" "$API_0038_SOURCE" "$WEB_0038_SOURCE" <<'PY'
+import json, sys
+path, compose, api, web = sys.argv[1:]
+with open(path, encoding='utf-8') as file:
+    plan = json.load(file)
+raise SystemExit(0 if (plan.get('compose_ecs_sha256') == compose or
+                       plan.get('api_source_image_id') == api or
+                       plan.get('web_source_image_id') == web) else 1)
+PY
+}
+
+require_0038_inputs() {
+  python3 - "$1" "$ROOT" "$COMPOSE_0038_SHA" "$API_0038_SOURCE" "$WEB_0038_SOURCE" <<'PY' || return 12
+import hashlib, json, os, stat, sys
+from pathlib import Path
+path, root, compose, api, web = sys.argv[1:]
+with open(path, encoding='utf-8') as file:
+    plan = json.load(file)
+if (plan.get('compose_ecs_sha256'), plan.get('api_source_image_id'), plan.get('web_source_image_id')) != (compose, api, web):
+    raise SystemExit('0038 requires the reviewed Compose and both frozen source IDs')
+root = Path(root)
+config = root / 'deploy' / 'ecs-web'
+expected = {
+    root / 'releases' / 'compose.ecs.yml': compose,
+    config / 'nginx.conf': '849f3634cd7b33cbf8dcc0527cff5bc7a9e9a95f30ded26e6f0e372ab3e61554',
+    config / 'site.conf': '00fa4f2b4c778003de4363abc5036796410cac969f5c2b3fb9ab2769204744a9',
+}
+for entry in (root, root / 'releases', root / 'deploy', config, *expected):
+    try:
+        info = entry.lstat()
+    except OSError as error:
+        raise SystemExit(f'0038 missing or inaccessible input: {entry}') from error
+    kind = stat.S_ISREG if entry in expected else stat.S_ISDIR
+    if not kind(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o022:
+        raise SystemExit(f'0038 input is not protected: {entry}')
+    if entry in expected and hashlib.sha256(entry.read_bytes()).hexdigest() != expected[entry]:
+        raise SystemExit(f'0038 config SHA-256 mismatch: {entry}')
+PY
+}
+
+response_code() {
+  local format=$1
+  shift
+  curl --silent --show-error --max-time 5 --noproxy '*' --output /dev/null --write-out "$format" "$@"
+}
+
+require_0038_maintenance() {
+  local route code
+  for route in / /api/v1/ready; do
+    code=$(response_code '%{http_code} %header{x-benchshop-maintenance}' --resolve benchshop.boten-diesel.com:8443:127.0.0.1 "https://benchshop.boten-diesel.com:8443$route") || return 12
+    if [[ "$code" != '503 ecs-0038' ]]; then
+      echo "0038 requires the verified TLS maintenance response on $route" >&2
+      return 12
+    fi
+  done
+}
+
+probe_0038_stack() {
+  local route code
+  for route in / /api/v1/ready; do
+    code=$(response_code '%{http_code}' "http://127.0.0.1:8081$route") || return 1
+    [[ "$code" == '200' ]] || return 1
+  done
+}
+
+resolve_manifest() {
+  local file=$1 real
+  case "$file" in
+    /*) echo "absolute paths are not allowed" >&2; exit 2 ;;
+  esac
+  real=$(readlink -f "$CANDIDATES/$file") || { echo "invalid manifest path" >&2; exit 2; }
+  case "$real" in
+    "$CANDIDATES"/*) ;;
+    *) echo "manifest outside candidates: $real" >&2; exit 2 ;;
+  esac
+  [ -f "$real" ] && [ ! -L "$real" ] || { echo "manifest must be a regular non-symlink file" >&2; exit 2; }
+  [ "$(stat -c %s "$real")" -le 65536 ] || { echo "manifest exceeds 64KiB" >&2; exit 2; }
+  echo "$real"
+}
+
+cmd_plan() {
+  local manifest=${1:?manifest required}
+  local compose_template=$COMPOSE_ECS
+  local real sha
+  if [ "${2:-}" = "--compose-template" ]; then
+    [ "$#" -eq 3 ] || { echo "usage: plan <manifest> [--compose-template <protected path>]" >&2; exit 2; }
+    compose_template=$3
+  elif [ "$#" -ne 1 ]; then
+    echo "usage: plan <manifest> [--compose-template <protected path>]" >&2; exit 2
+  fi
+  real=$(resolve_manifest "$manifest")
+  require_config
+  sha=$(sha256sum "$real" | awk '{print $1}')
+  python3 - "$real" "$sha" "${SUDO_USER:-unknown}" "$compose_template" "$COMPOSE_ECS" <<'PY'
+import datetime, glob, hashlib, json, os, re, subprocess, sys
+manifest, sha, operator, compose_ecs, active_compose = sys.argv[1:6]
+ROOT = '/opt/benchshop-production'
+def die(msg):
+    print(msg, file=sys.stderr)
+    raise SystemExit(1)
+def protected_compose(path, template):
+    if os.path.islink(path):
+        die('compose path must not be a symlink')
+    path = os.path.realpath(path)
+    base = '/opt/benchshop-production/releases/templates/' if template else '/opt/benchshop-production/releases/'
+    if not path.startswith(base):
+        die('compose path outside the protected release area')
+    probe = path
+    while probe not in ('/', '/opt'):
+        st = os.stat(probe)
+        if st.st_uid != 0 or st.st_mode & 0o022:
+            die('compose path is not root-owned and non-writable: ' + probe)
+        probe = os.path.dirname(probe)
+    return path
+def sha_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+def image_id(ref):
+    return subprocess.check_output(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref]).decode().strip()
+def inspect(fmt, container):
+    return subprocess.check_output(['docker', 'inspect', '--format', fmt, container]).decode().strip()
+try:
+    data = json.load(open(manifest, encoding='utf-8'))
+except Exception as e:
+    die('invalid manifest json: ' + str(e))
+if not isinstance(data, dict):
+    die('manifest must be a JSON object')
+if active_compose != ROOT + '/releases/compose.ecs.yml':
+    die('active compose path mismatch')
+compose_ecs = protected_compose(compose_ecs, compose_ecs != active_compose)
+active_compose = protected_compose(active_compose, False)
+api = data.get('api_image')
+web = data.get('web_image')
+source = data.get('source', 'registry')
+digest_pat = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*@sha256:[a-f0-9]{64}\Z')
+ref_pat = re.compile(r'[A-Za-z0-9][A-Za-z0-9._/-]*:[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}\Z')
+id_pat = re.compile(r'sha256:[a-f0-9]{64}\Z')
+if source not in ('registry', 'offline'):
+    die('source must be registry or offline')
+declared = {}
+sources = {}
+if source == 'registry':
+    for key, value in (('api_image', api), ('web_image', web)):
+        if not isinstance(value, str) or not digest_pat.fullmatch(value):
+            die(f'{key} must be an immutable repo@sha256 digest')
+else:
+    declared = {'api': data.get('api_image_id'), 'web': data.get('web_image_id')}
+    sources = {'api': data.get('api_source_image_id'), 'web': data.get('web_source_image_id')}
+    for key, value in (('api_image', api), ('web_image', web)):
+        if not isinstance(value, str) or '@' in value or not ref_pat.fullmatch(value):
+            die(f'{key} must be a local repo:tag for offline manifests')
+    for key, value in declared.items():
+        if not isinstance(value, str) or not id_pat.fullmatch(value):
+            die(f'{key}_image_id must be sha256:<64 hex>')
+    for key, value in sources.items():
+        if not isinstance(value, str) or not id_pat.fullmatch(value):
+            die(f'{key}_source_image_id must be sha256:<64 hex>')
+for key, image in (('api', api), ('web', web)):
+    p = subprocess.run(['docker', 'image', 'inspect', image], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if p.returncode != 0:
+        die('image not present locally: ' + image)
+ids = declared if source == 'offline' else {'api': image_id(api), 'web': image_id(web)}
+if source == 'offline':
+    for key, image in (('api', api), ('web', web)):
+        if ids[key] != image_id(image):
+            die(f'{key} image tag no longer resolves to the declared image ID')
+    receipts = []
+    for path in glob.glob(ROOT + '/releases/imports/*.json'):
+        try:
+            with open(path, encoding='utf-8') as f:
+                receipts.append(json.load(f))
+        except Exception:
+            continue
+    for key in ('api', 'web'):
+        if not any(r.get('image_id') == ids[key] and r.get('source_image_id') == sources[key] for r in receipts):
+            die(f'no import receipt matching {key} runtime/source image IDs')
+    vf = data.get('verification_file')
+    vsha = data.get('verification_sha256')
+    if vf is not None or vsha is not None:
+        if not isinstance(vf, str) or not isinstance(vsha, str) or not re.fullmatch(r'[a-f0-9]{64}', vsha):
+            die('verification_file and verification_sha256 must be provided together')
+        base = os.path.realpath(ROOT + '/releases/verification') + '/'
+        real = os.path.realpath(base + vf)
+        if not real.startswith(base) or not os.path.isfile(real) or os.path.islink(real):
+            die('verification file is missing or outside releases/verification')
+        if sha_file(real) != vsha:
+            die('verification file hash mismatch')
+env = os.environ.copy()
+env['BENCHSHOP_API_IMAGE'] = api
+env['BENCHSHOP_WEB_IMAGE'] = web
+env['BOTEN_DATA_DIR'] = ROOT + '/data'
+p = subprocess.run(['docker', 'compose', '--project-directory', ROOT, '-p', 'benchshop-production', '-f', compose_ecs, 'config', '--quiet'], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+if p.returncode != 0:
+    die('compose config invalid: ' + p.stderr.decode('utf-8', 'replace')[:300])
+plan_id = datetime.datetime.now(datetime.timezone.utc).strftime('%Y%m%dT%H%M%SZ')
+plan = {
+    'id': plan_id,
+    'created_at': datetime.datetime.now(datetime.timezone.utc).isoformat().replace('+00:00', 'Z'),
+    'operator': operator,
+    'manifest_name': os.path.basename(manifest),
+    'manifest_sha256': sha,
+    'compose_ecs_path': compose_ecs,
+    'compose_ecs_sha256': sha_file(compose_ecs),
+    'previous_compose_ecs_path': active_compose,
+    'previous_compose_ecs_sha256': sha_file(active_compose),
+    'image_source': source,
+    'api_source_image_id': sources.get('api', ''),
+    'web_source_image_id': sources.get('web', ''),
+    'verification_file': data.get('verification_file', ''),
+    'verification_sha256': data.get('verification_sha256', ''),
+    'api_image': api,
+    'web_image': web,
+    'api_image_id': image_id(api),
+    'web_image_id': image_id(web),
+    'previous_api_image': inspect('{{.Config.Image}}', 'benchshop-production-api-1'),
+    'previous_web_image': inspect('{{.Config.Image}}', 'benchshop-production-web-1'),
+    'previous_api_id': inspect('{{.Image}}', 'benchshop-production-api-1'),
+    'previous_web_id': inspect('{{.Image}}', 'benchshop-production-web-1'),
+    'data_dir': ROOT + '/data',
+    'health_url': 'https://benchshop.boten-diesel.com/api/v1/ready',
+    'notes': data.get('notes', ''),
+}
+os.makedirs('/opt/benchshop-production/releases/plans', mode=0o700, exist_ok=True)
+out = '/opt/benchshop-production/releases/plans/' + plan_id + '.json'
+with open(out, 'x', encoding='utf-8') as f:
+    json.dump(plan, f, ensure_ascii=False, indent=2)
+    f.flush()
+    os.fsync(f.fileno())
+os.chmod(out, 0o600)
+print(json.dumps(plan, ensure_ascii=False, indent=2))
+PY
+}
+
+cmd_list() {
+  [ -d "$PLANS" ] || { echo "no plans"; return 0; }
+  python3 - <<'PY'
+import glob, json
+for p in sorted(glob.glob('/opt/benchshop-production/releases/plans/*.json')):
+    try:
+        d = json.load(open(p, encoding='utf-8'))
+    except Exception:
+        continue
+    print(f"{d.get('id')}  {d.get('created_at')}  api={d.get('api_image')}  web={d.get('web_image')}  ids={d.get('api_image_id','?')}/{d.get('web_image_id','?')}")
+PY
+}
+
+cmd_show() {
+  local id=${1:?plan id required}
+  is_plan_id "$id" || { echo "invalid plan id" >&2; exit 2; }
+  local f="$PLANS/$id.json"
+  [ -f "$f" ] && [ ! -L "$f" ] || { echo "plan not found" >&2; exit 3; }
+  cat "$f"
+}
+
+cmd_verify() {
+  local id=${1:?plan id required}
+  is_plan_id "$id" || { echo "invalid plan id" >&2; exit 2; }
+  local f="$PLANS/$id.json"
+  [ -f "$f" ] && [ ! -L "$f" ] || { echo "plan not found" >&2; exit 3; }
+  python3 - "$f" "$COMPOSE_ECS" <<'PY'
+import hashlib, json, os, subprocess, sys
+plan = json.load(open(sys.argv[1], encoding='utf-8'))
+compose = sys.argv[2]
+def sha_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+def cid(container):
+    return subprocess.check_output(['docker', 'inspect', '--format', '{{.Image}}', container]).decode().strip()
+cur_api = cid('benchshop-production-api-1')
+cur_web = cid('benchshop-production-web-1')
+evidence = True
+if plan.get('image_source') == 'offline':
+    evidence = bool(plan.get('verification_sha256') and plan.get('api_source_image_id') and plan.get('web_source_image_id'))
+print(f"source_evidence={evidence}")
+try:
+    compose = plan.get('compose_ecs_path', compose)
+    if not isinstance(compose, str) or not compose.startswith('/opt/benchshop-production/releases/') or os.path.islink(compose):
+        raise ValueError('invalid compose path')
+    compose_match = sha_file(compose) == plan.get('compose_ecs_sha256')
+except Exception:
+    compose_match = False
+print(f"compose_match={compose_match}")
+print(f"current_api_id={cur_api} previous_match={cur_api == plan.get('previous_api_id')} candidate_match={cur_api == plan.get('api_image_id')}")
+print(f"current_web_id={cur_web} previous_match={cur_web == plan.get('previous_web_id')} candidate_match={cur_web == plan.get('web_image_id')}")
+PY
+}
+
+lock_application() {
+  exec {application_lock_fd}>"$RELEASES/application-apply.lock"
+  flock -n "$application_lock_fd" || { echo 'A BenchShop application operation is already running' >&2; return 12; }
+}
+
+apply_0039() {
+  local id=$1 plan=$2
+  local helper=/usr/local/lib/benchshop/release_handover.py
+  local BENCHSHOP_API_IMAGE BENCHSHOP_WEB_IMAGE BOTEN_DATA_DIR
+  if [[ ! -f "$helper" || -L "$helper" ]] ||
+     ! printf '%s  %s\n' "$HANDOVER_0039_SHA" "$helper" | sha256sum --status -c -; then
+    echo '0039 handover helper is missing or differs from the reviewed helper' >&2
+    return 12
+  fi
+  python3 "$helper" managed "$id" apply-gate
+  [[ $(docker inspect --format '{{.State.Running}}' benchshop-production-api-1) == false &&
+     $(docker inspect --format '{{.State.Running}}' benchshop-production-web-1) == false ]] || {
+    echo '0039 requires both previous containers to remain stopped' >&2
+    return 12
+  }
+  BENCHSHOP_API_IMAGE=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["api_image_id"])' "$plan")
+  BOTEN_DATA_DIR=$DATA_DIR
+  BENCHSHOP_WEB_IMAGE=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["web_image_id"])' "$plan")
+  export BENCHSHOP_API_IMAGE BENCHSHOP_WEB_IMAGE BOTEN_DATA_DIR
+  local compose_plan
+  compose_plan=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("compose_ecs_path") or sys.argv[2])' "$plan" "$COMPOSE_ECS")
+  if [[ "$compose_plan" != "$COMPOSE_ECS" && "$compose_plan" != "$ROOT"/releases/templates/* ]]; then
+    echo '0039 plan compose path is not protected' >&2
+    return 12
+  fi
+  local -a compose=(docker compose --project-directory "$ROOT" -p "$PROJECT" -f "$compose_plan")
+  if ! "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api ||
+     ! /usr/local/bin/benchshop-ctl db-info | grep -Fxq 'alembic_revision: 20261118_0039'; then
+    echo '0039 API failed readiness or revision checks; keep maintenance and use the approved full-stack procedure' >&2
+    return 9
+  fi
+  if ! "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 web ||
+     ! python3 "$helper" managed "$id" check stack_ready; then
+    echo '0039 stack readiness failed; keep maintenance and use the approved full-stack procedure' >&2
+    return 9
+  fi
+  log "apply plan=$id stack_ready"
+  echo "0039 stack ready: $id; record stack_ready, then perform the approved private HTTPS verification"
+}
+
+cmd_apply() {
+  local id=${1:?plan id required}
+  require_confirm "${2:-}"
+  is_plan_id "$id" || { echo "invalid plan id" >&2; exit 2; }
+  local f="$PLANS/$id.json"
+  [ -f "$f" ] && [ ! -L "$f" ] || { echo "plan not found" >&2; exit 3; }
+  require_config
+  lock_application
+  python3 - "$f" "$COMPOSE_ECS" <<'PY'
+import hashlib, json, os, subprocess, sys
+plan = json.load(open(sys.argv[1], encoding='utf-8'))
+compose = sys.argv[2]
+def sha_file(path):
+    h = hashlib.sha256()
+    with open(path, 'rb') as f:
+        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+            h.update(chunk)
+    return h.hexdigest()
+plan_compose = plan.get('compose_ecs_path')
+if plan_compose and plan_compose != compose:
+    if not isinstance(plan_compose, str) or not plan_compose.startswith('/opt/benchshop-production/releases/templates/') or os.path.islink(plan_compose):
+        print('template compose path is not protected', file=sys.stderr)
+        raise SystemExit(4)
+    compose = plan_compose
+previous_compose = plan.get('previous_compose_ecs_path')
+previous_sha = plan.get('previous_compose_ecs_sha256')
+if compose != sys.argv[2] and not (previous_compose and previous_sha):
+    print('template plan requires a previous Compose path and digest', file=sys.stderr)
+    raise SystemExit(4)
+if previous_compose and previous_compose != sys.argv[2]:
+    print('previous compose baseline path mismatch', file=sys.stderr)
+    raise SystemExit(4)
+if previous_sha and sha_file(sys.argv[2]) != previous_sha:
+    print('previous compose baseline digest mismatch', file=sys.stderr)
+    raise SystemExit(4)
+if plan.get('image_source') == 'offline' and not (plan.get('verification_sha256') and plan.get('api_source_image_id') and plan.get('web_source_image_id')):
+    print('offline plan lacks source/verification evidence; re-plan with a verified manifest', file=sys.stderr)
+    raise SystemExit(10)
+if sha_file(compose) != plan.get('compose_ecs_sha256'):
+    print('compose.ecs.yml changed since plan; re-plan', file=sys.stderr)
+    raise SystemExit(4)
+def iid(ref):
+    return subprocess.check_output(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref]).decode().strip()
+def safe_iid(ref):
+    p = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], capture_output=True)
+    return p.stdout.decode().strip() if p.returncode == 0 else None
+def cid(container):
+    return subprocess.check_output(['docker', 'inspect', '--format', '{{.Image}}', container]).decode().strip()
+if cid('benchshop-production-api-1') != plan['previous_api_id'] or cid('benchshop-production-web-1') != plan['previous_web_id']:
+    print('running image identity changed since plan; re-plan', file=sys.stderr)
+    raise SystemExit(5)
+if safe_iid(plan['previous_api_image']) != plan['previous_api_id'] or safe_iid(plan['previous_web_image']) != plan['previous_web_id']:
+    print('previous image reference drifted; rollback would be unsafe, re-plan', file=sys.stderr)
+    raise SystemExit(7)
+if iid(plan['api_image']) != plan['api_image_id'] or iid(plan['web_image']) != plan['web_image_id']:
+    print('candidate image identity changed; re-verify', file=sys.stderr)
+    raise SystemExit(6)
+PY
+  if ! is_0038_plan "$f"; then
+    apply_0039 "$id" "$f"
+    return
+  fi
+  local api_running web_running rollout_0038=0
+  local -a up_flags=(--no-deps)
+  api_running=$(docker inspect --format '{{.State.Running}}' benchshop-production-api-1 2>/dev/null || echo missing)
+  web_running=$(docker inspect --format '{{.State.Running}}' benchshop-production-web-1 2>/dev/null || echo missing)
+  if is_0038_plan "$f"; then
+    rollout_0038=1
+    require_0038_inputs "$f"
+    if [[ "$api_running" != 'false' || "$web_running" != 'false' ]]; then
+      echo '0038 requires the previous API and Web containers to be stopped' >&2
+      return 12
+    fi
+    require_0038_maintenance
+    up_flags=(--wait --wait-timeout 180)
+  fi
+  if [ "$api_running" = "false" ] && [ "$web_running" = "false" ]; then
+    /usr/local/bin/benchshop-ctl images >/dev/null
+    /usr/local/bin/benchshop-ctl db-info >/dev/null
+    /usr/local/bin/benchshop-ctl volumes >/dev/null
+    /usr/local/bin/benchshop-ctl resources >/dev/null
+    /usr/local/bin/benchshop-ctl disk >/dev/null
+    /usr/local/bin/benchshop-ctl config-check >/dev/null
+    log "apply plan=$id maintenance-preflight health-skipped"
+  else
+    /usr/local/bin/benchshop-ctl preflight >/dev/null
+    log "apply plan=$id preflight"
+  fi
+  BENCHSHOP_API_IMAGE="$(python3 -c "import json;print(json.load(open('$f'))['api_image'])")" \
+  BENCHSHOP_WEB_IMAGE="$(python3 -c "import json;print(json.load(open('$f'))['web_image'])")" \
+  BOTEN_DATA_DIR="$DATA_DIR" \
+  docker compose --project-directory "$ROOT" -p "$PROJECT" -f "$COMPOSE_ECS" up -d "${up_flags[@]}" api web
+  if (( ! rollout_0038 )); then sleep 5; fi
+  python3 - "$f" <<'PY'
+import json, subprocess, sys
+plan = json.load(open(sys.argv[1], encoding='utf-8'))
+def cid(container):
+    return subprocess.check_output(['docker', 'inspect', '--format', '{{.Image}}', container]).decode().strip()
+if cid('benchshop-production-api-1') != plan['api_image_id'] or cid('benchshop-production-web-1') != plan['web_image_id']:
+    print('post-apply image identity mismatch', file=sys.stderr)
+    raise SystemExit(8)
+PY
+  local dir="$RELEASES/$id" healthy=0 ready_status=success
+  mkdir -p "$dir"
+  chmod 700 "$dir"
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+    if (( rollout_0038 )); then
+      if probe_0038_stack >/dev/null 2>&1; then
+        if require_0038_maintenance; then healthy=1; ready_status=stack_ready; fi
+        break
+      fi
+    elif /usr/local/bin/benchshop-ctl health >/dev/null 2>&1; then
+      healthy=1; break
+    fi
+    sleep 5
+  done
+  if [ "$healthy" -eq 1 ]; then
+    printf '{"plan":"%s","status":"%s","at":"%s"}\n' "$id" "$ready_status" "$(date -Is)" > "$dir/result.json"
+    chmod 600 "$dir/result.json"
+    if (( rollout_0038 )); then
+      echo "0038 stack ready: $id; keep maintenance and follow the approved TLS cutover procedure"
+    else
+      echo "release applied: $id"
+    fi
+  else
+    printf '{"plan":"%s","status":"health_failed","at":"%s"}\n' "$id" "$(date -Is)" > "$dir/result.json"
+    chmod 600 "$dir/result.json"
+    echo "health check failed; rollback is NOT automatic" >&2
+    if (( rollout_0038 )); then
+      echo '0038: keep maintenance and follow the approved full-stack restore procedure' >&2
+    else
+      echo "review and run: benchshop-release rollback $id --confirm" >&2
+    fi
+    exit 9
+  fi
+}
+
+cmd_rollback() {
+  local id=${1:?plan id required}
+  require_confirm "${2:-}"
+  is_plan_id "$id" || { echo "invalid plan id" >&2; exit 2; }
+  local f="$PLANS/$id.json"
+  [ -f "$f" ] && [ ! -L "$f" ] || { echo "plan not found" >&2; exit 3; }
+  require_config
+  echo 'BenchShop migration releases require the approved full-stack restore of Compose, data and TLS origin' >&2
+  return 12
+}
+
+cmd_maintenance_stop() {
+  require_confirm "${1:-}"
+  lock_application
+  docker stop benchshop-production-api-1 benchshop-production-web-1
+  log "maintenance-stop"
+  echo "maintenance stop: api/web stopped; TLS container unchanged"
+}
+
+cmd_maintenance_start() {
+  require_confirm "${1:-}"
+  lock_application
+  docker start benchshop-production-api-1 benchshop-production-web-1
+  log "maintenance-start"
+  /usr/local/bin/benchshop-ctl health >/dev/null && echo "maintenance start: api/web started; health OK" || { echo "maintenance start: health FAILED" >&2; exit 9; }
+}
+
+cmd_handover() {
+  local operation=${1:?handover operation required} id=${2:?plan id required}
+  shift 2
+  is_plan_id "$id" || { echo "invalid plan id" >&2; exit 2; }
+  case "$operation" in
+    status) [ "$#" -eq 0 ] || return 2 ;;
+    check) [ "$#" -eq 1 ] || return 2 ;;
+    record) [ "$#" -eq 2 ] && [ "$2" = "--confirm" ] || return 2
+            if [ "$1" = backup ]; then lock_application; fi ;;
+    *) return 2 ;;
+  esac
+  log "handover $operation plan=$id"
+  python3 /usr/local/lib/benchshop/release_handover.py managed "$id" "$operation" "$@"
+}
+
+cmd=${1:-help}
+shift || true
+case "$cmd" in
+  plan) cmd_plan "$@" ;;
+  list) cmd_list ;;
+  show) cmd_show "$@" ;;
+  verify) cmd_verify "$@" ;;
+  apply) cmd_apply "$@" ;;
+  rollback) cmd_rollback "$@" ;;
+  maintenance-stop) cmd_maintenance_stop "$@" ;;
+  maintenance-start) cmd_maintenance_start "$@" ;;
+  handover) cmd_handover "$@" ;;
+  help|-h|--help) usage ;;
+  *) echo "unsupported command: $cmd" >&2; usage >&2; exit 2 ;;
+esac

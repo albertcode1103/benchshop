@@ -10,8 +10,11 @@ from pathlib import Path
 
 
 TEST_DIRECTORY = tempfile.TemporaryDirectory(prefix="boten-tests-")
-TEST_DATABASE = Path(TEST_DIRECTORY.name) / "boten-test.db"
-TEST_UPLOADS = Path(TEST_DIRECTORY.name) / "uploads"
+# Reuse pytest's isolated root. Standalone unittest still overrides developer
+# database/upload settings rather than inheriting them from the shell.
+TEST_DATA_ROOT = Path(os.environ.get("BOTEN_TEST_DATA_ROOT", TEST_DIRECTORY.name))
+TEST_DATABASE = TEST_DATA_ROOT / "test.db"
+TEST_UPLOADS = TEST_DATA_ROOT / "uploads"
 os.environ["BOTEN_DATABASE_PATH"] = str(TEST_DATABASE)
 os.environ["BOTEN_UPLOAD_DIR"] = str(TEST_UPLOADS)
 
@@ -44,6 +47,15 @@ from backend.database import get_connection
 from backend.database_maintenance import create_backup, restore_backup, verify_database
 from backend.media_routes import image_extension, store_image
 from backend.media_maintenance import cleanup_orphan_uploads, remove_unreferenced_media
+
+
+def inquiry_contact(user):
+    return {
+        "phone_country": user["phone_country"] or "CN",
+        "display_name": user["display_name"],
+        "phone": user["phone"] or "15900000000",
+        "email": user["email"] or "",
+    }
 
 
 class CatalogIdentityTests(unittest.TestCase):
@@ -669,6 +681,8 @@ class BackendWorkflowTests(unittest.TestCase):
             self.assertEqual(201, share.status_code, share.text)
             self.assertEqual(2, share.json()["item_count"])
             code = share.json()["code"]
+            with get_connection() as db:
+                db.execute("UPDATE config_shares SET note=? WHERE code=?", ("旧版分享备注", code))
 
             staff = create_user("bundle-sales@example.com", None, "password123", role="sales", display_name="Bundle Sales")
             staff_headers = {"Authorization": "Bearer {}".format(create_session(staff)["token"])}
@@ -688,6 +702,7 @@ class BackendWorkflowTests(unittest.TestCase):
             filtered = client.get("/api/v1/staff/shares?query={}&status=active&page=1&page_size=5".format(code), headers=staff_headers)
             self.assertEqual(200, filtered.status_code, filtered.text)
             self.assertEqual(1, filtered.json()["total"])
+            self.assertEqual("旧版分享备注", filtered.json()["items"][0]["note"])
             self.assertEqual(2, filtered.json()["items"][0]["item_count"])
             self.assertEqual(2, filtered.json()["items"][0]["device_count"])
             self.assertEqual(0, filtered.json()["items"][0]["tool_quantity"])
@@ -1389,31 +1404,38 @@ class BackendWorkflowTests(unittest.TestCase):
 
                 direct_pdf = client.post(
                     "/api/v1/cart/export/pdf", headers=customer_headers,
-                    json={"items": refs, "lang": "en"},
+                    json={"items": refs, "lang": "en", "note": "  Review for the workshop  "},
                 )
                 self.assertEqual(200, direct_pdf.status_code, direct_pdf.text)
                 self.assertEqual("application/pdf", direct_pdf.headers["content-type"])
                 self.assertGreater(len(direct_pdf.content), 100)
                 from pypdf import PdfReader
                 customer_pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(direct_pdf.content)).pages)
+                self.assertIn("Review for the workshop", customer_pdf_text)
                 self.assertNotIn("Reference Price", customer_pdf_text)
                 self.assertNotIn("Device Base Price", customer_pdf_text)
 
                 accessory_only_pdf = client.post(
                     "/api/v1/cart/export/pdf", headers=customer_headers,
-                    json={"items": [{"item_type": "accessory", "id": saved_ids[1]}], "lang": "zh"},
+                    json={"items": [{"item_type": "accessory", "id": saved_ids[1]}], "lang": "zh", "note": "采购核对用"},
                 )
                 self.assertEqual(200, accessory_only_pdf.status_code, accessory_only_pdf.text)
                 self.assertGreater(len(accessory_only_pdf.content), 100)
+                accessory_pdf_text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(accessory_only_pdf.content)).pages)
+                self.assertIn("采购核对用", accessory_pdf_text)
 
                 catalog_only = client.post(
                     "/api/v1/cart/share", headers=customer_headers,
-                    json={"items": [{"item_type": "tool", "id": saved_ids[0]}], "lang": "en"},
+                    json={"items": [{"item_type": "tool", "id": saved_ids[0]}], "lang": "en", "note": "工具分享备注"},
                 )
                 self.assertEqual(201, catalog_only.status_code, catalog_only.text)
                 self.assertIsNone(catalog_only.json()["config_id"])
                 self.assertEqual(1, catalog_only.json()["item_count"])
                 catalog_only_code = catalog_only.json()["code"]
+                staff_share_list = client.get("/api/v1/staff/shares", params={"query": catalog_only_code}, headers=staff_headers)
+                self.assertEqual(200, staff_share_list.status_code, staff_share_list.text)
+                catalog_record = next(item for item in staff_share_list.json()["items"] if item["code"] == catalog_only_code)
+                self.assertEqual("工具分享备注", catalog_record["note"])
                 catalog_preview = client.get(
                     "/api/v1/staff/shares/{}/preview?lang=en".format(catalog_only_code),
                     headers=staff_headers,
@@ -1425,6 +1447,8 @@ class BackendWorkflowTests(unittest.TestCase):
                     "/api/v1/quotes", headers=staff_headers,
                     json={
                         "source_share_id": catalog_only.json()["id"],
+                        "source_type": "share",
+                        "source_document_id": catalog_only.json()["id"],
                         "title": "Tools Only Quotation",
                         "language": "en",
                         "items": [{"kind": "tool", "code": "MIX-TOOL-001", "name": "Mixed Test Tool", "quantity": 2, "price": 18}],
@@ -1433,6 +1457,11 @@ class BackendWorkflowTests(unittest.TestCase):
                 )
                 self.assertEqual(201, catalog_quote.status_code, catalog_quote.text)
                 catalog_quote_id = catalog_quote.json()["id"]
+                admin_share_list = client.get("/api/v1/staff/shares", params={"query": catalog_only_code}, headers=admin_headers)
+                self.assertEqual(200, admin_share_list.status_code, admin_share_list.text)
+                admin_record = next(item for item in admin_share_list.json()["items"] if item["code"] == catalog_only_code)
+                self.assertEqual(1, admin_record["draft_quote_count"])
+                self.assertEqual("工具分享备注", admin_record["note"])
 
                 accessory_only = client.post(
                     "/api/v1/cart/share", headers=customer_headers,
@@ -1570,7 +1599,7 @@ class BackendWorkflowTests(unittest.TestCase):
                 self.assertEqual(2, len(adjusted_tool.json()["source_trace"]))
                 lineage_inquiry = client.post(
                     "/api/v1/customer/inquiries/cart", headers=other_headers,
-                    json={"lang": "zh", "message": "Two shares and one manual device", "idempotency_key": "mixed-cart-lineage-inquiry"},
+                    json={"contact": inquiry_contact(other), "lang": "zh", "message": "Two shares and one manual device", "idempotency_key": "mixed-cart-lineage-inquiry"},
                 )
                 self.assertEqual(201, lineage_inquiry.status_code, lineage_inquiry.text)
                 lineage_payload = lineage_inquiry.json()
@@ -1720,6 +1749,7 @@ class BackendWorkflowTests(unittest.TestCase):
                 current = client.post(
                     "/api/v1/customer/inquiries/current-configuration", headers=headers,
                     json={
+                        "contact": inquiry_contact(customer),
                         "product_id": product["id"], "color": product["colors"][0]["code"],
                         "selections": {}, "lang": "zh", "message": "请联系我", "idempotency_key": "current-inquiry-0001",
                     },
@@ -1733,6 +1763,7 @@ class BackendWorkflowTests(unittest.TestCase):
                 replay = client.post(
                     "/api/v1/customer/inquiries/current-configuration", headers=headers,
                     json={
+                        "contact": inquiry_contact(customer),
                         "product_id": product["id"], "color": product["colors"][0]["code"],
                         "selections": {}, "lang": "zh", "message": "请联系我", "idempotency_key": "current-inquiry-0001",
                     },
@@ -1743,14 +1774,14 @@ class BackendWorkflowTests(unittest.TestCase):
 
                 missing_product = client.post(
                     "/api/v1/customer/inquiries/current-configuration", headers=headers,
-                    json={"product_id": "removed-product", "color": "unknown", "selections": {}, "lang": "en", "message": "", "idempotency_key": "current-inquiry-missing-product"},
+                    json={"contact": inquiry_contact(customer), "product_id": "removed-product", "color": "unknown", "selections": {}, "lang": "en", "message": "", "idempotency_key": "current-inquiry-missing-product"},
                 )
                 self.assertEqual(404, missing_product.status_code, missing_product.text)
                 self.assertEqual("INQUIRY_PRODUCT_NOT_FOUND", missing_product.json()["error"]["code"])
 
                 unavailable_color = client.post(
                     "/api/v1/customer/inquiries/current-configuration", headers=headers,
-                    json={"product_id": product["id"], "color": "removed-color", "selections": {}, "lang": "en", "message": "", "idempotency_key": "current-inquiry-missing-color"},
+                    json={"contact": inquiry_contact(customer), "product_id": product["id"], "color": "removed-color", "selections": {}, "lang": "en", "message": "", "idempotency_key": "current-inquiry-missing-color"},
                 )
                 self.assertEqual(409, unavailable_color.status_code, unavailable_color.text)
                 self.assertEqual("INQUIRY_COLOR_UNAVAILABLE", unavailable_color.json()["error"]["code"])
@@ -1761,7 +1792,7 @@ class BackendWorkflowTests(unittest.TestCase):
                     option_category = ("voltage" if base_group["type"] == "power" else base_group["type"]) if base_group else product["categories"][0]["id"]
                 unavailable_option = client.post(
                     "/api/v1/customer/inquiries/current-configuration", headers=headers,
-                    json={"product_id": product["id"], "color": product["colors"][0]["code"], "selections": {option_category: "removed-option"}, "lang": "zh", "message": "", "idempotency_key": "current-inquiry-missing-option"},
+                    json={"contact": inquiry_contact(customer), "product_id": product["id"], "color": product["colors"][0]["code"], "selections": {option_category: "removed-option"}, "lang": "zh", "message": "", "idempotency_key": "current-inquiry-missing-option"},
                 )
                 self.assertEqual(409, unavailable_option.status_code, unavailable_option.text)
                 self.assertEqual("INQUIRY_OPTION_UNAVAILABLE", unavailable_option.json()["error"]["code"])
@@ -1770,7 +1801,7 @@ class BackendWorkflowTests(unittest.TestCase):
                     database.execute("UPDATE products SET enabled = 0 WHERE id = ?", (product["id"],))
                 inactive_product = client.post(
                     "/api/v1/customer/inquiries/current-configuration", headers=headers,
-                    json={"product_id": product["id"], "color": product["colors"][0]["code"], "selections": {}, "lang": "zh", "message": "", "idempotency_key": "current-inquiry-inactive-product"},
+                    json={"contact": inquiry_contact(customer), "product_id": product["id"], "color": product["colors"][0]["code"], "selections": {}, "lang": "zh", "message": "", "idempotency_key": "current-inquiry-inactive-product"},
                 )
                 self.assertEqual(409, inactive_product.status_code, inactive_product.text)
                 self.assertEqual("INQUIRY_PRODUCT_INACTIVE", inactive_product.json()["error"]["code"])
@@ -1779,7 +1810,7 @@ class BackendWorkflowTests(unittest.TestCase):
 
                 cart = client.post(
                     "/api/v1/customer/inquiries/cart", headers=headers,
-                    json={"lang": "en", "message": "Cart inquiry", "idempotency_key": "cart-inquiry-000001"},
+                    json={"contact": inquiry_contact(customer), "lang": "en", "message": "Cart inquiry", "idempotency_key": "cart-inquiry-000001"},
                 )
                 self.assertEqual(201, cart.status_code, cart.text)
                 self.assertEqual("cart", cart.json()["source_type"])
@@ -1840,7 +1871,7 @@ class BackendWorkflowTests(unittest.TestCase):
                 self.assertEqual(200, imported.status_code, imported.text)
                 created = client.post(
                     "/api/v1/customer/inquiries/cart", headers=customer_headers,
-                    json={"lang": "zh", "message": "Need sales follow-up", "idempotency_key": "staff-inquiry-000001"},
+                    json={"contact": inquiry_contact(customer), "lang": "zh", "message": "Need sales follow-up", "idempotency_key": "staff-inquiry-000001"},
                 )
                 self.assertEqual(201, created.status_code, created.text)
                 inquiry_id = created.json()["id"]
@@ -1918,9 +1949,8 @@ class BackendWorkflowTests(unittest.TestCase):
                 self.assertTrue(replayed.json()["replayed"])
                 self.assertEqual(quote_ids[0], replayed.json()["quote"]["id"])
 
-                # A second salesperson can discover an inquiry assigned to a
-                # colleague and create their own quote without replacing the
-                # legacy first-quote pointer.
+                # The quote send started follow-up for the registered customer.
+                # The second salesperson can still discover the inquiry.
                 second_listing = client.get("/api/v1/staff/inquiries?status=quoted", headers=sales_two_headers)
                 self.assertEqual(200, second_listing.status_code, second_listing.text)
                 second_source = next(item for item in second_listing.json()["items"] if item["id"] == inquiry_id)
@@ -1930,11 +1960,8 @@ class BackendWorkflowTests(unittest.TestCase):
                     "/api/v1/staff/inquiries/{}/convert-to-quote".format(inquiry_id), headers=sales_two_headers,
                     json={"version": second_source["version"], "currency": "USD", "idempotency_key": "second-sales-quote-0001"},
                 )
-                self.assertEqual(201, second_converted.status_code, second_converted.text)
-                quote_ids.append(second_converted.json()["quote"]["id"])
-                self.assertNotEqual(quote_ids[0], quote_ids[1])
-                self.assertRegex(second_converted.json()["quote"]["quote_number"], r"^BTQ-\d{8}-\d{4}$")
-                self.assertNotEqual(converted_quote["quote_number"], second_converted.json()["quote"]["quote_number"])
+                self.assertEqual(409, second_converted.status_code, second_converted.text)
+                self.assertEqual("CUSTOMER_ASSIGNED_ELSEWHERE", second_converted.json()["error"]["code"])
 
                 inquiry_pdf = client.get(
                     "/api/v1/staff/inquiries/{}/pdf?lang=en".format(inquiry_id), headers=sales_two_headers,
@@ -1950,7 +1977,7 @@ class BackendWorkflowTests(unittest.TestCase):
                         "SELECT COUNT(*) FROM commerce_quotes WHERE source_type = 'inquiry' AND source_document_id = ?", (inquiry_id,)
                     ).fetchone()[0]
                     first_quote_id = database.execute("SELECT converted_quote_id FROM customer_inquiries WHERE id = ?", (inquiry_id,)).fetchone()[0]
-                self.assertEqual(2, quote_count)
+                self.assertEqual(1, quote_count)
                 self.assertEqual(quote_ids[0], first_quote_id)
         finally:
             with get_connection() as database:
@@ -1960,6 +1987,8 @@ class BackendWorkflowTests(unittest.TestCase):
                     database.execute("DELETE FROM customer_inquiries WHERE id = ?", (inquiry_id,))
                 database.execute("DELETE FROM commerce_shares WHERE created_by = ?", (sales['id'],))
                 database.execute("DELETE FROM saved_configs WHERE user_id IN (?, ?)", (customer['id'], sales['id']))
+                database.execute("DELETE FROM customer_claims WHERE customer_user_id = ?", (customer["id"],))
+                database.execute("DELETE FROM customer_profiles WHERE linked_user_id = ?", (customer["id"],))
                 database.execute("DELETE FROM users WHERE id IN (?, ?, ?, ?)", (customer["id"], sales["id"], sales_two["id"], admin['id']))
 
     def test_inquiry_availability_preserves_capture_and_refreshes_current_catalog_state(self) -> None:
@@ -1997,7 +2026,7 @@ class BackendWorkflowTests(unittest.TestCase):
                 self.assertEqual(201, added.status_code, added.text)
                 created = client.post(
                     "/api/v1/customer/inquiries/cart", headers=customer_headers,
-                    json={"lang": "zh", "message": "Availability lifecycle", "idempotency_key": "availability-inquiry-0001"},
+                    json={"contact": inquiry_contact(customer), "lang": "zh", "message": "Availability lifecycle", "idempotency_key": "availability-inquiry-0001"},
                 )
                 self.assertEqual(201, created.status_code, created.text)
                 inquiry_id = created.json()["id"]
@@ -2167,6 +2196,8 @@ class BackendWorkflowTests(unittest.TestCase):
                 if quote_id:
                     database.execute("DELETE FROM quote_deliveries WHERE quote_id = ?", (quote_id,))
                     database.execute("DELETE FROM commerce_quotes WHERE id = ?", (quote_id,))
+                database.execute("DELETE FROM customer_claims WHERE customer_user_id = ?", (customer["id"],))
+                database.execute("DELETE FROM customer_profiles WHERE linked_user_id = ?", (customer["id"],))
                 database.execute("DELETE FROM users WHERE id IN (?, ?)", (customer["id"], sales["id"]))
 
     def test_delivered_customer_address_is_immutable(self) -> None:
@@ -2208,6 +2239,8 @@ class BackendWorkflowTests(unittest.TestCase):
                 if quote_id:
                     db.execute("DELETE FROM quote_deliveries WHERE quote_id = ?", (quote_id,))
                     db.execute("DELETE FROM commerce_quotes WHERE id = ?", (quote_id,))
+                db.execute("DELETE FROM customer_claims WHERE customer_user_id = ?", (customer["id"],))
+                db.execute("DELETE FROM customer_profiles WHERE linked_user_id = ?", (customer["id"],))
                 db.execute("DELETE FROM users WHERE id IN (?, ?)", (sales["id"], customer["id"]))
 
     def test_quote_lines_support_grouped_add_remove_quantity_and_price_edits(self) -> None:
@@ -2752,7 +2785,7 @@ class BackendWorkflowTests(unittest.TestCase):
             finally:
                 connection.close()
             self.assertIsNotNone(version_row, process.stdout + process.stderr)
-            self.assertEqual("20261018_0034", version_row[0])
+            self.assertEqual("20261118_0039", version_row[0])
             self.assertIn("address", user_columns)
             self.assertIn("customer_address", quote_columns)
             self.assertTrue({"products", "options", "users", "quotes", "audit_logs", "product_motor_prices", "product_specifications", "config_share_items", "product_base_option_groups", "product_base_options", "product_price_variants", "saved_catalog_items", "commerce_shares", "commerce_share_items", "commerce_quotes", "share_imports", "quote_deliveries"}.issubset(tables))

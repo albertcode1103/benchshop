@@ -1,0 +1,41 @@
+{
+  "generated_at": "2026-11-20T00:48:00+08:00",
+  "scope": "0039 independent build/scan/isolated-test access handover; no ECS install, import, deploy, stop-write or TLS change; WeChat disabled",
+  "status": "blocked_no_compliant_independent_host",
+  "materials": {
+    "path": "/vol1/1000/Docker/benchshop-ecs-backup/source-backups/ecs-preflight-0039-20261119",
+    "build_inputs": "benchshop-0039-build-inputs.tar.gz",
+    "build_inputs_sha256": "65635b4e6eafdde8acc4a6a63278981c6b6969b5435b39bda8094a5782ee0015",
+    "source_archive_sha256": "f36c1ab96b79d509752a7fd94662c7a67cf9e9e9066602bc4f4334511d1020db",
+    "entry_review_zip_sha256": "bef65135bd3c596f891cc99f99c693cb57e109bf6661f29f049e832364bd3327",
+    "remediation_bundle_sha256": "7b3e5c9635e8e35e6dff846563dc91ccf25b9861872b39c78f6cc7af0a4884e7"
+  },
+  "private_artifacts": {
+    "candidates": {
+      "api": "benchshop-candidate:api-0039-src1; sha256:767950ad78890480e259101df5ed7f3bfce868fdf67d3d5f1c365474ca70b3bb; export /vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-sec-artifacts-20261120T164547Z/api-0039-src1.tar.gz; sha256 9a0c632de44db99fdeda8beddcb6795887fc7b4a47231eab46d19f5274148d21",
+      "web": "benchshop-candidate:web-0039-sec2; sha256:a75aec81c0ac9bd3bcfe95c7e1c24f56327c68e72fb4079c753552f2dbfba084; export /vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-sec-artifacts-20261120T164547Z/web-0039-sec2.tar.gz; sha256 2e0bb8a014ad59d2433b1ceabfea032945d56393045956690b97014371917fd8",
+      "tls": "benchshop-candidate:tls-0039-sec2; sha256:211d7d7ef29deaf042f2fea48418e403e28979663d526024574e798e5a299c7b; export /vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-sec-artifacts-20261120T164547Z/tls-0039-sec2.tar.gz; sha256 80c2db8631f635fd4b57833db473abaa6e1bd3bdac48c256e706229c51000d12"
+    },
+    "scan_reports": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-scan-20261119T155127Z/reports/",
+    "scan_db_updated_at": "2026-11-19T13:02:29Z",
+    "access": "NAS private path; not readable by ECS project account. Project owner must access via NAS private channel."
+  },
+  "available_environments": {
+    "local": "Windows; no Docker, WSL, Podman or local Linux build engine.",
+    "ecs": "Production 0038; must not be used as an independent build host.",
+    "nas": "Docker 28.5.2, Buildx 0.29.1, Compose 2.40.3, Trivy 0.76.2; shared host with NAS 8080 debug stack; used for private builds but not independent."
+  },
+  "access": {
+    "ssh_alias": null,
+    "ci_job_url": null,
+    "validity": null,
+    "project_account": null,
+    "reason": "No compliant independent Linux amd64 host or controlled CI job exists in the current environment; no access details are fabricated."
+  },
+  "required_from_user": [
+    "Provide an independent Linux amd64 host or controlled CI job with Docker, Buildx, Compose, approved image source and vulnerability DB access.",
+    "Provide the project account/key or CI job link, access validity, and private artifact directory.",
+    "Credentials must be delivered through the existing private channel, not this file."
+  ],
+  "scope_limit": "Build, scan and isolated tests only. No ECS import, entry install, deploy, stop-write, TLS switch or business-data change. WeChat remains disabled."
+}

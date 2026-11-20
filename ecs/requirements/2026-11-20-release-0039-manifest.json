@@ -1,0 +1,12 @@
+{
+  "source": "offline",
+  "api_image": "benchshop-candidate:api-0039-nasr20261120b",
+  "api_source_image_id": "sha256:269266bee24260884e9a6d97083f081da11599705d39fce93194e003fdb08a15",
+  "api_image_id": "sha256:710d726e1f36570b67910b2df1c68cfba01ab42b753d035e0f6386edc90f8110",
+  "web_image": "benchshop-candidate:web-0039-nasr20261120b",
+  "web_source_image_id": "sha256:db3bcdfa0dd6384f401cf483e38193559bb5fb245d33856424c1c5174a04e8a4",
+  "web_image_id": "sha256:698244c1e5a4f29cc1d363ed08ad7c353b57c205a60f048e0a25a2df0d09a46e",
+  "verification_file": "20261120-0039-image-equivalence.json",
+  "verification_sha256": "108c60d40ab56d9d61246747461f2c0cfd785f97e6626389413cb0a4498e400c",
+  "notes": "0039 isolated NAS build, exact controlled API/Web imports and separate 0038 security rollback evidence; template-only registration."
+}

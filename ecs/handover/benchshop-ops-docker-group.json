@@ -1,0 +1,42 @@
+{
+  "generated_at": "2026-11-20T11:52:00+08:00",
+  "status": "applied",
+  "scope": "Add the existing benchshop-ops account to the docker group on the BenchShop ECS; no service restart, deploy, import, TLS change or data change.",
+  "authorization": {
+    "source": "user in current session",
+    "decision": "option 3: explicitly accepted root-level and cross-project risk",
+    "authorized_at": "2026-11-20T11:51:00+08:00"
+  },
+  "before": {
+    "benchshop-ops": "uid=1000(benchshop-ops) gid=1000(benchshop-ops) groups=1000(benchshop-ops)",
+    "docker_group": "docker:x:988:waa-ops",
+    "wrapper_access": "benchshop-ctl, benchshop-release, benchshop-image-import, benchshop-ops-readonly sudoers present"
+  },
+  "command": "usermod -aG docker benchshop-ops",
+  "after": {
+    "docker_group": "docker:x:988:waa-ops,benchshop-ops",
+    "benchshop-ops": "uid=1000(benchshop-ops) gid=1000(benchshop-ops) groups=1000(benchshop-ops),988(docker)",
+    "new_login_verification": "runuser -u benchshop-ops -- id: groups include 988(docker)",
+    "project_ssh_verification": "ssh benchshop-codex: groups include 988(docker); docker ps -q returned 3 containers, exit 0"
+  },
+  "security_impact": [
+    "Docker group access is effectively root-equivalent on the host.",
+    "The account can see and control containers/images/volumes/networks across projects, including wa-assist, TLS certificate mounts/containers and databases.",
+    "Existing SSH sessions keep their old group set until reconnect; new sessions include docker."
+  ],
+  "rollback": {
+    "command": "gpasswd -d benchshop-ops docker",
+    "verification": "id benchshop-ops must no longer list 988(docker); new SSH sessions required"
+  },
+  "spec_exception": {
+    "canonical_agents_and_constraints": "still state that benchshop-ops has no docker group",
+    "status": "explicit user exception recorded here; canonical spec has not been edited",
+    "note": "A separate spec-version change is required if this exception is to become the standing baseline."
+  },
+  "production": {
+    "services": "unchanged",
+    "0038_api_health": "healthy",
+    "tls": "unchanged",
+    "wechat": "disabled"
+  }
+}

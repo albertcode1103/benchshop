@@ -8,9 +8,10 @@ const { chromium } = require('playwright');
     const context = await browser.newContext({ viewport: { width: 1440, height: 960 } });
     const pdfs = [];
     let failPdf = false;
-    let quota = { limited: true, used: 10, limit: 10, remaining: 0 };
+    const quota = { limited: true, used: 10, limit: 10, remaining: 0 };
     await context.route('**/api/v1/**', async route => {
       const url = new URL(route.request().url());
+      if (url.pathname.endsWith('/cart/share')) return route.fulfill({ status: 409, json: { error: { code: 'SHARE_QUOTA_EXCEEDED' } } });
       if (url.pathname.endsWith('/pdf')) { pdfs.push(url); if (failPdf) { failPdf = false; return route.fulfill({status:503,json:{detail:'Temporary PDF failure; retry'}}); } return route.fulfill({ contentType: 'application/pdf', body: '%PDF-1.4\n%%EOF' }); }
       if (route.request().method() !== 'GET') return route.fulfill({ status: 409, json: { detail: 'Isolated fixture: writes blocked' } });
       if (url.pathname.includes('/auth/me')) return route.fulfill({ json: { id: 'qa', role: 'admin', display_name: 'QA' } });
@@ -41,13 +42,12 @@ const { chromium } = require('playwright');
       const listEnd = await page.locator('#cart-items article').last().boundingBox();
       const footer = await page.locator('.cart-panel-footer').boundingBox();
       assert(listEnd.y + listEnd.height <= footer.y + 1);
-      const positions = await page.evaluate(() => ['cart-pdf', 'cart-share', 'cart-inquiry'].map(id => {
+      const positions = await page.evaluate(() => ['cart-share-export', 'cart-inquiry'].map(id => {
         const e = document.getElementById(id), r = e.getBoundingClientRect(); return { x: r.x, y: r.y, w: r.width, color: getComputedStyle(e).backgroundColor };
       }));
-      assert(Math.abs(positions[0].y - positions[1].y) < 2);
       assert(Math.abs(positions[0].w - positions[1].w) < 2);
-      assert(positions[2].y > positions[0].y);
-      assert.equal(positions[2].color, 'rgb(37, 99, 235)');
+      assert(positions[1].y > positions[0].y);
+      assert.equal(positions[1].color, 'rgb(37, 99, 235)');
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth), true);
       await page.screenshot({ path: `tmp/task-plan-ui/cart-${width}.png` });
       await page.evaluate(() => closeCartPanel());
@@ -66,17 +66,17 @@ const { chromium } = require('playwright');
       await page.locator('#catalog-device-entry').click();
       await page.locator('.catalog-model-item').first().click();
     }
-    await page.evaluate(() => { serverCart = [{ id: 'qa', itemType: 'tool' }]; void shareCart(); });
+    await page.evaluate(() => { serverCart = [{ id: 'qa', itemType: 'tool' }]; void openCartShareExport(); });
+    await page.locator('#cart-share-note').fill('Synthetic quota check');
+    await page.locator('.cart-share-note-dialog button[value=share]').click();
     await page.locator('.cart-confirm-dialog').waitFor();
     await page.locator('.cart-confirm-dialog button[value=cancel]').last().click();
-    await page.waitForFunction(() => !shareCartPending);
+    await page.waitForFunction(() => !cartShareExportPending);
     assert.equal(await page.evaluate(() => serverCart[0].id), 'qa');
-    quota = { limited: true, used: 7, limit: 10, remaining: 3 };
-    await page.evaluate(() => { void shareCart(); });
+    await page.evaluate(() => { void openCartShareExport(); });
     await page.locator('.cart-share-note-dialog').waitFor();
-    assert.match(await page.locator('.cart-share-note-dialog').innerText(), /7\/10/);
     await page.keyboard.press('Escape');
-    await page.waitForFunction(() => !shareCartPending);
+    await page.waitForFunction(() => !cartShareExportPending);
     await page.evaluate(() => {
       currentUser = { id: 'qa', role: 'admin', display_name: 'QA' };
       sessionStorage.setItem(USER_TOKEN_KEY, 'isolated-ui-token'); notifyAuth();

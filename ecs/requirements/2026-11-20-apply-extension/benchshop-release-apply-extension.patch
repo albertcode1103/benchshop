@@ -1,0 +1,50 @@
+--- /d/Project/benchshop/ecs/requirements/2026-11-20-plan-binding/benchshop-release	2026-11-20 12:10:09.979714700 +0800
++++ /d/Project/benchshop/ecs/requirements/2026-11-20-apply-extension/benchshop-release	2026-11-20 12:26:28.485186000 +0800
+@@ -15,7 +15,7 @@
+ COMPOSE_0038_SHA=89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae
+ API_0038_SOURCE=sha256:c987deaf946fde623392ca18d0fe5269704c250c687429f78acdd4d3368666dd
+ WEB_0038_SOURCE=sha256:bc8884b74da74bdb3e0017d49bb8f55cb21112ba9900f2f5842a812753b20bee
+-HANDOVER_0039_SHA=509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb
++HANDOVER_0039_SHA=044ade50ee3da2f06bbf526b9d63b5b68a0e8bf1660f5712b44875a426a82dca
+ 
+ usage() {
+   cat <<'EOF'
+@@ -384,7 +384,13 @@
+   BOTEN_DATA_DIR=$DATA_DIR
+   BENCHSHOP_WEB_IMAGE=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["web_image_id"])' "$plan")
+   export BENCHSHOP_API_IMAGE BENCHSHOP_WEB_IMAGE BOTEN_DATA_DIR
+-  local -a compose=(docker compose --project-directory "$ROOT" -p "$PROJECT" -f "$COMPOSE_ECS")
++  local compose_plan
++  compose_plan=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("compose_ecs_path") or sys.argv[2])' "$plan" "$COMPOSE_ECS")
++  if [[ "$compose_plan" != "$COMPOSE_ECS" && "$compose_plan" != "$ROOT"/releases/templates/* ]]; then
++    echo '0039 plan compose path is not protected' >&2
++    return 12
++  fi
++  local -a compose=(docker compose --project-directory "$ROOT" -p "$PROJECT" -f "$compose_plan")
+   if ! "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api ||
+      ! /usr/local/bin/benchshop-ctl db-info | grep -Fxq 'alembic_revision: 20261118_0039'; then
+     echo '0039 API failed readiness or revision checks; keep maintenance and use the approved full-stack procedure' >&2
+@@ -417,9 +423,20 @@
+         for chunk in iter(lambda: f.read(1024 * 1024), b''):
+             h.update(chunk)
+     return h.hexdigest()
+-if plan.get('compose_ecs_path') and plan.get('compose_ecs_path') != compose:
+-    print('template-bound plan requires a reviewed apply extension; refusing', file=sys.stderr)
+-    raise SystemExit(12)
++plan_compose = plan.get('compose_ecs_path')
++if plan_compose:
++    if not isinstance(plan_compose, str) or not plan_compose.startswith('/opt/benchshop-production/releases/templates/') or os.path.islink(plan_compose):
++        print('template compose path is not protected', file=sys.stderr)
++        raise SystemExit(4)
++    compose = plan_compose
++previous_compose = plan.get('previous_compose_ecs_path')
++if previous_compose and previous_compose != sys.argv[2]:
++    print('previous compose baseline path mismatch', file=sys.stderr)
++    raise SystemExit(4)
++previous_sha = plan.get('previous_compose_ecs_sha256')
++if previous_sha and sha_file(sys.argv[2]) != previous_sha:
++    print('previous compose baseline digest mismatch', file=sys.stderr)
++    raise SystemExit(4)
+ if plan.get('image_source') == 'offline' and not (plan.get('verification_sha256') and plan.get('api_source_image_id') and plan.get('web_source_image_id')):
+     print('offline plan lacks source/verification evidence; re-plan with a verified manifest', file=sys.stderr)
+     raise SystemExit(10)

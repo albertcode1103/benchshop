@@ -13,7 +13,9 @@ from .repository import get_product, get_public_product_snapshot, list_products
 from .customer_payload import without_prices
 from .admin_routes import router as admin_router
 from .auth_routes import router as auth_router
+from .wechat_auth import router as wechat_router
 from .config_routes import router as config_router
+from .staff_customer_routes import router as staff_customer_router
 from .media_routes import admin_media_router, public_media_router
 from .audit_repository import write_audit
 from .user_repository import get_user_by_token
@@ -42,7 +44,7 @@ app.add_middleware(
     allow_credentials=True,
     allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=["Content-Disposition", "X-Quote-Read-Version"],
 )
 
 
@@ -143,8 +145,10 @@ async def audit_mutations(request: Request, call_next):
     return response
 
 app.include_router(auth_router)
+app.include_router(wechat_router)
 app.include_router(admin_router)
 app.include_router(config_router)
+app.include_router(staff_customer_router)
 app.include_router(admin_media_router)
 app.include_router(public_media_router)
 

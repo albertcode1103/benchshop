@@ -1,0 +1,195 @@
+{
+  "schema": "benchshop-handover-fixed-inputs/v1",
+  "status": "partial_fixed_inputs_complete_pending_future_receipts",
+  "checked_at": "2026-11-20T13:09:00+08:00",
+  "formal_plan_id": "20261120T043125Z",
+  "host": "benchshop.boten-diesel.com",
+  "previous_revision": "20261115_0038",
+  "revision": "20261118_0039",
+  "wechat_enabled": false,
+  "public_certificate": {
+    "not_after": "2027-01-03T11:56:23Z",
+    "sha256_fingerprint": "8032539fe3b73e7d78361d39fb701eac42672f70cd43b0465dff2de78a1d1284"
+  },
+  "images": {
+    "previous": {
+      "api": "sha256:ec3647edc459414343bc802bc30398d0593fe156ef61ab9504779f0665b84f02",
+      "web": "sha256:2062276f0ade48f278289163ebbb322e48cc068019ada2fa33a636d476605cd9"
+    },
+    "candidate": {
+      "api": "sha256:710d726e1f36570b67910b2df1c68cfba01ab42b753d035e0f6386edc90f8110",
+      "web": "sha256:698244c1e5a4f29cc1d363ed08ad7c353b57c205a60f048e0a25a2df0d09a46e"
+    }
+  },
+  "known_artifacts": {
+    "plan": {
+      "path": "/opt/benchshop-production/releases/plans/20261120T043125Z.json",
+      "sha256": "1a568c53324ae100fd482d0e3311540200fb15b169cd80cb537fafa97a9852ce",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "compose": {
+      "path": "/opt/benchshop-production/releases/templates/compose.ecs.0039.yml",
+      "sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "source_verification": {
+      "path": "/opt/benchshop-production/releases/verification/20261120-0039-image-equivalence.json",
+      "sha256": "108c60d40ab56d9d61246747461f2c0cfd785f97e6626389413cb0a4498e400c",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "previous_compose": {
+      "path": "/opt/benchshop-production/releases/compose.ecs.yml",
+      "sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "api_import": {
+      "path": "/opt/benchshop-production/releases/imports/20261120T042716544109Z-api.json",
+      "sha256": "1b9ad408a148d8a87978e1cbba8ee850337e9c6d7eb14ff20b71516fe9b49d5b",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "web_import": {
+      "path": "/opt/benchshop-production/releases/imports/20261120T042801844864Z-web.json",
+      "sha256": "131e81fd2f18aacf4ab8fe0c96bb925bbc9aed0659d51e1005215d5b404c064b",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "web_nginx": {
+      "path": "/opt/benchshop-production/deploy/ecs-web/nginx.conf",
+      "sha256": "849f3634cd7b33cbf8dcc0527cff5bc7a9e9a95f30ded26e6f0e372ab3e61554",
+      "owner": "root",
+      "mode": "0644"
+    },
+    "web_site": {
+      "path": "/opt/benchshop-production/deploy/ecs-web/site.conf",
+      "sha256": "00fa4f2b4c778003de4363abc5036796410cac969f5c2b3fb9ab2769204744a9",
+      "owner": "root",
+      "mode": "0644"
+    },
+    "previous_release_entry": {
+      "path": "/opt/benchshop-production/releases/entry-backups/benchshop-release.fe378330.bak",
+      "sha256": "fe37833050b1af05122a4d49e3c4e91c6e90c716a620d154f3d5677752123a01",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "release_entry": {
+      "path": "/usr/local/bin/benchshop-release",
+      "sha256": "5ed61497406cd8463632077023a1c4b6ee52aadf0197fc50b87dbbe7b6be7d03",
+      "owner": "root",
+      "mode": "0755"
+    },
+    "tls_maintenance": {
+      "path": "/opt/benchshop-production/releases/tls-0039/maintenance.conf",
+      "sha256": "2f9e88ba0c268ef42db1c377d805bf0e85838cfd77290524e51092c9e5a093d4",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "tls_private": {
+      "path": "/opt/benchshop-production/releases/tls-0039/private-verification.conf",
+      "sha256": "ab1b840f656b02054858a4074a44935de580ea81240ef322b49aa36a1f0dbf27",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "tls_switch": {
+      "path": "/opt/benchshop-production/releases/tls-0039/candidate.conf",
+      "sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "tls_rollback": {
+      "path": "/opt/benchshop-production/releases/tls-0039/rollback.conf",
+      "sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "renewal_receipt": {
+      "path": "/opt/benchshop-production/releases/tls-0038/renewal-receipt.json",
+      "sha256": "a13bcb93203537627a20c7c4aca2b30dd860b7e76e42cfa5555cc89c02adf72d",
+      "owner": "root",
+      "mode": "0600"
+    }
+  },
+  "entry": {
+    "current_entry": {
+      "path": "/usr/local/bin/benchshop-release",
+      "sha256": "5ed61497406cd8463632077023a1c4b6ee52aadf0197fc50b87dbbe7b6be7d03",
+      "owner": "root",
+      "mode": "0755"
+    },
+    "current_helper": {
+      "path": "/usr/local/lib/benchshop/release_handover.py",
+      "sha256": "4f6554681c86a4cee8a2bea3843c4f87b808d3838e00a9a41ed36117f7951e4a",
+      "owner": "root",
+      "mode": "0755"
+    },
+    "project_account_can_write": false,
+    "backups": {
+      "original_entry": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.a65044ec.bak",
+      "original_helper": "/opt/benchshop-handover/verification/0039-entry-backups/release_handover.py.existing.bak",
+      "reviewed_plan_binding_entry": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.fc3c8b65.bak",
+      "v2_previous_entry": "/opt/benchshop-production/releases/entry-backups/benchshop-release.fe378330.bak",
+      "v2_previous_helper": "/opt/benchshop-handover/verification/0039-entry-backups/release_handover.py.509f3d05.bak"
+    }
+  },
+  "tls_current_origin": {
+    "loaded_sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+    "host_path": "/opt/benchshop-tls/default.conf",
+    "host_mode": "0644 root:root",
+    "web": "http://web:8080",
+    "api": "http://api:8001",
+    "certificate_and_key_mode": "0600 root:root"
+  },
+  "tls_runtime_identity": {
+    "candidate_user": "1000:1001",
+    "supplementary_group": "1000",
+    "certificate_mount": "read-only",
+    "status": "pending production-certificate permission probe and nginx -t; isolated test only",
+    "note": "Do not change the production certificate directory or renewal hook without separate authorization."
+  },
+  "tls_candidate_not_imported": {
+    "tag": "benchshop-candidate:tls-0039-nasr20261120c",
+    "archive_sha256": "a756ad7757cebd632c1ef48349b2e89c4578a371c741716997ccd194c07690b9",
+    "oci_manifest": "sha256:8cfe98c84ba454200af26cf1912b1435be936d9944d47c3246c5da848a5c8af7",
+    "source_config": "sha256:52df8f09204204e2dbd91b6c92e2c3e0e0dad6e0138c2a5515bda447a2fc3e14",
+    "ordered_layer_diff_ids_sha256": "e28c8cb2632dfacf4badc3220b43b39f6791d263bdad76e6b6bae5dafef2947c",
+    "import_receipt": {
+      "path": "/opt/benchshop-production/releases/imports/20261120T050847Z-tls.json",
+      "sha256": "738a68af9f52b7083bd0e3f3f0e239ae7c15fba9f39f35f1f003dcca6f081c4b",
+      "owner": "root",
+      "mode": "0600"
+    },
+    "runtime_image_id": "sha256:8cfe98c84ba454200af26cf1912b1435be936d9944d47c3246c5da848a5c8af7",
+    "imported": true,
+    "layer_count": 11,
+    "container_unchanged": true
+  },
+  "rollback_0038": {
+    "api": {
+      "runtime_image_id": "sha256:687674e683f5f7cc59c3fa1561f432760284bed7ef51e1e6ab9cfddac475934a",
+      "receipt": "/opt/benchshop-production/releases/imports/20261120T042845196889Z-api.json",
+      "receipt_sha256": "d32500157a5b3c37d7117c65408df68fb769cb9e6b12b8a049e828f848ca34c5"
+    },
+    "web": {
+      "runtime_image_id": "sha256:f38089b89d19c6762f5e34807ab1f108ddc2d990bf5e7d4b3c486f02ad20c924",
+      "receipt": "/opt/benchshop-production/releases/imports/20261120T042932392792Z-web.json",
+      "receipt_sha256": "23d7e107a2a8f7e7429d3ce7eb65373a8c354a0ca197a03f7282c3ae4a8a31ad"
+    }
+  },
+  "remaining_future_receipts": [
+    "authorized window start/end",
+    "authorized application and TLS executors",
+    "maintenance_marker",
+    "stop-write/drain attestation",
+    "final backup after stop-write, with NAS/ECS dual receipts",
+    "production certificate permission probe / nginx -t / renewal verification",
+    "six-stage receipt chain"
+  ],
+  "executable": false,
+  "note": "All currently available fixed inputs are filled. Future maintenance/backup/TLS import receipts are intentionally absent, not fabricated.",
+  "proposed_maintenance_marker": "ecs-0039",
+  "tls_state_note": "0038 four-state files remain under releases/tls-0038; 0039 files staged under releases/tls-0039. Active /opt/benchshop-tls/default.conf is unchanged."
+}

@@ -1,0 +1,184 @@
+--- a/benchshop-release
++++ b/benchshop-release
+@@ -15,6 +15,7 @@
+ COMPOSE_0038_SHA=89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae
+ API_0038_SOURCE=sha256:c987deaf946fde623392ca18d0fe5269704c250c687429f78acdd4d3368666dd
+ WEB_0038_SOURCE=sha256:bc8884b74da74bdb3e0017d49bb8f55cb21112ba9900f2f5842a812753b20bee
++HANDOVER_0039_SHA=509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb
+ 
+ usage() {
+   cat <<'EOF'
+@@ -24,7 +25,7 @@
+   show <plan-id>             show a plan
+   verify <plan-id>           compare current image IDs/config with plan
+   apply <plan-id> --confirm  deploy api/web images from a plan
+-  rollback <plan-id> --confirm  restore the plan's previous api/web images
++  rollback <plan-id> --confirm  refuse image-only rollback; see the reviewed full-stack procedure
+   maintenance-stop --confirm  stop api/web for maintenance
+   maintenance-start --confirm start api/web after maintenance
+   handover status <plan-id>
+@@ -55,8 +56,8 @@
+ Release uses /opt/benchshop-production/releases/compose.ecs.yml with
+ BENCHSHOP_API_IMAGE / BENCHSHOP_WEB_IMAGE / BOTEN_DATA_DIR.
+ The legacy docker-compose.override.yml is never used.
+-0038 apply stages the application stack under TLS maintenance. TLS cutover and
+-the full 0036 restore are handled by the approved maintenance procedure.
++0038 and 0039 apply stage the application stack under TLS maintenance. TLS
++cutover and full-stack restore use the approved maintenance procedure.
+ EOF
+ }
+ 
+@@ -324,6 +325,45 @@
+ PY
+ }
+ 
++lock_application() {
++  exec {application_lock_fd}>"$RELEASES/application-apply.lock"
++  flock -n "$application_lock_fd" || { echo 'A BenchShop application operation is already running' >&2; return 12; }
++}
++
++apply_0039() {
++  local id=$1 plan=$2
++  local helper=/usr/local/lib/benchshop/release_handover.py
++  local BENCHSHOP_API_IMAGE BENCHSHOP_WEB_IMAGE BOTEN_DATA_DIR
++  if [[ ! -f "$helper" || -L "$helper" ]] ||
++     ! printf '%s  %s\n' "$HANDOVER_0039_SHA" "$helper" | sha256sum --status -c -; then
++    echo '0039 handover helper is missing or differs from the reviewed helper' >&2
++    return 12
++  fi
++  python3 "$helper" managed "$id" apply-gate
++  [[ $(docker inspect --format '{{.State.Running}}' benchshop-production-api-1) == false &&
++     $(docker inspect --format '{{.State.Running}}' benchshop-production-web-1) == false ]] || {
++    echo '0039 requires both previous containers to remain stopped' >&2
++    return 12
++  }
++  BENCHSHOP_API_IMAGE=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["api_image_id"])' "$plan")
++  BOTEN_DATA_DIR=$DATA_DIR
++  BENCHSHOP_WEB_IMAGE=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["web_image_id"])' "$plan")
++  export BENCHSHOP_API_IMAGE BENCHSHOP_WEB_IMAGE BOTEN_DATA_DIR
++  local -a compose=(docker compose --project-directory "$ROOT" -p "$PROJECT" -f "$COMPOSE_ECS")
++  if ! "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 api ||
++     ! /usr/local/bin/benchshop-ctl db-info | grep -Fxq 'alembic_revision: 20261118_0039'; then
++    echo '0039 API failed readiness or revision checks; keep maintenance and use the approved full-stack procedure' >&2
++    return 9
++  fi
++  if ! "${compose[@]}" up -d --no-deps --wait --wait-timeout 180 web ||
++     ! python3 "$helper" managed "$id" check stack_ready; then
++    echo '0039 stack readiness failed; keep maintenance and use the approved full-stack procedure' >&2
++    return 9
++  fi
++  log "apply plan=$id stack_ready"
++  echo "0039 stack ready: $id; record stack_ready, then perform the approved private HTTPS verification"
++}
++
+ cmd_apply() {
+   local id=${1:?plan id required}
+   require_confirm "${2:-}"
+@@ -331,6 +371,7 @@
+   local f="$PLANS/$id.json"
+   [ -f "$f" ] && [ ! -L "$f" ] || { echo "plan not found" >&2; exit 3; }
+   require_config
++  lock_application
+   python3 - "$f" "$COMPOSE_ECS" <<'PY'
+ import hashlib, json, subprocess, sys
+ plan = json.load(open(sys.argv[1], encoding='utf-8'))
+@@ -364,18 +405,17 @@
+     print('candidate image identity changed; re-verify', file=sys.stderr)
+     raise SystemExit(6)
+ PY
+-  local api_running web_running rollout_0038=0 lock_fd
++  if ! is_0038_plan "$f"; then
++    apply_0039 "$id" "$f"
++    return
++  fi
++  local api_running web_running rollout_0038=0
+   local -a up_flags=(--no-deps)
+   api_running=$(docker inspect --format '{{.State.Running}}' benchshop-production-api-1 2>/dev/null || echo missing)
+   web_running=$(docker inspect --format '{{.State.Running}}' benchshop-production-web-1 2>/dev/null || echo missing)
+   if is_0038_plan "$f"; then
+     rollout_0038=1
+     require_0038_inputs "$f"
+-    exec {lock_fd}>"$RELEASES/0038-apply.lock"
+-    if ! flock -n "$lock_fd"; then
+-      echo '0038 apply is already running' >&2
+-      return 12
+-    fi
+     if [[ "$api_running" != 'false' || "$web_running" != 'false' ]]; then
+       echo '0038 requires the previous API and Web containers to be stopped' >&2
+       return 12
+@@ -451,54 +491,13 @@
+   local f="$PLANS/$id.json"
+   [ -f "$f" ] && [ ! -L "$f" ] || { echo "plan not found" >&2; exit 3; }
+   require_config
+-  if is_0038_plan "$f"; then
+-    echo '0038 requires the approved full-stack restore of 0036 Compose, data and TLS origin' >&2
+-    return 12
+-  fi
+-  python3 - "$f" "$COMPOSE_ECS" <<'PY'
+-import hashlib, json, subprocess, sys
+-plan = json.load(open(sys.argv[1], encoding='utf-8'))
+-compose = sys.argv[2]
+-def sha_file(path):
+-    h = hashlib.sha256()
+-    with open(path, 'rb') as f:
+-        for chunk in iter(lambda: f.read(1024 * 1024), b''):
+-            h.update(chunk)
+-    return h.hexdigest()
+-if plan.get('image_source') == 'offline' and not (plan.get('verification_sha256') and plan.get('api_source_image_id') and plan.get('web_source_image_id')):
+-    print('offline plan lacks source/verification evidence; refusing rollback', file=sys.stderr)
+-    raise SystemExit(10)
+-if sha_file(compose) != plan.get('compose_ecs_sha256'):
+-    print('compose.ecs.yml changed since plan; re-plan', file=sys.stderr)
+-    raise SystemExit(4)
+-def safe_iid(ref):
+-    p = subprocess.run(['docker', 'image', 'inspect', '--format', '{{.Id}}', ref], capture_output=True)
+-    return p.stdout.decode().strip() if p.returncode == 0 else None
+-def cid(container):
+-    return subprocess.check_output(['docker', 'inspect', '--format', '{{.Image}}', container]).decode().strip()
+-if cid('benchshop-production-api-1') != plan['api_image_id'] or cid('benchshop-production-web-1') != plan['web_image_id']:
+-    print('current image is not the plan candidate; refusing automatic rollback', file=sys.stderr)
+-    raise SystemExit(5)
+-if safe_iid(plan['previous_api_image']) != plan['previous_api_id'] or safe_iid(plan['previous_web_image']) != plan['previous_web_id']:
+-    print('previous image reference drifted; refusing automatic rollback', file=sys.stderr)
+-    raise SystemExit(7)
+-PY
+-  log "rollback plan=$id"
+-  BENCHSHOP_API_IMAGE="$(python3 -c "import json;print(json.load(open('$f'))['previous_api_image'])")" \
+-  BENCHSHOP_WEB_IMAGE="$(python3 -c "import json;print(json.load(open('$f'))['previous_web_image'])")" \
+-  BOTEN_DATA_DIR="$DATA_DIR" \
+-  docker compose --project-directory "$ROOT" -p "$PROJECT" -f "$COMPOSE_ECS" up -d --no-deps api web
+-  echo "rollback applied for images only; database was NOT downgraded." >&2
+-  if /usr/local/bin/benchshop-ctl health >/dev/null; then
+-    echo "rollback health OK"
+-  else
+-    echo "rollback health FAILED" >&2
+-    exit 9
+-  fi
++  echo 'BenchShop migration releases require the approved full-stack restore of Compose, data and TLS origin' >&2
++  return 12
+ }
+ 
+ cmd_maintenance_stop() {
+   require_confirm "${1:-}"
++  lock_application
+   docker stop benchshop-production-api-1 benchshop-production-web-1
+   log "maintenance-stop"
+   echo "maintenance stop: api/web stopped; TLS container unchanged"
+@@ -506,6 +505,7 @@
+ 
+ cmd_maintenance_start() {
+   require_confirm "${1:-}"
++  lock_application
+   docker start benchshop-production-api-1 benchshop-production-web-1
+   log "maintenance-start"
+   /usr/local/bin/benchshop-ctl health >/dev/null && echo "maintenance start: api/web started; health OK" || { echo "maintenance start: health FAILED" >&2; exit 9; }
+@@ -518,7 +518,8 @@
+   case "$operation" in
+     status) [ "$#" -eq 0 ] || return 2 ;;
+     check) [ "$#" -eq 1 ] || return 2 ;;
+-    record) [ "$#" -eq 2 ] && [ "$2" = "--confirm" ] || return 2 ;;
++    record) [ "$#" -eq 2 ] && [ "$2" = "--confirm" ] || return 2
++            if [ "$1" = backup ]; then lock_application; fi ;;
+     *) return 2 ;;
+   esac
+   log "handover $operation plan=$id"

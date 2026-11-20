@@ -5,14 +5,19 @@ const catalogMarketplaceState = {
   category: "all",
   query: "",
   loading: false,
-  loadError: false,
+  loadError: "",
+  feedback: new Map(),
   pendingQuantities: new Map(),
-  quantityTimers: new Map(),
-  quantitySaving: new Set()
+  pendingVersions: new Map(),
+  pendingTypes: new Map(),
+  saving: false,
+  ownerId: null
 };
 
-const marketplaceText = (key, zh, en) => window.botenI18n?.t(key)
-  || (localStorage.getItem("boten-language") === "en" ? en : zh);
+const marketplaceText = (key, zh, en) => {
+  const translated = window.botenI18n?.t(key);
+  return translated && translated !== key ? translated : (localStorage.getItem("boten-language") === "en" ? en : zh);
+};
 
 function marketplaceLanguage() {
   return localStorage.getItem("boten-language") === "en" ? "en" : "zh";
@@ -24,12 +29,9 @@ function escapeMarketplaceHtml(value) {
   }[char]));
 }
 
-function setMarketplaceStatus(message = "", kind = "") {
-  const status = document.getElementById("catalog-marketplace-status");
-  if (!status) return;
-  status.textContent = message;
-  status.className = `catalog-marketplace-status${kind ? ` ${kind}` : ""}`;
-  status.hidden = !message;
+function setMarketplaceStatus(message = "", kind = "", type = catalogMarketplaceState.type) {
+  if (message || kind) catalogMarketplaceState.feedback.set(type, {message, kind});
+  else catalogMarketplaceState.feedback.delete(type);
 }
 
 function renderMarketplaceCategories() {
@@ -80,6 +82,7 @@ function aggregateMarketplaceCart() {
     aggregated.set(key, current);
   });
   catalogMarketplaceState.pendingQuantities.forEach((quantity, optionId) => {
+    if (catalogMarketplaceState.pendingTypes.get(optionId) !== catalogMarketplaceState.type) return;
     const catalogItem = catalogMarketplaceState.items.find((item) => item.id === optionId);
     const current = aggregated.get(optionId);
     if (!catalogItem && !current) return;
@@ -97,61 +100,12 @@ function aggregateMarketplaceCart() {
   return aggregated;
 }
 
-function scheduleMarketplaceQuantitySave(optionId, quantity, delay = 150) {
-  const target = Math.max(0, Math.min(999, Number(quantity || 0)));
-  catalogMarketplaceState.pendingQuantities.set(optionId, target);
-  const previousTimer = catalogMarketplaceState.quantityTimers.get(optionId);
-  if (previousTimer) clearTimeout(previousTimer);
-  const timer = setTimeout(() => persistMarketplaceQuantity(optionId), delay);
-  catalogMarketplaceState.quantityTimers.set(optionId, timer);
-  renderCatalogMarketplace();
-}
-
-async function persistMarketplaceQuantity(optionId) {
-  catalogMarketplaceState.quantityTimers.delete(optionId);
-  if (catalogMarketplaceState.quantitySaving.has(optionId)) return;
-  const submittedQuantity = catalogMarketplaceState.pendingQuantities.get(optionId);
-  if (submittedQuantity === undefined) return;
-  catalogMarketplaceState.quantitySaving.add(optionId);
-  try {
-    setMarketplaceStatus();
-    await authRequest(`/cart/catalog-options/${encodeURIComponent(optionId)}`, {
-      method: "PUT",
-      body: JSON.stringify({
-        quantity: submittedQuantity, lang: marketplaceLanguage(),
-        expected_versions: Object.fromEntries(["tools", "accessories"].flatMap((type) => window.getCatalogCartSnapshot?.(type) || [])
-          .filter((item) => item.optionId === optionId)
-          .map((item) => [item.id, item.version]))
-      })
-    });
-    if (catalogMarketplaceState.pendingQuantities.get(optionId) === submittedQuantity) {
-      catalogMarketplaceState.pendingQuantities.delete(optionId);
-    }
-    if (typeof window.refreshCatalogCartOnly === "function") await window.refreshCatalogCartOnly();
-    else if (typeof refreshServerCart === "function") await refreshServerCart();
-  } catch (error) {
-    // Discard queued intent on conflict or unknown outcome; never retry over another client's edit.
-    catalogMarketplaceState.pendingQuantities.delete(optionId);
-    clearTimeout(catalogMarketplaceState.quantityTimers.get(optionId));
-    catalogMarketplaceState.quantityTimers.delete(optionId);
-    setMarketplaceStatus(`${marketplaceText("requestFailed", "操作失败", "Request failed")}：${error.message}`, "error");
-    if (typeof window.refreshCatalogCartOnly === "function") await window.refreshCatalogCartOnly().catch(() => {});
-  } finally {
-    catalogMarketplaceState.quantitySaving.delete(optionId);
-    const latestQuantity = catalogMarketplaceState.pendingQuantities.get(optionId);
-    if (latestQuantity !== undefined && latestQuantity !== submittedQuantity) {
-      scheduleMarketplaceQuantitySave(optionId, latestQuantity, 0);
-    } else {
-      renderCatalogMarketplace();
-    }
-  }
-}
-
-async function changeMarketplaceCartQuantity(optionId, quantity, delta) {
-  if (!optionId || ![-1, 1].includes(delta)) return;
-  if (delta > 0 && quantity >= 999) return;
+async function stageMarketplaceQuantity(optionId, target) {
+  if (!optionId || catalogMarketplaceState.saving || !Number.isInteger(target) || target < 0 || target > 999) return;
   const item = catalogMarketplaceState.items.find((candidate) => candidate.id === optionId);
-  if (delta < 0 && quantity === 1) {
+  const original = currentMarketplaceCart().filter(entry => (entry.optionId || entry.id) === optionId);
+  const originalQuantity = original.reduce((total, entry) => total + Number(entry.quantity || 1), 0);
+  if (target === 0 && originalQuantity > 0 && aggregateMarketplaceCart().has(optionId)) {
     const message = marketplaceText(
       "confirmRemoveCatalogItem",
       "确定从购物车中移除“{name}”吗？",
@@ -159,9 +113,65 @@ async function changeMarketplaceCartQuantity(optionId, quantity, delta) {
     ).replace("{name}", item?.name || "--");
     const title = marketplaceText("removeCartItemTitle", "移除购物车项目", "Remove Cart Item");
     const confirmed = await window.confirmCartRemoval?.(message, title);
-    if (!confirmed) return;
+    if (!confirmed) { renderCatalogMarketplace(); return; }
   }
-  scheduleMarketplaceQuantitySave(optionId, quantity + delta);
+  if (!catalogMarketplaceState.pendingVersions.has(optionId)) {
+    catalogMarketplaceState.pendingVersions.set(optionId, Object.fromEntries(original.map(entry => [entry.id, entry.version])));
+    catalogMarketplaceState.pendingTypes.set(optionId, catalogMarketplaceState.type);
+  }
+  if (target === originalQuantity) {
+    catalogMarketplaceState.pendingQuantities.delete(optionId);
+    catalogMarketplaceState.pendingVersions.delete(optionId);
+    catalogMarketplaceState.pendingTypes.delete(optionId);
+  } else catalogMarketplaceState.pendingQuantities.set(optionId, target);
+  setMarketplaceStatus();
+  renderCatalogMarketplace();
+}
+
+async function updateMarketplaceCart() {
+  if (catalogMarketplaceState.saving) return;
+  const type = catalogMarketplaceState.type;
+  const owner = catalogMarketplaceState.ownerId;
+  const changes = [...catalogMarketplaceState.pendingQuantities]
+    .filter(([id]) => catalogMarketplaceState.pendingTypes.get(id) === type);
+  if (!changes.length) return;
+  catalogMarketplaceState.saving = true;
+  setMarketplaceStatus("", "", type);
+  renderCatalogMarketplace();
+  let applied = 0;
+  let resultMessage = "", resultKind = "success";
+  try {
+    for (const [id, quantity] of changes) {
+      if (owner !== catalogMarketplaceState.ownerId) return;
+      await authRequest(`/cart/catalog-options/${encodeURIComponent(id)}`, {
+        method: "PUT",
+        body: JSON.stringify({quantity, lang: marketplaceLanguage(), expected_versions: catalogMarketplaceState.pendingVersions.get(id)})
+      });
+      applied++;
+    }
+  } catch (error) {
+    resultMessage = `${marketplaceLanguage() === "en" ? `Updated ${applied} of ${changes.length}; review before retrying` : `已更新 ${applied}/${changes.length} 项，请核对后重试`}：${error.message}`;
+    resultKind = "error";
+  } finally {
+    if (owner === catalogMarketplaceState.ownerId) {
+      changes.forEach(([id]) => {
+        catalogMarketplaceState.pendingQuantities.delete(id);
+        catalogMarketplaceState.pendingVersions.delete(id);
+        catalogMarketplaceState.pendingTypes.delete(id);
+      });
+      try {
+        if (typeof window.refreshCatalogCartOnly === "function") await window.refreshCatalogCartOnly();
+        else if (typeof refreshServerCart === "function" && await refreshServerCart() === false) throw new Error();
+      } catch {
+        const message = marketplaceLanguage() === "en" ? "Cart refresh failed; reload before continuing" : "购物车刷新失败，请重新加载后再操作";
+        resultMessage = [resultMessage, message].filter(Boolean).join(" · ");
+        resultKind = "error";
+      }
+      if (owner === catalogMarketplaceState.ownerId) setMarketplaceStatus(resultMessage, resultKind, type);
+    }
+    catalogMarketplaceState.saving = false;
+    renderCatalogMarketplace();
+  }
 }
 
 function marketplaceSummaryRow(item) {
@@ -177,11 +187,12 @@ function renderMarketplaceSummary() {
   const toggleLabel = document.getElementById("catalog-summary-toggle-label");
   const toggleCount = document.getElementById("catalog-summary-toggle-count");
   const closeButton = document.getElementById("catalog-summary-close");
+  const updateButton = document.getElementById("catalog-summary-update");
   if (!cartList) return;
 
   if (cartTitle) cartTitle.textContent = toolMode
-    ? marketplaceText("toolsInCart", "购物车中的工具", "Tools in Cart")
-    : marketplaceText("accessoriesInCart", "购物车中的附件", "Accessories in Cart");
+    ? (marketplaceLanguage() === "en" ? "Selected tools" : "已选工具")
+    : (marketplaceLanguage() === "en" ? "Selected accessories" : "已选附件");
   const cartItems = [...aggregateMarketplaceCart().values()];
   cartList.innerHTML = cartItems.length
     ? cartItems.map(marketplaceSummaryRow).join("")
@@ -189,12 +200,31 @@ function renderMarketplaceSummary() {
   const countText = (count) => marketplaceText("cartGroupCount", "{count} 项", "{count} items").replace("{count}", count);
   if (cartCount) cartCount.textContent = countText(cartItems.length);
   const cartLabel = toolMode
-    ? marketplaceText("toolsInCart", "购物车中的工具", "Tools in Cart")
-    : marketplaceText("accessoriesInCart", "购物车中的附件", "Accessories in Cart");
+    ? (marketplaceLanguage() === "en" ? "Selected tools" : "已选工具")
+    : (marketplaceLanguage() === "en" ? "Selected accessories" : "已选附件");
   if (toggleLabel) toggleLabel.textContent = cartLabel;
-  if (toggleCount) toggleCount.textContent = String(cartItems.length);
+  if (toggleCount) { toggleCount.textContent = String(cartItems.length); toggleCount.hidden = cartItems.length === 0; }
   if (toggle) toggle.setAttribute("aria-label", `${cartLabel}，${countText(cartItems.length)}`);
   if (closeButton) closeButton.setAttribute("aria-label", marketplaceText("close", "关闭已选项目", "Close selected items"));
+  const feedback = catalogMarketplaceState.feedback.get(catalogMarketplaceState.type);
+  const dirty = [...catalogMarketplaceState.pendingTypes.values()].includes(catalogMarketplaceState.type);
+  const saved = !dirty && feedback?.kind === "success";
+  if (updateButton) {
+    updateButton.textContent = catalogMarketplaceState.saving ? marketplaceText("updatingCart", "更新中…", "Updating…")
+      : saved ? marketplaceText("cartUpdated", "购物车已更新", "Cart updated")
+      : marketplaceText("updateCart", "更新购物车", "Update cart");
+    updateButton.disabled = catalogMarketplaceState.saving || !dirty;
+  }
+  const status = document.getElementById("catalog-summary-status");
+  const error = feedback?.kind === "error" ? feedback.message : "";
+  if (status) {
+    if (status.textContent !== error) status.textContent = error;
+    status.hidden = !error;
+  }
+  const announcement = document.getElementById("catalog-summary-announcement");
+  const successMessage = saved ? updateButton?.textContent || "" : "";
+  if (announcement && announcement.textContent !== successMessage) announcement.textContent = successMessage;
+
 }
 
 function bindCatalogSummaryDrawer() {
@@ -205,11 +235,14 @@ function bindCatalogSummaryDrawer() {
   if (!toggle || !panel || !closeButton || !backdrop) return;
 
   let previousFocus = null;
+  const desktop = window.matchMedia("(min-width: 1024px)");
+  panel.inert = !desktop.matches;
   const pageRegions = [document.querySelector(".site-header"), document.querySelector(".config-stage"), document.querySelector(".site-footer")].filter(Boolean);
   const focusable = () => Array.from(panel.querySelectorAll('button:not([disabled]), a[href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])')).filter((item) => !item.hidden);
   const closeDrawer = (restoreFocus = true) => {
     if (!panel.classList.contains("open")) return;
     panel.classList.remove("open");
+    panel.inert = !desktop.matches;
     backdrop.classList.remove("open");
     toggle.setAttribute("aria-expanded", "false");
     panel.removeAttribute("aria-modal");
@@ -221,6 +254,7 @@ function bindCatalogSummaryDrawer() {
   const openDrawer = () => {
     if (window.matchMedia("(min-width: 1024px)").matches) return;
     previousFocus = document.activeElement;
+    panel.inert = false;
     panel.classList.add("open");
     backdrop.classList.add("open");
     toggle.setAttribute("aria-expanded", "true");
@@ -235,7 +269,7 @@ function bindCatalogSummaryDrawer() {
   toggle.addEventListener("click", openDrawer);
   closeButton.addEventListener("click", () => closeDrawer());
   backdrop.addEventListener("click", () => closeDrawer());
-  window.matchMedia("(min-width: 1024px)").addEventListener("change", (event) => { if (event.matches) closeDrawer(false); });
+  desktop.addEventListener("change", (event) => { if (event.matches) closeDrawer(false); panel.inert = !event.matches && !panel.classList.contains("open"); });
   document.addEventListener("keydown", (event) => {
     if (!panel.classList.contains("open")) return;
     if (event.key === "Escape") { event.preventDefault(); closeDrawer(); return; }
@@ -270,11 +304,22 @@ function renderCatalogMarketplace() {
     clear.hidden = !filtered;
     clear.textContent = marketplaceText("clearCatalogFilters", "清除筛选", "Clear filters");
   }
-  empty.hidden = items.length > 0 || catalogMarketplaceState.loading || catalogMarketplaceState.loadError;
-  empty.textContent = filtered && catalogMarketplaceState.items.length
-    ? marketplaceText("catalogNoMatches", "没有匹配的商品，请调整搜索或清除筛选。", "No matching products. Try another search or clear filters.")
-    : marketplaceText("catalogNoProducts", "暂无商品", "No products available");
-  grid.innerHTML = items.map((item) => {
+  const loading = catalogMarketplaceState.loading;
+  const loadError = catalogMarketplaceState.loadError;
+  empty.hidden = !loading && !loadError && items.length > 0;
+  empty.textContent = loading ? marketplaceText("loading", "正在加载…", "Loading…") : loadError ||
+    (filtered && catalogMarketplaceState.items.length
+      ? marketplaceText("catalogNoMatches", "没有匹配的商品，请调整搜索或清除筛选。", "No matching products. Try another search or clear filters.")
+      : marketplaceText("catalogNoProducts", "暂无商品", "No products available"));
+  if (loadError) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.className = "btn btn-secondary btn-sm";
+    retry.textContent = marketplaceText("retry", "重试", "Retry");
+    retry.addEventListener("click", loadMarketplaceItems);
+    empty.append(" ", retry);
+  }
+  grid.innerHTML = (loading || loadError ? [] : items).map((item) => {
     const image = window.botenAssetUrl(item.image_path) || "assets/images/placeholder-option.svg";
     const imageWidth = Number(item.image_width) || 640;
     const imageHeight = Number(item.image_height) || 320;
@@ -282,7 +327,7 @@ function renderCatalogMarketplace() {
     const inCartQuantity = cartQuantities.get(item.id)?.quantity || 0;
     const selected = inCartQuantity > 0;
     return `<article class="catalog-product-card${selected ? " selected" : ""}" data-catalog-item="${escapeMarketplaceHtml(item.id)}">
-      <span class="catalog-product-selected-mark" ${selected ? "" : "hidden"} aria-label="${marketplaceText("selectedItem", "已选择", "Selected")}"><span aria-hidden="true">✓</span></span>
+      <span class="catalog-product-selected-mark" role="img" ${selected ? "" : "hidden"} aria-label="${marketplaceText("selectedItem", "已选择", "Selected")}"><span aria-hidden="true">✓</span></span>
       <div class="catalog-product-media">
         <img ${window.BenchShopImages?.attributes(image, 480) || `src="${escapeMarketplaceHtml(image)}"`} alt="" width="${imageWidth}" height="${imageHeight}" loading="lazy" onerror="this.src='assets/images/placeholder-option.svg'" />
       </div>
@@ -292,14 +337,13 @@ function renderCatalogMarketplace() {
         ${description ? `<p>${escapeMarketplaceHtml(description)}</p>` : ""}
       </div>
       <footer class="catalog-product-actions">
-        <label class="catalog-quantity-field"><span class="catalog-quantity-label">${selected ? marketplaceText("cartQuantityLabel", "购物车中：", "In cart:") : marketplaceText("quantityLabel", "数量：", "Quantity:")}</span>
+        <label class="catalog-quantity-field"><span class="catalog-quantity-label">${marketplaceText("quantityLabel", "数量：", "Quantity:")}</span>
           <span class="catalog-quantity-control">
             <button type="button" data-quantity-step="-1" aria-label="${marketplaceLanguage() === "en" ? "Decrease quantity" : "减少数量"}">−</button>
-            <input type="number" min="1" max="999" step="1" value="${inCartQuantity || 1}" inputmode="numeric" aria-label="${marketplaceText("quantity", "数量", "Quantity")}" ${selected ? "readonly" : ""} />
+            <input type="number" min="0" max="999" step="1" value="${inCartQuantity}" inputmode="numeric" aria-label="${marketplaceText("quantity", "数量", "Quantity")}" ${catalogMarketplaceState.saving ? "disabled" : ""} />
             <button type="button" data-quantity-step="1" aria-label="${marketplaceLanguage() === "en" ? "Increase quantity" : "增加数量"}">+</button>
           </span>
         </label>
-        <button type="button" class="btn btn-primary catalog-add-button" data-add-catalog="${escapeMarketplaceHtml(item.id)}" ${selected ? "disabled" : ""}>${selected ? marketplaceText("addedToCart", "已加入购物车", "Added to Cart") : marketplaceText("addToCart", "加入购物车", "Add to Cart")}</button>
       </footer>
     </article>`;
   }).join("");
@@ -309,55 +353,39 @@ function renderCatalogMarketplace() {
       const input = button.parentElement?.querySelector("input");
       if (!input) return;
       const optionId = button.closest("[data-catalog-item]")?.dataset.catalogItem;
-      const selected = optionId && aggregateMarketplaceCart().has(optionId);
       const step = Number(button.dataset.quantityStep);
-      if (selected) {
-        await changeMarketplaceCartQuantity(optionId, Number(input.value || 1), step);
-        return;
-      }
-      const next = Math.max(1, Math.min(999, Number(input.value || 1) + step));
-      input.value = String(next);
+      const next = Math.max(0, Math.min(999, Number(input.value || 0) + step));
+      await stageMarketplaceQuantity(optionId, next);
     });
   });
   grid.querySelectorAll('.catalog-quantity-control input').forEach((input) => {
-    input.addEventListener("change", () => {
-      input.value = String(Math.max(1, Math.min(999, Number(input.value || 1))));
+    input.addEventListener("change", async () => {
+      const value = Number(input.value);
+      if (input.value === "" || !Number.isInteger(value) || value < 0 || value > 999) {
+        setMarketplaceStatus(marketplaceLanguage() === "en" ? "Enter a whole number from 0 to 999" : "请输入 0 到 999 的整数", "error");
+        renderCatalogMarketplace(); return;
+      }
+      await stageMarketplaceQuantity(input.closest("[data-catalog-item]")?.dataset.catalogItem, value);
     });
   });
-  grid.querySelectorAll("[data-add-catalog]").forEach((button) => {
-    button.addEventListener("click", () => addMarketplaceItem(button.dataset.addCatalog, button));
-  });
   renderMarketplaceSummary();
-}
-
-async function addMarketplaceItem(optionId, button) {
-  const card = button.closest("[data-catalog-item]");
-  const input = card?.querySelector('input[type="number"]');
-  const quantity = Math.max(1, Math.min(999, Number(input?.value || 1)));
-  requireLogin(() => {
-    setMarketplaceStatus();
-    scheduleMarketplaceQuantitySave(optionId, quantity, 0);
-  });
 }
 
 async function loadMarketplaceItems() {
   const requestId = catalogMarketplaceState.requestId = (catalogMarketplaceState.requestId || 0) + 1;
   catalogMarketplaceState.loading = true;
-  catalogMarketplaceState.loadError = false;
-  setMarketplaceStatus(marketplaceLanguage() === "en" ? "Loading…" : "正在加载…");
+  catalogMarketplaceState.loadError = "";
   renderCatalogMarketplace();
   try {
     const result = await catalogRequest(`/api/v1/catalog/items?type=${encodeURIComponent(catalogMarketplaceState.type)}&lang=${marketplaceLanguage()}`);
     if (requestId !== catalogMarketplaceState.requestId) return;
     catalogMarketplaceState.items = Array.isArray(result.items) ? result.items : [];
     catalogMarketplaceState.categories = Array.isArray(result.categories) ? result.categories : [];
-    setMarketplaceStatus();
   } catch (error) {
     if (requestId !== catalogMarketplaceState.requestId) return;
-    catalogMarketplaceState.loadError = true;
+    catalogMarketplaceState.loadError = `${marketplaceText("requestFailed", "加载失败", "Load failed")}：${error.message}`;
     catalogMarketplaceState.items = [];
     catalogMarketplaceState.categories = [];
-    setMarketplaceStatus(`${marketplaceText("requestFailed", "加载失败", "Load failed")}：${error.message}`, "error");
   } finally {
     if (requestId === catalogMarketplaceState.requestId) {
       catalogMarketplaceState.loading = false;
@@ -426,6 +454,18 @@ function initCatalogMarketplace() {
     search.focus({ preventScroll: true });
   });
   bindCatalogSummaryDrawer();
+  document.getElementById("catalog-summary-update")?.addEventListener("click", () => requireLogin(updateMarketplaceCart));
+  catalogMarketplaceState.ownerId = currentUser?.id || null;
+  subscribeAuth(user => {
+    if (catalogMarketplaceState.ownerId && catalogMarketplaceState.ownerId !== user?.id) {
+      catalogMarketplaceState.pendingQuantities.clear();
+      catalogMarketplaceState.feedback.clear();
+      catalogMarketplaceState.pendingVersions.clear();
+      catalogMarketplaceState.pendingTypes.clear();
+    }
+    catalogMarketplaceState.ownerId = user?.id || null;
+    renderCatalogMarketplace();
+  });
   window.addEventListener("boten:cart-updated", renderCatalogMarketplace);
   renderMarketplaceSummary();
 }

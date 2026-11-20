@@ -21,13 +21,15 @@ function createState() {
   const currentCategoryId = firstModel.categories.some((category) => category.id === preferredCategoryId)
     ? preferredCategoryId
     : getFirstConfigCategoryId(firstModel);
-  const currentColor = firstModel.colors.includes(saved?.currentColor)
-    ? saved.currentColor
+  const preferredColor = saved?.currentColor ?? pageState?.currentColor;
+  const currentColor = firstModel.colors.includes(preferredColor)
+    ? preferredColor
     : getDefaultColor(firstModel);
   const selections = getDefaultSelections(firstModel);
 
+  const storedSelections = (saved && saved.selections) || (pageState && pageState.selections) || {};
   firstModel.categories.forEach((category) => {
-    const savedSelection = saved?.selections?.[category.id];
+    const savedSelection = storedSelections[category.id];
     const validIds = new Set(category.options.map((option) => option.id));
     if (category.multiple && Array.isArray(savedSelection)) {
       selections[category.id] = savedSelection.filter((optionId) => validIds.has(optionId));
@@ -140,7 +142,9 @@ function createState() {
       try {
         sessionStorage.setItem("boten-page-device-state", JSON.stringify({
           currentModelId: snapshot.currentModelId,
-          currentCategoryId: snapshot.currentCategoryId
+          currentCategoryId: snapshot.currentCategoryId,
+          currentColor: snapshot.currentColor,
+          selections: snapshot.selections
         }));
       } catch (_) {}
       this.subscribers.forEach((fn) => fn(snapshot));

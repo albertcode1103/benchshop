@@ -7,13 +7,15 @@
   <meta name="theme-color" content="#182028" />
   <title>BenchShop-工作台</title>
   <link rel="icon" type="image/png" href="../tb/site/LOGO.png" />
-  <link rel="stylesheet" href="admin.css?v=20261018-audit2" />
+  <link rel="stylesheet" href="admin.css?v=20261119-quote-scroll" />
   <script src="../js/runtime-config.js?v=20260911-8"></script>
   <script src="../js/image-manifest.js" defer></script>
   <script src="../js/image-resources.js?v=20261010-images1" defer></script>
   <script>window.addEventListener('error',function(e){var s=document.getElementById('api-status');if(s)s.textContent='后台脚本加载失败：'+(e.message||'请按 Ctrl+F5 刷新');});</script>
-  <script src="admin.js?v=20261018-web-audit3" defer></script>
-  <script src="dashboard.js?v=20260913-dashboard1" defer></script>
+  <script src="../js/catalog-order.js?v=20261111-order1" defer></script>
+  <script src="admin.js?v=20261119-quote-scroll" defer></script>
+  <script src="customers.js?v=20261119-customer-source" defer></script>
+  <script src="dashboard.js?v=20261115-dashboard1" defer></script>
   <script src="catalog-v2.js?v=20261010-images1" defer></script>
 </head>
 <body>
@@ -68,7 +70,7 @@
         <button class="nav-item" data-view="shares" type="button" aria-label="分享记录" title="分享记录"><span class="nav-icon" aria-hidden="true">↗</span><span class="nav-label">分享记录</span></button>
         <button class="nav-item" data-view="inquiries" type="button" aria-label="询价列表" title="询价列表"><span class="nav-icon" aria-hidden="true">?</span><span class="nav-label">询价列表</span></button>
         <button class="nav-item" data-view="quotes" type="button" aria-label="报价管理" title="报价管理"><span class="nav-icon" aria-hidden="true">¥</span><span class="nav-label">报价管理</span></button>
-        <button class="nav-item" data-view="customer-profiles" type="button" aria-label="客户资料" title="客户资料"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-label">客户资料</span></button>
+        <button class="nav-item" data-view="customer-profiles" type="button" aria-label="客户列表" title="客户列表"><span class="nav-icon" aria-hidden="true">◎</span><span class="nav-label">客户列表</span></button>
       </nav>
       <nav class="sidebar-account-nav" aria-label="账号管理">
         <button class="nav-item" data-view="audit" data-admin-only type="button" aria-label="操作审计" title="操作审计"><span class="nav-icon" aria-hidden="true">≣</span><span class="nav-label">操作审计</span></button>
@@ -104,17 +106,30 @@
               <section class="panel"><header class="panel-header"><div><h2>待跟进询价</h2><p>最久未更新优先 · <span data-dashboard-task-scope></span></p></div><button class="text-button" type="button" data-dashboard-queue="followup">查看全部</button></header><div class="dashboard-list" id="dashboard-inquiries"></div></section>
               <section class="panel"><header class="panel-header"><div><h2>报价处理</h2><p data-dashboard-quote-scope></p></div><button class="text-button" type="button" id="dashboard-quotes-all">查看全部</button></header><div class="dashboard-tabs" role="group" aria-label="报价处理分类"><button type="button" data-dashboard-work="drafts" aria-pressed="true">报价草稿</button><button type="button" data-dashboard-work="due" aria-pressed="false">即将到期</button></div><div class="dashboard-list" id="dashboard-work-quotes"></div></section>
             </div>
-            <section class="panel dashboard-section"><header class="panel-header"><div><h2>业务新增趋势</h2><p>按创建日期统计单据 · 北京时间 · 包含今天</p></div><div class="dashboard-tabs" role="group" aria-label="统计天数"><button type="button" data-dashboard-days="7" aria-pressed="false">7天</button><button type="button" data-dashboard-days="30" aria-pressed="true">30天</button></div></header><div class="dashboard-trend-body"><div id="dashboard-trend-totals" class="dashboard-trend-totals"></div><div id="dashboard-chart"></div><div class="dashboard-chart-detail"><label for="dashboard-trend-date">查看每日数据</label><select id="dashboard-trend-date"></select><output id="dashboard-trend-detail" for="dashboard-trend-date"></output></div></div></section>
-            <section class="panel dashboard-section"><header class="panel-header"><div><h2>近期业务</h2><p>询价、分享按创建时间，报价按更新时间</p></div><button class="text-button" id="dashboard-recent-all" type="button">查看全部</button></header><div class="dashboard-tabs" role="group" aria-label="近期业务分类"><button type="button" data-dashboard-recent="inquiries" aria-pressed="true">公共询价</button><button type="button" data-dashboard-recent="quotes" aria-pressed="false" data-dashboard-quote-scope></button><button type="button" data-dashboard-recent="shares" aria-pressed="false">公共分享</button></div><div class="dashboard-list" id="dashboard-recent"></div></section>
-            <section class="panel dashboard-section"><header class="panel-header"><div><h2>目录与分享</h2><p>目录按启用条目／全部条目统计；配置、工具、附件不含已删除条目</p></div></header><div class="dashboard-catalog" id="dashboard-catalog"></div><div class="dashboard-share-summary"><button class="text-button" type="button" data-dashboard-shares="active">有效分享 <strong id="dashboard-active-shares"></strong></button><span>分享累计浏览 <strong id="dashboard-share-views"></strong> 次</span></div></section>
-            <section class="panel dashboard-section" id="dashboard-admin" hidden><header class="panel-header"><div><h2>账号与操作动态</h2><p>仅管理员可见</p></div><button class="text-button" type="button" data-go="audit">全部审计</button></header><div class="dashboard-accounts" id="dashboard-accounts"></div><div class="dashboard-list" id="dashboard-audits"></div></section>
+            <section class="panel dashboard-section">
+              <header class="panel-header"><div><h2>业务新增趋势</h2><p>按创建日期统计 · 北京时间 · 包含今天</p></div><div class="dashboard-tabs" role="group" aria-label="统计天数"><button type="button" data-dashboard-days="7" aria-pressed="false">7 天</button><button type="button" data-dashboard-days="30" aria-pressed="true">30 天</button></div></header>
+              <div class="dashboard-tabs" role="group" aria-label="趋势业务类别"><button type="button" data-dashboard-series="inquiries" aria-pressed="true">询价</button><button type="button" data-dashboard-series="quotes" aria-pressed="false">报价</button><button type="button" data-dashboard-series="shares" aria-pressed="false">分享</button></div>
+              <div class="dashboard-trend-body">
+                <div id="dashboard-trend-totals"></div><div id="dashboard-chart"></div>
+                <div class="dashboard-chart-detail"><label for="dashboard-trend-date">查看每日数据</label><select id="dashboard-trend-date"></select><output id="dashboard-trend-detail" for="dashboard-trend-date"></output><button class="text-button" id="dashboard-day-list" type="button">查看当日记录</button></div>
+                <details class="dashboard-data-details"><summary>每日数据表</summary><table><caption class="sr-only" id="dashboard-trend-label">每日新增记录</caption><thead><tr><th scope="col">日期</th><th scope="col">新增数量</th></tr></thead><tbody id="dashboard-trend-rows"></tbody></table></details>
+              </div>
+            </section>
+            <section class="panel dashboard-section">
+              <header class="panel-header"><div><h2>当前状态分布</h2><p>全部日期 · 按当前业务范围统计</p></div></header>
+              <div class="dashboard-status-grid" id="dashboard-status"></div>
+            </section>
+            <section class="panel dashboard-section"><header class="panel-header"><div><h2>客户</h2></div></header><div class="dashboard-accounts" id="dashboard-customers"></div></section>
+            <section class="panel dashboard-section"><header class="panel-header"><div><h2>近期业务</h2><p>询价、分享按创建时间，报价按更新时间</p></div><button class="text-button" id="dashboard-recent-all" type="button">查看全部</button></header><div class="dashboard-tabs" role="group" aria-label="近期业务分类"><button type="button" data-dashboard-recent="inquiries" aria-pressed="true" data-dashboard-inquiry-scope></button><button type="button" data-dashboard-recent="quotes" aria-pressed="false" data-dashboard-quote-scope></button><button type="button" data-dashboard-recent="shares" aria-pressed="false">公共分享</button></div><div class="dashboard-list" id="dashboard-recent"></div></section>
+            <details class="panel dashboard-section dashboard-management"><summary>目录与分享</summary><div class="dashboard-catalog" id="dashboard-catalog"></div><div class="dashboard-share-summary"><button class="text-button" type="button" data-dashboard-shares="active">有效分享 <strong id="dashboard-active-shares"></strong></button><span>分享累计浏览 <strong id="dashboard-share-views"></strong> 次</span></div></details>
+            <details class="panel dashboard-section dashboard-management" id="dashboard-admin" hidden><summary>账号与操作动态</summary><div class="dashboard-accounts" id="dashboard-accounts"></div><div class="dashboard-list" id="dashboard-audits"></div><div class="dashboard-accounts"><button class="text-button" type="button" data-go="audit">全部审计</button></div></details>
           </div>
         </section>
 
         <section class="view" data-view-panel="products">
           <section class="panel">
             <header class="panel-header"><div><span class="eyebrow">DEVICE CATALOG</span><h2>设备目录</h2><p>调整设备资料、颜色以及该设备允许使用的配置项目。</p></div><div class="panel-header-actions catalog-header-actions" id="product-catalog-actions"></div></header>
-            <div class="table-wrap"><table class="product-catalog-table"><colgroup><col class="product-col-model" /><col class="product-col-title" /><col class="product-col-status" /><col class="product-col-actions" /></colgroup><thead><tr><th>型号</th><th>产品名称</th><th>状态</th><th class="align-right">操作</th></tr></thead><tbody id="products-table"></tbody></table></div>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="设备目录列表，可左右滚动"><table class="product-catalog-table"><colgroup><col class="product-col-model" /><col class="product-col-title" /><col class="product-col-status" /><col class="product-col-actions" /></colgroup><thead><tr><th>型号</th><th>产品名称</th><th>状态</th><th class="align-right">操作</th></tr></thead><tbody id="products-table"></tbody></table></div>
           </section>
         </section>
 
@@ -129,12 +144,12 @@
           <section class="panel">
             <header class="panel-header account-panel-header"><div><span class="eyebrow">ACCESS CONTROL</span><h2>账号管理</h2><p>分别维护账号资料、权限、密码和生命周期；敏感修改会撤销该账号的登录状态。</p></div><button class="button button-secondary" id="add-user-button" type="button">新建账号</button></header>
             <form class="account-toolbar" id="user-filter-form" role="search">
-              <label class="account-search"><span class="sr-only">搜索账号</span><input id="user-search" name="q" type="search" autocomplete="off" placeholder="搜索姓名、邮箱或手机号" /></label>
+              <label class="account-search"><span>搜索账号</span><input id="user-search" name="q" type="search" autocomplete="off" placeholder="搜索姓名、邮箱或手机号" /></label>
               <div class="role-filter" id="user-role-filter" role="group" aria-label="账号角色筛选"><button type="button" class="active" aria-pressed="true" data-user-role="all">全部</button><button type="button" aria-pressed="false" data-user-role="admin">管理员</button><button type="button" aria-pressed="false" data-user-role="sales">业务员</button><button type="button" aria-pressed="false" data-user-role="customer">用户</button></div>
               <label class="account-filter-field"><span>状态</span><select id="user-status-filter" name="status"><option value="all">全部状态</option><option value="enabled">正常</option><option value="disabled">已停用</option></select></label>
               <label class="archive-filter"><input id="user-archived-filter" type="checkbox" /><span>查看已归档</span></label>
             </form>
-            <div class="table-wrap"><table><thead><tr><th>用户</th><th>联系方式</th><th>角色</th><th>状态</th><th class="align-right">操作</th></tr></thead><tbody id="users-table"></tbody></table></div>
+            <div class="table-wrap" tabindex="0" role="region" aria-label="账号列表，可左右滚动"><table class="account-record-table"><thead><tr><th>用户</th><th>联系方式</th><th>角色</th><th>状态</th><th class="align-right">操作</th></tr></thead><tbody id="users-table"></tbody></table></div>
             <footer class="account-pagination"><span id="user-page-summary">共 0 个账号</span><div><button class="button button-quiet" id="user-page-prev" type="button">上一页</button><button class="button button-quiet" id="user-page-next" type="button">下一页</button></div></footer>
           </section>
         </section>
@@ -143,23 +158,35 @@
           <section class="panel">
           <header class="panel-header"><div><span class="eyebrow">SHARED CONFIGS</span><h2>分享记录</h2><p>搜索客户分享内容、查看使用情况或维护分享状态。</p></div></header>
             <form class="share-filter-toolbar" id="share-filter-form" role="search">
-              <label class="share-query-field"><span>搜索全部信息</span><input id="share-query" type="search" autocomplete="off" placeholder="分享码、客户、联系方式、设备、配置、工具或附件" /></label>
+              <label class="share-query-field"><span>搜索</span><input id="share-query" type="search" autocomplete="off" placeholder="分享码、发送人、联系方式、设备、配置、工具或附件" /></label>
               <label><span>状态</span><select id="share-status-filter"><option value="all">全部</option><option value="active" selected>有效</option><option value="expired">已过期</option><option value="closed">已关闭</option></select></label>
               <div class="share-filter-actions"><button class="button button-secondary" type="submit">筛选</button><button class="button button-quiet" id="share-filter-reset" type="button">重置</button></div>
             </form>
-            <div class="table-wrap business-table-wrap" tabindex="0" role="region" aria-label="分享记录列表，可左右滑动"><table class="business-table shares-business-table"><colgroup><col class="share-col-code" /><col class="share-col-customer" /><col class="share-col-content" /><col class="share-col-status" /><col class="share-col-quote" /><col class="share-col-actions" /></colgroup><thead><tr><th>分享记录</th><th>客户</th><th>分享内容</th><th>状态与访问</th><th>报价</th><th class="align-right">操作</th></tr></thead><tbody id="shares-table"></tbody></table></div>
+            <p class="business-filter-scope" id="share-scope-summary" role="status" hidden></p>
+            <div class="table-wrap business-table-wrap" tabindex="0" role="region" aria-label="分享记录列表，可左右滑动">
+              <table class="business-table shares-business-table">
+                <colgroup><col class="share-col-code" /><col class="share-col-sender" /><col class="share-col-note" /><col class="share-col-content" /><col class="share-col-status" /><col class="share-col-actions" /></colgroup>
+                <thead><tr><th>分享记录</th><th>发送人</th><th>分享备注</th><th>分享内容</th><th>状态与访问</th><th class="align-right">操作</th></tr></thead>
+                <tbody id="shares-table"></tbody>
+              </table>
+            </div>
             <footer class="account-pagination"><span id="share-page-summary">共 0 条</span><div><button class="button button-quiet" id="share-page-prev" type="button">上一页</button><button class="button button-quiet" id="share-page-next" type="button">下一页</button></div></footer>
           </section>
         </section>
         <section class="view" data-view-panel="quotes">
-          <section class="panel"><header class="panel-header"><div><span class="eyebrow">QUOTES</span><h2>报价管理</h2><p>管理报价草稿、已发送版本和归档记录。</p></div></header><form class="share-filter-toolbar quote-filter-toolbar" id="quote-filter-form" role="search"><label class="share-query-field"><span>搜索全部信息</span><input id="quote-query" name="query" type="search" autocomplete="off" placeholder="报价编号、标题、客户、来源或业务员" /></label><label><span>状态</span><select id="quote-status-filter" name="status"><option value="all">全部</option><option value="draft">草稿</option><option value="sent">已发送</option><option value="archived">已归档</option></select></label><label><span>到期提醒</span><select id="quote-due-filter"><option value="all">全部</option><option value="due">7天内到期 · 已发送</option></select></label><div class="share-filter-actions"><button class="button button-secondary" type="submit">筛选</button><button class="button button-quiet" id="quote-filter-reset" type="button">重置</button></div></form><div class="table-wrap business-table-wrap" tabindex="0" role="region" aria-label="报价管理列表，可左右滑动"><table class="business-table quotes-business-table"><colgroup><col class="quote-col-document" /><col class="quote-col-customer" /><col class="quote-col-status" /><col class="quote-col-owner" /><col class="quote-col-total" /><col class="quote-col-actions" /></colgroup><thead><tr><th>报价单</th><th>客户</th><th>状态</th><th>业务员与更新</th><th>总价</th><th class="align-right">操作</th></tr></thead><tbody id="quotes-table"></tbody></table></div></section>
+          <section class="panel"><header class="panel-header"><div><span class="eyebrow">QUOTES</span><h2>报价管理</h2><p>管理草稿、已导出、已发送和已归档的报价。</p></div><button class="button button-primary" id="new-quote-button" type="button" aria-haspopup="dialog">新建报价</button></header><form class="share-filter-toolbar quote-filter-toolbar" id="quote-filter-form" role="search"><label class="share-query-field"><span>搜索</span><input id="quote-query" name="query" type="search" autocomplete="off" placeholder="报价编号、标题、客户、来源或业务员" /></label><label><span>状态</span><select id="quote-status-filter" name="status"><option value="all">全部</option><option value="unexported">草稿</option><option value="exported">已导出</option><option value="draft" hidden>全部草稿（含已导出）</option><option value="sent">已发送</option><option value="archived">已归档</option></select></label><label><span>到期提醒</span><select id="quote-due-filter"><option value="all">全部</option><option value="due">7天内到期 · 已发送</option></select></label><div class="share-filter-actions"><button class="button button-secondary" type="submit">筛选</button><button class="button button-quiet" id="quote-filter-reset" type="button">重置</button></div></form><p class="business-filter-scope" id="quote-scope-summary" role="status" hidden></p><div class="table-wrap business-table-wrap" tabindex="0" role="region" aria-label="报价管理列表，可左右滑动"><table class="business-table quotes-business-table"><colgroup><col class="quote-col-document" /><col class="quote-col-owner" /><col class="quote-col-customer" /><col class="quote-col-overview" /><col class="quote-col-total" /><col class="quote-col-status" /><col class="quote-col-actions" /></colgroup><thead><tr><th>报价单</th><th>经办人</th><th>客户</th><th>订单概览</th><th class="align-right">币种与金额</th><th>状态</th><th class="align-right">操作</th></tr></thead><tbody id="quotes-table"></tbody></table></div><footer class="account-pagination"><span id="quote-page-summary">共 0 条</span><div><button class="button button-quiet" id="quote-page-prev" type="button">上一页</button><button class="button button-quiet" id="quote-page-next" type="button">下一页</button></div></footer></section>
         </section>
         <section class="view" data-view-panel="customer-profiles">
           <section class="panel">
-            <header class="panel-header account-panel-header"><div><span class="eyebrow">CUSTOMER PROFILES</span><h2>客户资料</h2><p>维护业务员共享的客户资料；已注册客户账号的基础资料不会被覆盖。</p></div><button class="button button-secondary" id="add-customer-profile" type="button">添加客户资料</button></header>
-            <form class="account-toolbar" id="customer-profile-filter" role="search"><label class="account-search"><span class="sr-only">搜索客户资料</span><input id="customer-profile-query" type="search" maxlength="200" autocomplete="off" placeholder="搜索姓名、邮箱或手机号" /></label><button class="button button-secondary" type="submit">搜索</button></form>
+            <header class="panel-header account-panel-header"><div><span class="eyebrow">CUSTOMER LIST</span><h2>客户列表</h2><p>客户资料按所属业务员独立管理，管理员可查看和维护；已注册客户账号的基础资料不会被覆盖。</p></div><button class="button button-secondary" id="add-customer-profile" type="button">添加客户资料</button></header>
+            <form class="account-toolbar" id="customer-profile-filter" role="search">
+              <label class="account-search"><span>搜索客户</span><input id="customer-profile-query" type="search" maxlength="200" autocomplete="off" placeholder="搜索姓名、邮箱或手机号" /></label>
+              <label class="account-filter-field"><span>认领状态</span><select id="customer-workspace-ownership"><option value="all">全部状态</option><option value="unclaimed">未认领</option><option value="claimed">已认领</option></select></label>
+              <label class="account-filter-field"><span>客户来源</span><select id="customer-workspace-source"><option value="all">所有客户</option><option value="claimed">我认领的</option><option value="created" selected>我创建的</option><option value="mine" hidden>我的客户</option></select></label>
+              <button class="button button-secondary" type="submit">搜索</button>
+            </form>
             <div class="customer-profile-feedback"><span id="customer-profile-status" role="status"></span><button class="button button-secondary" id="customer-profile-retry" type="button" hidden>重试</button></div>
-            <div class="table-wrap" tabindex="0" aria-label="客户资料列表"><table><thead><tr><th>客户</th><th>联系方式</th><th>关联账号</th><th>最近更新</th><th class="align-right">操作</th></tr></thead><tbody id="customer-profiles-table"></tbody></table></div>
+            <div class="table-wrap business-table-wrap" tabindex="0" role="region" aria-label="客户列表，可左右滚动"><table class="business-table customer-business-table"><thead><tr><th>客户</th><th>联系方式</th><th>关联账号</th><th>最近更新</th><th class="align-right">操作</th></tr></thead><tbody id="customer-profiles-table"></tbody></table></div>
             <footer class="customer-profile-pagination"><span id="customer-profile-page-info"></span><div><button class="button button-secondary" id="customer-profile-prev" type="button">上一页</button><button class="button button-secondary" id="customer-profile-next" type="button">下一页</button></div></footer>
           </section>
         </section>
@@ -167,17 +194,24 @@
           <section class="panel">
             <header class="panel-header"><div><span class="eyebrow">CUSTOMER INQUIRIES</span><h2>询价列表</h2><p>客户主动联系销售的请求。分享记录不会自动生成询价。</p></div></header>
             <form class="share-filter-toolbar" id="inquiry-filter-form" role="search">
-              <label class="share-query-field"><span>搜索全部信息</span><input id="inquiry-query" type="search" autocomplete="off" placeholder="询价编号、客户姓名、邮箱或手机号" /></label>
+              <label class="share-query-field"><span>搜索</span><input id="inquiry-query" type="search" autocomplete="off" placeholder="询价编号、联系人姓名、邮箱或电话" /></label>
               <label><span>状态</span><select id="inquiry-status-filter"><option value="all">全部</option><option value="business_new">新询价</option><option value="business_assigned">已分配</option><option value="business_contacted">已联系</option><option value="business_pending">待报价</option><option value="business_sent">已报价</option><option value="business_archived">报价已归档</option><option value="business_closed">已完成</option><option value="business_cancelled">客户已取消</option></select></label>
-              <label><span>待办范围</span><select id="inquiry-queue-filter"><option value="all">全部询价</option><option value="followup">待跟进</option><option value="stale">待跟进 · 3天未更新</option></select></label>
+              <label><span>待办范围</span><select id="inquiry-queue-filter"><option value="all">全部询价</option><option value="followup">待跟进</option><option value="unassigned">未分配</option><option value="stale">待跟进 · 3天未更新</option></select></label>
               <div class="share-filter-actions"><button class="button button-secondary" type="submit">筛选</button><button class="button button-quiet" id="inquiry-filter-reset" type="button">重置</button></div>
             </form>
-            <div class="table-wrap business-table-wrap inquiry-table-wrap" tabindex="0" role="region" aria-label="询价列表，可左右滑动"><table class="business-table inquiries-business-table"><colgroup><col class="inquiry-col-number" /><col class="inquiry-col-customer" /><col class="inquiry-col-content" /><col class="inquiry-col-progress" /><col class="inquiry-col-created" /><col class="inquiry-col-actions" /></colgroup><thead><tr><th>询价</th><th>客户</th><th>询价内容</th><th>业务进度</th><th>创建时间</th><th class="align-right">操作</th></tr></thead><tbody id="inquiries-table"></tbody></table></div>
+            <p class="business-filter-scope" id="inquiry-scope-summary" role="status" hidden></p>
+            <div class="table-wrap business-table-wrap inquiry-table-wrap" tabindex="0" role="region" aria-label="询价列表，可左右滑动">
+              <table class="business-table inquiries-business-table">
+                <colgroup><col class="inquiry-col-number" /><col class="inquiry-col-sender" /><col class="inquiry-col-note" /><col class="inquiry-col-content" /><col class="inquiry-col-progress" /><col class="inquiry-col-actions" /></colgroup>
+                <thead><tr><th>询价</th><th>询价联系人</th><th>询价备注</th><th>询价内容</th><th>业务进度</th><th class="align-right">操作</th></tr></thead>
+                <tbody id="inquiries-table"></tbody>
+              </table>
+            </div>
             <footer class="account-pagination"><span id="inquiry-page-summary">共 0 条</span><div><button class="button button-quiet" id="inquiry-page-prev" type="button">上一页</button><button class="button button-quiet" id="inquiry-page-next" type="button">下一页</button></div></footer>
           </section>
         </section>
         <section class="view" data-view-panel="audit">
-          <section class="panel"><header class="panel-header"><div><span class="eyebrow">AUDIT LOG</span><h2>操作审计</h2><p>记录管理员和业务员的写入操作；为保护隐私，不保存密码或表单正文。</p></div><button class="button button-secondary" id="refresh-audit" type="button">刷新记录</button></header><div class="table-wrap"><table><thead><tr><th>时间</th><th>操作者</th><th>操作</th><th>资源</th><th>结果</th></tr></thead><tbody id="audit-table"></tbody></table></div></section>
+          <section class="panel"><header class="panel-header"><div><span class="eyebrow">AUDIT LOG</span><h2>操作审计</h2><p>记录管理员和业务员的写入操作；为保护隐私，不保存密码或表单正文。</p></div><button class="button button-secondary" id="refresh-audit" type="button">刷新记录</button></header><div class="table-wrap" tabindex="0" role="region" aria-label="操作审计列表，可左右滚动"><table class="audit-record-table"><thead><tr><th>时间</th><th>操作者</th><th>操作</th><th>资源</th><th>结果</th></tr></thead><tbody id="audit-table"></tbody></table></div></section>
         </section>
       </div>
     </main>
@@ -196,6 +230,7 @@
         <button class="editor-tab" id="editor-tab-pricing" role="tab" aria-selected="false" aria-controls="editor-panel-pricing" tabindex="-1" type="button" data-editor-tab="pricing">基础价格</button>
         <button class="editor-tab" id="editor-tab-options" role="tab" aria-selected="false" aria-controls="editor-panel-options" tabindex="-1" type="button" data-editor-tab="options">可选配置</button>
       </div>
+      <p class="product-editor-tabs-hint">左右滑动查看更多标签</p>
       <section class="editor-panel active" id="editor-panel-basic" role="tabpanel" aria-labelledby="editor-tab-basic" data-editor-panel="basic">
         <div class="form-error editor-module-error" data-product-module-error="basic" role="alert" tabindex="-1" hidden></div>
         <div class="form-grid">
@@ -226,7 +261,7 @@
         <div class="form-error editor-module-error" data-product-module-error="options" role="alert" tabindex="-1" hidden></div>
         <div class="editor-section-heading"><div><h3>可选配置</h3><p>只关联“可选配置”目录；维修工具和设备附件不会出现在这里。</p></div></div>
         <div class="mapping-toolbar" aria-label="配置筛选工具">
-          <label class="mapping-search"><span class="sr-only">搜索配置</span><input id="mapping-search" type="search" placeholder="搜索编号或中英文名称" autocomplete="off" /></label>
+          <label class="mapping-search"><span>搜索配置</span><input id="mapping-search" type="search" placeholder="搜索编号或中英文名称" autocomplete="off" /></label>
           <div class="mapping-filters" role="group" aria-label="配置筛选"><button type="button" class="active" data-mapping-filter="all">全部</button><button type="button" data-mapping-filter="selected">仅已选择</button><button type="button" data-mapping-filter="unselected">仅未选择</button></div>
           <button class="button button-secondary" id="mapping-expand-all" type="button">展开全部</button>
         </div>

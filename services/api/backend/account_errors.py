@@ -4,6 +4,8 @@ from typing import Any, Dict, Optional
 
 
 ACCOUNT_ERROR_MESSAGES = {
+    "WECHAT_FLOW_EXPIRED": {"zh-CN": "微信授权已失效，请重新发起微信登录", "en": "WeChat authorization expired. Start WeChat sign-in again"},
+    "WECHAT_ALREADY_BOUND": {"zh-CN": "微信或网站账号已有绑定，请使用原账号登录后核对", "en": "This WeChat or website account is already linked. Sign in with the original account to review"},
     "CUSTOMER_PROFILE_ACCOUNT_EXISTS": {"zh-CN": "该账号已有客户资料，请查看已有资料后再编辑", "en": "This account already has a customer profile. Open the existing profile to edit it"},
     "ACCOUNT_NOT_FOUND": {"zh-CN": "账号不存在或已被移除", "en": "The account no longer exists"},
     "ACCOUNT_EMAIL_INVALID": {"zh-CN": "邮箱格式无效", "en": "Enter a valid email address"},
@@ -57,6 +59,7 @@ ACCOUNT_ERROR_MESSAGES = {
     "SHARE_NO_AVAILABLE_ITEMS": {"zh-CN": "该分享中没有当前可加入购物车的内容", "en": "This share has no items currently available to add"},
     "QUOTE_NOT_FOUND": {"zh-CN": "报价单不存在、已撤回或无权查看", "en": "The quotation was not found, was withdrawn, or is unavailable to this account"},
     "QUOTE_RECIPIENT_REQUIRED": {"zh-CN": "无法识别报价接收账号，请选择客户后再发送", "en": "Select a customer account before sending the quotation"},
+    "QUOTE_PUBLISHED_REVISION_REQUIRED": {"zh-CN": "旧版报价请先保存为新版报价，再发送给客户。", "en": "Save this legacy quotation in the current format before sending it."},
     "QUOTE_RECIPIENT_UNAVAILABLE": {"zh-CN": "接收账号不是有效客户账号。请在客户信息中重新选择客户，或解除绑定后保存报价；发送需要有效客户账号。", "en": "The recipient is not an available customer account. Select a customer in Customer info, or unlink the account to save. Sending requires an available customer account."},
     "QUOTE_RECIPIENT_PROFILE_MISMATCH": {"zh-CN": "接收账号与所选客户资料不一致，请在客户信息中重新选择客户。", "en": "The recipient does not match the customer profile. Select the customer again in Customer info."},
     "QUOTE_DELIVERY_NOT_FOUND": {"zh-CN": "没有可撤回的报价发送记录", "en": "No active quotation delivery was found to withdraw"},
@@ -77,6 +80,7 @@ ACCOUNT_ERROR_MESSAGES = {
     "INQUIRY_OPTION_UNAVAILABLE": {"zh-CN": "部分已选配置已停用或删除，请重新选择后提交", "en": "Some selected options are inactive or removed. Review the selection and submit again"},
     "INQUIRY_CART_ITEM_UNAVAILABLE": {"zh-CN": "购物车中有内容已被移除或无权访问，请刷新购物车后重试", "en": "A cart item was removed or is no longer accessible. Refresh the cart and try again"},
     "INQUIRY_DUPLICATE_REQUEST": {"zh-CN": "该询价正在处理，请不要重复提交", "en": "This inquiry is already being processed. Do not submit it again"},
+    "INQUIRY_REQUEST_CONFLICT": {"zh-CN": "此提交标识已用于其他询价。请先查看我的询价确认结果。", "en": "This submission key is already in use. Check My Inquiries before submitting again."},
     "INQUIRY_NOT_FOUND": {"zh-CN": "询价记录不存在或已被移除", "en": "The inquiry record was not found or was removed"},
     "INQUIRY_ACCESS_DENIED": {"zh-CN": "无权查看或操作该询价", "en": "You do not have permission to access this inquiry"},
     "INQUIRY_ALREADY_CANCELLED": {"zh-CN": "该询价已经取消", "en": "This inquiry has already been cancelled"},
@@ -141,6 +145,14 @@ ACCOUNT_ERROR_MESSAGES = {
 
 
 ACCOUNT_ERROR_MESSAGES["SHARE_QUOTA_EXCEEDED"] = {"zh-CN": "有效分享已达 {limit} 份，请前往个人中心关闭或删除后重试。", "en": "You have reached {limit} active shares. Close or delete a share in your account and try again."}
+
+
+ACCOUNT_ERROR_MESSAGES.update({
+    "CUSTOMER_ASSIGNED_ELSEWHERE": {"zh-CN": "该客户已由其他业务员跟进。", "en": "Another staff member is responsible for this customer."},
+    "CUSTOMER_TRANSFER_REQUIRED": {"zh-CN": "此客户有待交接业务，请由管理员统一处理。", "en": "Ask an administrator to transfer this customer’s active work."},
+    "CUSTOMER_TRANSFER_CONFLICT": {"zh-CN": "客户或相关业务已变化，请重新预览转交内容。", "en": "The customer or their work has changed. Review a fresh transfer preview."},
+    "CUSTOMER_QUOTE_SELECTION_REQUIRED": {"zh-CN": "此来源已有多份交接报价，请在报价列表选择要继续的报价。", "en": "Multiple quotations were handed off for this source. Select one from the quotation list."},
+})
 
 
 class AccountError(Exception):

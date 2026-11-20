@@ -2,12 +2,15 @@
 
 import hashlib
 from .pdf_identity import pdf_identity
+from .catalog_order import catalog_code_key
+from .quote_lines import line_price, positive_integer, visible_quote_lines
 from .account_errors import AccountError
 import logging
 import os
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from io import BytesIO
 from pathlib import Path
 import re
@@ -99,7 +102,7 @@ PDF_COPY = {
         "note": "备注", "no_note": "无备注", "file_code": "文件编码", "generated": "生成时间",
         "device": "设备", "model": "设备型号", "device_name": "设备名称", "appearance": "外观颜色",
         "motor": "电机配置", "power": "电源配置", "channel": "通道配置",
-        "base_price": "设备基础价格", "basic_configuration": "基础配置", "optional_configuration": "可选配置",
+        "device_basics": "设备基本信息", "device_base_config": "设备基础配置", "power_fee": "基础供电费用", "standalone_kits": "单独选购套件", "base_price": "设备基础价格", "basic_configuration": "基础配置", "optional_configuration": "可选配置",
         "tools": "维修工具", "accessories": "设备附件", "other": "其他项目",
         "number": "序号", "item_code": "编号", "item_name": "名称", "quantity": "数量", "unit_price": "单价", "image": "图片",
         "subtotal": "小计", "group_subtotal": "分组小计", "total": "合计", "unavailable": "已失效",
@@ -114,7 +117,7 @@ PDF_COPY = {
         "note": "Note", "no_note": "No note", "file_code": "Document Code", "generated": "Generated",
         "device": "Device", "model": "Model", "device_name": "Device Name", "appearance": "Appearance",
         "motor": "Motor", "power": "Power Supply", "channel": "Channels",
-        "base_price": "Device Base Price", "basic_configuration": "Basic Configuration", "optional_configuration": "Optional Configuration",
+        "device_basics": "Basic Device Information", "device_base_config": "Base Device Configuration", "power_fee": "Base Power Charge", "standalone_kits": "Test Kits Only", "base_price": "Device Base Price", "basic_configuration": "Basic Configuration", "optional_configuration": "Optional Configuration",
         "tools": "Service Tools", "accessories": "Accessories", "other": "Other Items",
         "number": "No.", "item_code": "Part No.", "item_name": "Name", "quantity": "Qty", "unit_price": "Unit Price", "image": "Image",
         "subtotal": "Subtotal", "group_subtotal": "Group Subtotal", "total": "Total", "unavailable": "Unavailable",
@@ -141,6 +144,7 @@ class PdfDocumentContext:
     is_share: bool = False
     extra_fields: Optional[List[Tuple[str, Any]]] = None
     layout: str = "text"
+    prices_omitted: bool = False
     image_cache: Dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
@@ -216,6 +220,14 @@ def _safe_money(value: Any) -> float:
         return 0.0
 
 
+def _money_round(value: Any) -> float:
+    """Round a major-unit amount to cents with ROUND_HALF_UP."""
+    try:
+        return float(Decimal(str(value)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP))
+    except (InvalidOperation, TypeError, ValueError):
+        return _safe_money(value)
+
+
 class _EmphasizedParagraph(Paragraph):
     """Embolden embedded CJK glyphs without modifying the licensed font file."""
 
@@ -243,10 +255,10 @@ def _styles() -> Dict[str, ParagraphStyle]:
         "card_title": ParagraphStyle("BotenCardTitle", parent=base["BodyText"], fontName=FONT_NAME, fontSize=8.2, leading=11, textColor=BRAND_BLUE),
         "card_label": ParagraphStyle("BotenCardLabel", parent=base["BodyText"], fontName=FONT_NAME, fontSize=7.5, leading=10, textColor=TEXT_GRAY),
         "card_value": ParagraphStyle("BotenCardValue", parent=base["BodyText"], fontName=FONT_NAME, fontSize=8.7, leading=12, textColor=TEXT_MAIN),
-        "section": ParagraphStyle("BotenSection", parent=base["Heading2"], fontName=FONT_NAME, fontSize=12, leading=16, textColor=TEXT_MAIN, alignment=TA_LEFT),
+        "section": ParagraphStyle("BotenSection", parent=base["Heading2"], fontName=FONT_NAME, fontSize=12, leading=16, textColor=colors.white, alignment=TA_LEFT),
         "subsection": ParagraphStyle("BotenSubsection", parent=base["Heading3"], fontName=FONT_NAME, fontSize=9, leading=12, textColor=BRAND_BLUE),
         "body": ParagraphStyle("BotenBody", parent=base["BodyText"], fontName=FONT_NAME, fontSize=8.5, leading=12, textColor=TEXT_MAIN),
-        "header": ParagraphStyle("BotenHeader", parent=base["BodyText"], fontName=FONT_NAME, fontSize=8, leading=11, textColor=colors.white),
+        "header": ParagraphStyle("BotenHeader", parent=base["BodyText"], fontName=FONT_NAME, fontSize=8, leading=11, textColor=TEXT_MAIN),
         "money": ParagraphStyle("BotenMoney", parent=base["BodyText"], fontName=FONT_NAME, fontSize=8.5, leading=12, textColor=TEXT_MAIN, alignment=TA_RIGHT),
         "total": ParagraphStyle("BotenTotal", parent=base["Heading2"], fontName=FONT_NAME, fontSize=14, leading=18, alignment=TA_RIGHT, textColor=BRAND_BLUE),
         "total_label": ParagraphStyle("BotenTotalLabel", parent=base["BodyText"], fontName=FONT_NAME, fontSize=10, leading=14, textColor=colors.white),
@@ -321,6 +333,8 @@ def _status_label(value: Any, language: str) -> str:
 def _intro_story(context: PdfDocumentContext, styles: Dict[str, ParagraphStyle]) -> List[Any]:
     copy = PDF_COPY[context.language]
     story: List[Any] = [_paragraph(_title_for(context), styles["title"])]
+    if context.prices_omitted:
+        story.append(_paragraph("Prices omitted" if context.language == "en" else "无价格版本", styles["body"]))
     customer_values = _party_values(context.customer or {}, copy)
     if context.kind == "quote":
         party = context.customer or {}
@@ -336,7 +350,7 @@ def _intro_story(context: PdfDocumentContext, styles: Dict[str, ParagraphStyle])
         context.note or copy["no_note"],
         styles,
         82 * mm,
-    ) if context.kind == "configuration" and context.is_share else None
+    ) if context.kind == "configuration" and (context.is_share or context.note) else None
     party_row = _card_row(customer_card, salesperson_card or configuration_note_card)
     if party_row:
         story.extend([party_row, Spacer(1, 3 * mm)])
@@ -438,26 +452,38 @@ def _build_document(context: PdfDocumentContext, story: Sequence[Any]) -> bytes:
     return stream.getvalue()
 
 
-def _summary_table(items: Iterable[Tuple[str, Any]], styles: Dict[str, ParagraphStyle]) -> Optional[Table]:
+def _summary_table(items: Iterable[Tuple[str, Any]], styles: Dict[str, ParagraphStyle], title: str, *, image: Optional[PdfImage] = None) -> Optional[Table]:
     visible = [(label, _clean(value)) for label, value in items if _is_configured(value)]
     if not visible:
         return None
     rows = [[_paragraph(label, styles["card_label"], ""), _paragraph(value, styles["card_value"], "")] for label, value in visible]
-    table = Table(rows, colWidths=[34 * mm, 136 * mm], hAlign="LEFT")
+    widths = [34 * mm, 136 * mm]
+    image_style = []
+    if image is not None:
+        for row in rows:
+            row.append("")
+        rows[0][-1] = image
+        image_style = [
+            ("SPAN", (2, 1), (2, min(5, len(rows)))),
+            ("ALIGN", (2, 1), (2, 1), "CENTER"),
+            ("VALIGN", (2, 1), (2, 1), "MIDDLE"),
+        ]
+        widths = [34 * mm, 96 * mm, 40 * mm]
+    rows.insert(0, [_paragraph(title, styles["subsection"])] + [""] * (len(widths) - 1))
+    table = Table(rows, colWidths=widths, hAlign="LEFT", repeatRows=1)
     table.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (0, -1), LIGHT_GRAY), ("BOX", (0, 0), (-1, -1), 0.5, BORDER_GRAY),
+        ("SPAN", (0, 0), (-1, 0)), ("BACKGROUND", (0, 0), (-1, 0), LIGHT_BLUE), ("BOX", (0, 0), (-1, -1), 0.5, BORDER_GRAY),
         ("INNERGRID", (0, 0), (-1, -1), 0.35, BORDER_GRAY), ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7),
         ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-    ]))
+    ] + image_style))
     return table
 
 
 def _table_style(right_columns: Sequence[int] = (), title_row: bool = False) -> TableStyle:
     header_row = 1 if title_row else 0
     commands: List[Tuple[Any, ...]] = [
-        ("BACKGROUND", (0, header_row), (-1, header_row), BRAND_BLUE), ("TEXTCOLOR", (0, header_row), (-1, header_row), colors.white),
-        ("ROWBACKGROUNDS", (0, header_row + 1), (-1, -1), [colors.white, LIGHT_GRAY]),
+        ("BACKGROUND", (0, header_row), (-1, header_row), LIGHT_GRAY), ("TEXTCOLOR", (0, header_row), (-1, header_row), TEXT_MAIN),
         ("BOX", (0, 0), (-1, -1), 0.5, BORDER_GRAY), ("INNERGRID", (0, header_row), (-1, -1), 0.3, BORDER_GRAY),
         ("VALIGN", (0, 0), (-1, -1), "TOP"), ("LEFTPADDING", (0, 0), (-1, -1), 6),
         ("RIGHTPADDING", (0, 0), (-1, -1), 6), ("TOPPADDING", (0, 0), (-1, -1), 5), ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
@@ -512,7 +538,7 @@ def _selected_single(snapshot: Dict[str, Any], category_id: str) -> str:
 def _section_heading(text: str, styles: Dict[str, ParagraphStyle]) -> Table:
     table = Table([[_paragraph(text, styles["section"], "")]], colWidths=[170 * mm], hAlign="LEFT")
     table.keepWithNext = True
-    table.setStyle(TableStyle([("LINEBELOW", (0, 0), (-1, -1), 1, ACCENT_BLUE), ("LEFTPADDING", (0, 0), (-1, -1), 0), ("RIGHTPADDING", (0, 0), (-1, -1), 0), ("TOPPADDING", (0, 0), (-1, -1), 0), ("BOTTOMPADDING", (0, 0), (-1, -1), 2)]))
+    table.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, -1), BRAND_BLUE), ("LEFTPADDING", (0, 0), (-1, -1), 7), ("RIGHTPADDING", (0, 0), (-1, -1), 7), ("TOPPADDING", (0, 0), (-1, -1), 6), ("BOTTOMPADDING", (0, 0), (-1, -1), 6)]))
     return table
 
 
@@ -555,16 +581,16 @@ def _pdf_image_content(reference: str, cache: Dict[str, Any]):
     return cache[reference]
 
 
-def _pdf_thumbnail(item: Dict[str, Any], cache: Dict[str, Any], styles: Dict[str, ParagraphStyle]):
+def _pdf_thumbnail(item: Dict[str, Any], cache: Dict[str, Any], styles: Dict[str, ParagraphStyle], max_size: float = 20 * mm):
     resolved = _pdf_image_content(item.get("image_path") or item.get("image"), cache)
     if resolved is None:
         return _paragraph("—", styles["body"])
     content, width, height = resolved
-    scale = min(20 * mm / width, 20 * mm / height)
+    scale = min(max_size / width, max_size / height)
     return PdfImage(BytesIO(content), width=width * scale, height=height * scale)
 
 
-def _item_table(title: str, items: Sequence[Dict[str, Any]], styles: Dict[str, ParagraphStyle], language: str, currency: str = "", include_prices: bool = False, start_index: int = 1, grand_total: Optional[float] = None, primary_group: bool = False, *, layout: str = "text", image_cache: Optional[Dict[str, Any]] = None) -> Tuple[Table, float]:
+def _item_table(title: Optional[str], items: Sequence[Dict[str, Any]], styles: Dict[str, ParagraphStyle], language: str, currency: str = "", include_prices: bool = False, start_index: int = 1, grand_total: Optional[float] = None, primary_group: bool = False, *, layout: str = "text", image_cache: Optional[Dict[str, Any]] = None) -> Tuple[Table, float]:
     copy = PDF_COPY[language]
     headers = [copy["number"], copy["item_code"], copy["item_name"], copy["quantity"]]
     widths = [12 * mm, 30 * mm, 108 * mm, 20 * mm]
@@ -577,7 +603,9 @@ def _item_table(title: str, items: Sequence[Dict[str, Any]], styles: Dict[str, P
     if illustrated:
         headers.append(copy["image"])
         widths = [value * mm for value in ([10, 22, 43, 12, 26, 33, 24] if include_prices else [12, 28, 86, 20, 24])]
-    rows: List[List[Any]] = [[_paragraph(title, styles["section" if primary_group else "subsection"], "")] + [""] * (len(headers) - 1)]
+    rows: List[List[Any]] = []
+    if title is not None:
+        rows.append([_paragraph(title, styles["section" if primary_group else "subsection"], "")] + [""] * (len(headers) - 1))
     rows.append([_paragraph(label, styles["header"], "") for label in headers])
     subtotal = 0.0
     visible_items = [item for item in items if _positive_quantity(item.get("quantity")) > 0]
@@ -585,27 +613,31 @@ def _item_table(title: str, items: Sequence[Dict[str, Any]], styles: Dict[str, P
         quantity = _positive_quantity(item.get("quantity"))
         row: List[Any] = [_paragraph(start_index + offset, styles["body"]), _paragraph(_display_item_code(item), styles["body"]), _paragraph(_display_item_name(item, language), styles["body"]), _paragraph(quantity, styles["money"])]
         if include_prices:
-            price = _safe_money(item.get("price", item.get("quoted_price")))
-            line_total = price * quantity
-            subtotal += line_total
-            row.extend([_paragraph("{} {:,.2f}".format(currency, price), styles["money"]), _paragraph("{} {:,.2f}".format(currency, line_total), styles["money"])])
+            price = line_price(item)
+            line_total = _money_round(price * quantity)
+            subtotal = _money_round(subtotal + line_total)
+            pending = bool(item.get('price_pending')) and price == 0
+            pending_label = 'Pending' if language == 'en' else '待报价'
+            row.extend([_paragraph(pending_label if pending else "{} {:,.2f}".format(currency, price), styles["money"]), _paragraph(pending_label if pending else "{} {:,.2f}".format(currency, line_total), styles["money"])])
         if illustrated:
             row.append(_pdf_thumbnail(item, image_cache if image_cache is not None else {}, styles))
         rows.append(row)
     if include_prices:
         if grand_total is not None:
-            total_row = ["", _paragraph(copy["total"], styles["total_label"]), "", "", "", _paragraph("{} {:,.2f}".format(currency, grand_total), styles["total_money"])]
+            total_value = grand_total if isinstance(grand_total, str) else "{} {:,.2f}".format(currency, grand_total)
+            total_row = ["", _paragraph(copy["total"], styles["total_label"]), "", "", "", _paragraph(total_value, styles["total_money"])]
             if illustrated:
                 total_row.append("")
             rows.append(total_row)
-    table = Table(rows, colWidths=widths, repeatRows=2, hAlign="LEFT", splitByRow=1)
-    table.setStyle(_table_style(right_columns=right_columns, title_row=True))
+    has_title = title is not None
+    table = Table(rows, colWidths=widths, repeatRows=2 if has_title else 1, hAlign="LEFT", splitByRow=1)
+    table.setStyle(_table_style(right_columns=right_columns, title_row=has_title))
     if primary_group:
         table.setStyle(TableStyle([
-            ("BACKGROUND", (0, 0), (-1, 0), colors.white),
-            ("LEFTPADDING", (0, 0), (-1, 0), 0),
-            ("TOPPADDING", (0, 0), (-1, 0), 0),
-            ("BOTTOMPADDING", (0, 0), (-1, 0), 2),
+            ("BACKGROUND", (0, 0), (-1, 0), BRAND_BLUE),
+            ("LEFTPADDING", (0, 0), (-1, 0), 7),
+            ("TOPPADDING", (0, 0), (-1, 0), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, 0), 6),
             ("LINEBELOW", (0, 0), (-1, 0), 1, ACCENT_BLUE),
         ]))
     if include_prices:
@@ -638,7 +670,7 @@ def _device_story(snapshot: Dict[str, Any], device_index: int, styles: Dict[str,
     model = _clean(product.get("name") or product.get("id"))
     name = _clean(product.get("title_name"))
     heading = "{} {} - {}".format(copy["device"], device_index, " - ".join(part for part in (model, name) if part) or "-")
-    summary = _summary_table([(copy["model"], model), (copy["device_name"], name), (copy["appearance"], color.get("label") or color.get("code")), (copy["motor"], _selected_single(snapshot, "motor")), (copy["power"], _selected_single(snapshot, "voltage")), (copy["channel"], _selected_single(snapshot, "channel"))], styles)
+    summary = _summary_table([(copy["appearance"], color.get("label") or color.get("code")), (copy["motor"], _selected_single(snapshot, "motor")), (copy["power"], _selected_single(snapshot, "voltage") or _selected_single(snapshot, "power")), (copy["channel"], _selected_single(snapshot, "channel"))], styles, copy["device_basics"])
     content: List[Any] = [_section_heading(heading, styles)]
     if summary:
         content.extend([summary, Spacer(1, 2 * mm)])
@@ -650,7 +682,7 @@ def _device_story(snapshot: Dict[str, Any], device_index: int, styles: Dict[str,
                                       layout=context.layout, image_cache=context.image_cache)
         content.extend([device_table, Spacer(1, 2 * mm)])
     for category in _sorted_categories(snapshot):
-        if category.get("id") in {"motor", "voltage", "channel"}:
+        if category.get("id") in {"motor", "voltage", "power", "channel"}:
             continue
         options = [option for option in _sorted_options(category) if _positive_quantity(option.get("quantity")) > 0]
         if not options:
@@ -663,7 +695,7 @@ def _device_story(snapshot: Dict[str, Any], device_index: int, styles: Dict[str,
 
 
 def _canonical_entries(entries: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    ranks = {"device_config": 0, "tool": 1, "accessory": 2}
+    ranks = {"device_config": 0, "standalone_kit": 1, "tool": 2, "accessory": 3}
     indexed = list(enumerate(entries))
     def key(pair: Tuple[int, Dict[str, Any]]) -> Tuple[Any, ...]:
         index, entry = pair
@@ -671,7 +703,7 @@ def _canonical_entries(entries: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]
         snapshot = entry.get("snapshot") or {}
         if item_type == "device_config":
             return (0, _sort_value(entry.get("sort_order", index)), index)
-        return (ranks.get(item_type, 3), _sort_value(snapshot.get("category_sort_order", snapshot.get("catalog_category_sort_order"))), _sort_value(snapshot.get("sort_order", snapshot.get("catalog_sort_order"))), _clean(snapshot.get("code") or entry.get("source_id")), _clean(snapshot.get("name") or entry.get("display_name")), index)
+        return (ranks.get(item_type, 4), _clean(snapshot.get('product_id')) if item_type == 'standalone_kit' else '', _sort_value(snapshot.get("category_sort_order", snapshot.get("catalog_category_sort_order"))), _sort_value(snapshot.get("sort_order", snapshot.get("catalog_sort_order"))), catalog_code_key(snapshot.get("code")), catalog_code_key(snapshot.get("sort_name") or snapshot.get("name")), index)
     indexed.sort(key=key)
     return [dict(entry) for _, entry in indexed]
 
@@ -703,6 +735,18 @@ def _commerce_story(entries: Sequence[Dict[str, Any]], context: PdfDocumentConte
     devices = [entry for entry in canonical if entry.get("item_type") == "device_config" and _positive_quantity(entry.get("quantity")) > 0]
     for index, entry in enumerate(devices, start=1):
         _append_module(story, _device_story(entry.get("snapshot") or {}, index, styles, context))
+    kits = [entry for entry in canonical if entry.get('item_type') == 'standalone_kit' and _positive_quantity(entry.get('quantity')) > 0]
+    groups = {}
+    for entry in kits:
+        snapshot = dict(entry.get('snapshot') or {})
+        key = (snapshot.get('product_id'), snapshot.get('category_id'))
+        snapshot['quantity'] = _positive_quantity(entry.get('quantity'))
+        groups.setdefault(key, []).append(snapshot)
+    for items in groups.values():
+        first = items[0]
+        title = ('For {} · {}' if context.language == 'en' else '适用于 {} 机型 · {}').format(_clean(first.get('product_model')), _clean(first.get('category_name')))
+        table, _ = _item_table(title, items, styles, context.language, layout=context.layout, image_cache=context.image_cache)
+        _append_module(story, [_section_heading(copy["standalone_kits"], styles), table])
     for item_type, title_key in (("tool", "tools"), ("accessory", "accessories")):
         items = _aggregate_entries(canonical, item_type)
         if not items:
@@ -711,7 +755,7 @@ def _commerce_story(entries: Sequence[Dict[str, Any]], context: PdfDocumentConte
         _append_module(story, [table])
     unknown = []
     for entry in canonical:
-        if entry.get("item_type") in ("device_config", "tool", "accessory"):
+        if entry.get("item_type") in ("device_config", "standalone_kit", "tool", "accessory"):
             continue
         item = dict(entry.get("snapshot") or {})
         item.setdefault("name", entry.get("display_name") or entry.get("source_id") or copy["other"])
@@ -723,7 +767,7 @@ def _commerce_story(entries: Sequence[Dict[str, Any]], context: PdfDocumentConte
     if unknown:
         table, _ = _item_table(copy["other"], unknown, styles, context.language, layout=context.layout, image_cache=context.image_cache)
         _append_module(story, [table])
-    has_visible_content = bool(devices or _aggregate_entries(canonical, "tool") or _aggregate_entries(canonical, "accessory") or unknown)
+    has_visible_content = bool(devices or kits or _aggregate_entries(canonical, "tool") or _aggregate_entries(canonical, "accessory") or unknown)
     if not has_visible_content:
         story.append(_paragraph(copy["empty"], styles["body"]))
     return story
@@ -755,25 +799,31 @@ def commerce_bundle_pdf(entries: List[Dict[str, Any]], customer: Dict[str, Any],
     return _build_document(context, _commerce_story(entries, context))
 
 
-def _quote_item_sort(items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
+def _quote_item_sort(items: Sequence[Dict[str, Any]], *, legacy: bool = False) -> List[Dict[str, Any]]:
     indexed = list(enumerate([
         dict(item, category_sort_order=item.get("category_sort_order", item.get("catalog_category_sort_order")))
         for item in items
     ]))
-    ranks = {"product": 0, "option": 1, "surcharge": 1, "tool": 2, "accessory": 3}
-    indexed.sort(key=lambda pair: (0 if pair[1].get("kind") in ("product", "option", "surcharge") else ranks.get(_clean(pair[1].get("kind")), 4), _sort_value(pair[1].get("device_sequence")) if pair[1].get("kind") in ("product", "option", "surcharge") else _sort_value(pair[1].get("category_sort_order", pair[1].get("catalog_category_sort_order"))), 0 if pair[1].get("kind") == "product" else 1, _sort_value(pair[1].get("category_sort_order")), _sort_value(pair[1].get("sort_order", pair[1].get("catalog_sort_order"))), _clean(pair[1].get("code")), pair[0]))
+    ranks = {"product": 0, "option": 1, "surcharge": 1, "standalone_kit": 1, "tool": 2, "accessory": 3}
+    if legacy:
+        indexed.sort(key=lambda pair: (0 if pair[1].get("kind") in ("product", "option", "surcharge") else ranks.get(_clean(pair[1].get("kind")), 4), _sort_value(pair[1].get("device_sequence")) if pair[1].get("kind") in ("product", "option", "surcharge") else _sort_value(pair[1].get("category_sort_order", pair[1].get("catalog_category_sort_order"))), 0 if pair[1].get("kind") == "product" else 1, _sort_value(pair[1].get("category_sort_order")), _sort_value(pair[1].get("sort_order", pair[1].get("catalog_sort_order"))), _clean(pair[1].get("code")), pair[0]))
+        return [dict(item) for _, item in indexed]
+    indexed.sort(key=lambda pair: (0 if pair[1].get("kind") in ("product", "option", "surcharge") else ranks.get(_clean(pair[1].get("kind")), 4), _sort_value(pair[1].get("device_sequence")) if pair[1].get("kind") in ("product", "option", "surcharge") else _sort_value(pair[1].get("category_sort_order", pair[1].get("catalog_category_sort_order"))), 0 if pair[1].get("kind") == "product" else 1, _sort_value(pair[1].get("category_sort_order")), _sort_value(pair[1].get("sort_order", pair[1].get("catalog_sort_order"))), catalog_code_key(pair[1].get("code")), catalog_code_key(pair[1].get("sort_name") or pair[1].get("name")), pair[0]))
     return [dict(item) for _, item in indexed]
 
 
 def _aggregate_quote_items(items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    aggregated: Dict[Tuple[str, float], Dict[str, Any]] = {}
+    aggregated: Dict[Tuple[str, float, bool], Dict[str, Any]] = {}
     for item in items:
         quantity = _positive_quantity(item.get("quantity"))
         if quantity <= 0:
             continue
         identity = _clean(item.get("source_id") or item.get("id") or item.get("code") or item.get("name")).casefold()
-        price = _safe_money(item.get("price", item.get("quoted_price")))
-        key = (identity or uuid.uuid4().hex, price)
+        price = line_price(item)
+        # Preserve individually rounded amounts when a historical unit price has sub-cent precision.
+        if price != _money_round(price):
+            identity = ""
+        key = (identity or uuid.uuid4().hex, price, bool(item.get("price_pending") and price == 0))
         if key in aggregated:
             aggregated[key]["quantity"] += quantity
         else:
@@ -781,43 +831,24 @@ def _aggregate_quote_items(items: Sequence[Dict[str, Any]]) -> List[Dict[str, An
     return list(aggregated.values())
 
 
-def _quote_groups(items: Sequence[Dict[str, Any]]) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
-    devices: Dict[str, Dict[str, Any]] = {}
-    sequence_keys: Dict[int, str] = {}
-    tools: List[Dict[str, Any]] = []
-    accessories: List[Dict[str, Any]] = []
-    other: List[Dict[str, Any]] = []
-    invalid_device_keys = {
-        _clean(item.get("device_key")) or "device-{}".format(max(1, _safe_int(item.get("device_sequence"), 1)))
-        for item in items if _clean(item.get("kind")) == "product" and _positive_quantity(item.get("quantity")) <= 0
-    }
-    invalid_device_sequences = {
-        _safe_int(item.get("device_sequence"))
-        for item in items if _clean(item.get("kind")) == "product" and _positive_quantity(item.get("quantity")) <= 0
-    }
-    for item in _quote_item_sort(items):
-        if _positive_quantity(item.get("quantity")) <= 0:
+def _quote_groups(items: Sequence[Dict[str, Any]], *, legacy: bool = False) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
+    visible = list(visible_quote_lines(items))
+    devices = {index: {"sequence": number, "product": item, "options": []}
+               for index, item, number, _ in visible if number is not None}
+    remaining = []
+    for _, item, number, parent in visible:
+        if number is not None:
             continue
-        kind = _clean(item.get("kind"))
-        if kind == "product":
-            sequence = max(1, _safe_int(item.get("device_sequence"), len(devices) + 1))
-            key = _clean(item.get("device_key")) or "device-{}".format(sequence)
-            devices[key] = {"sequence": sequence, "product": item, "options": []}
-            sequence_keys[sequence] = key
-        elif kind in ("option", "surcharge"):
-            parent = _clean(item.get("parent_device_key")) or sequence_keys.get(_safe_int(item.get("device_sequence")), "")
-            if parent in invalid_device_keys or _safe_int(item.get("device_sequence")) in invalid_device_sequences:
-                continue
-            if parent in devices:
-                devices[parent]["options"].append(item)
-            else:
-                other.append(item)
-        elif kind == "tool":
-            tools.append(item)
-        elif kind == "accessory":
-            accessories.append(item)
+        if parent is not None:
+            devices[parent]["options"].append(item)
         else:
-            other.append(item)
+            remaining.append(item)
+    for device in devices.values():
+        device["options"] = _quote_item_sort(device["options"], legacy=legacy)
+    remaining = _quote_item_sort(remaining, legacy=legacy)
+    tools = [item for item in remaining if item.get("kind") == "tool"]
+    accessories = [item for item in remaining if item.get("kind") == "accessory"]
+    other = [item for item in remaining if item.get("kind") not in ("tool", "accessory")]
     return sorted(devices.values(), key=lambda group: group["sequence"]), _aggregate_quote_items(tools), _aggregate_quote_items(accessories), other
 
 
@@ -830,33 +861,55 @@ def _quote_device_story(group: Dict[str, Any], index: int, styles: Dict[str, Par
     # Field labels belong to the document language, not its currency or the
     # source snapshot's language. Values remain the immutable captured values.
     spec_labels = {"color": copy["appearance"], "motor": copy["motor"], "voltage": copy["power"], "power": copy["power"], "channel": copy["channel"]}
-    summary_items = [(_clean(spec_labels.get(spec.get("key"), spec.get("label") or spec.get("key"))), spec.get("value")) for spec in product.get("device_specifications") or [] if isinstance(spec, dict)]
-    summary = _summary_table(summary_items, styles)
-    story: List[Any] = [_section_heading(heading, styles)]
-    if summary:
-        story.extend([summary, Spacer(1, 2 * mm)])
+    summary_values = {}
+    for spec in product.get("device_specifications") or []:
+        if not isinstance(spec, dict) or not _is_configured(spec.get("value")):
+            continue
+        key = {"power": "voltage", "appearance": "color"}.get(spec.get("key"), spec.get("key"))
+        label = _clean(spec_labels.get(key, spec.get("label") or key))
+        summary_values.setdefault(key, (label, spec.get("value")))
     total = 0.0
     grouped_options: Dict[str, List[Dict[str, Any]]] = {}
     category_labels: Dict[str, str] = {}
+    power_items = []
     for item in group["options"]:
+        if item.get("configuration_role") == "base_power" or (item.get("kind") == "surcharge" and item.get("category_id") in {"power", "voltage"}):
+            power_items.append(item)
+            continue
         category = _clean(item.get("category_name") or item.get("category_label"))
         category = category or (copy["basic_configuration"] if item.get("kind") == "surcharge" else ("Unclassified Options" if context.language == "en" else "未分类配置"))
         key = _clean(item.get("category_id")) or "legacy:{}".format(category)
         category_labels.setdefault(key, category)
         grouped_options.setdefault(key, []).append(item)
-    base_table, subtotal = _item_table(copy["base_price"], [product], styles, context.language, context.currency, True, grand_total=grand_total if not grouped_options else None, layout=context.layout, image_cache=context.image_cache)
-    story.extend(_guarded_table(base_table, grand_total is not None and not grouped_options) + [Spacer(1, 2 * mm)])
-    total += subtotal
+    if "voltage" not in summary_values:
+        power_values = dict.fromkeys(_clean(item.get("name")) for item in power_items if _is_configured(item.get("name")))
+        if power_values:
+            summary_values["voltage"] = (copy["power"], " / ".join(power_values))
+    specifications = [*summary_values.values(), (copy["quantity"], _positive_quantity(product.get("quantity")))]
+    image = _pdf_thumbnail(product, context.image_cache, styles, max_size=30 * mm) if context.layout == "illustrated" else None
+    summary = _summary_table(specifications, styles, copy["device_base_config"], image=image if isinstance(image, PdfImage) else None)
+    story: List[Any] = [_section_heading(heading, styles), summary]
+    if not context.prices_omitted:
+        base_items = [dict(product, name=copy["base_price"]), *power_items]
+        if len(power_items) == 1:
+            base_items[1] = dict(power_items[0], name=copy["power_fee"])
+        base_table, total = _item_table(
+            None, base_items, styles, context.language, context.currency, True,
+            grand_total=grand_total if not grouped_options else None,
+        )
+        summary.keepWithNext = True
+        story.append(base_table)
+    story.append(Spacer(1, 2 * mm))
     option_groups = list(grouped_options.items())
     for option_index, (category, options) in enumerate(option_groups):
         final_total = grand_total if option_index == len(option_groups) - 1 else None
-        table, subtotal = _item_table(category_labels[category], options, styles, context.language, context.currency, True, grand_total=final_total, layout=context.layout, image_cache=context.image_cache)
+        table, subtotal = _item_table(category_labels[category], options, styles, context.language, context.currency, not context.prices_omitted, grand_total=final_total, layout=context.layout, image_cache=context.image_cache)
         story.extend(_guarded_table(table, final_total is not None) + [Spacer(1, 2 * mm)])
         total += subtotal
     return story, total
 
 
-def quote_pdf(quote: Dict[str, Any], layout: str = "text") -> bytes:
+def quote_pdf(quote: Dict[str, Any], layout: str = "text", *, price_mode: str = "priced") -> bytes:
     language = _language(quote.get("language"))
     currency = quote.get("currency") if quote.get("currency") in ("CNY", "USD") else "CNY"
     quote_id = _clean(quote.get("id"))
@@ -865,24 +918,57 @@ def quote_pdf(quote: Dict[str, Any], layout: str = "text") -> bytes:
     context = PdfDocumentContext(kind="quote", language=language, code=code, customer={"display_name": quote.get("customer_name"), "email": quote.get("customer_email"), "phone": quote.get("customer_phone"), "address": quote.get("customer_address")}, salesperson=salesperson, subject=_clean(quote.get("title")), currency=currency, status=_clean(quote.get("lifecycle_status") or "draft"), created_at=_clean(quote.get("created_at")), valid_until=_clean(quote.get("valid_until")), layout=layout)
     styles = _styles()
     copy = PDF_COPY[language]
+    quote_items = quote.get("items") or []
+    context.prices_omitted = price_mode == "unpriced"
+    if context.prices_omitted:
+        context.currency = ""
     story = _intro_story(context, styles)
-    devices, tools, accessories, other = _quote_groups(quote.get("items") or [])
-    visible_quote_items = [line for group in devices for line in ([group["product"]] + group["options"])] + tools + accessories + other
-    computed_total = sum(
-        _safe_money(item.get("price", item.get("quoted_price"))) * _positive_quantity(item.get("quantity"))
+    custom = [item for item in quote_items if item.get("kind") == "custom" and positive_integer(item.get("quantity", 1))]
+    legacy_order = quote.get("lifecycle_status") == "sent" and not any(item.get("catalog_order_version") for item in quote_items)
+    devices, tools, accessories, other = _quote_groups([item for item in quote_items if item.get("kind") != "custom"], legacy=legacy_order)
+    kit_items = [item for item in other if item.get('kind') == 'standalone_kit']
+    other = [item for item in other if item.get('kind') != 'standalone_kit']
+    visible_quote_items = [line for group in devices for line in ([group["product"]] + group["options"])] + kit_items + tools + accessories + custom + other
+    computed_total = _money_round(sum(
+        _money_round(line_price(item) * _positive_quantity(item.get("quantity")))
         for item in visible_quote_items
-    )
+    ))
     declared_total = _safe_money(quote.get("total_price"))
     grand_total = computed_total if quote.get("items") else declared_total
-    trailing_groups = [(items, title_key) for items, title_key in ((tools, "tools"), (accessories, "accessories"), (other, "other")) if items]
+    if any(item.get('price_pending') and line_price(item) == 0 for item in visible_quote_items):
+        grand_total = 'Pending' if language == 'en' else '待报价'
+    if context.prices_omitted:
+        grand_total = None
+    kit_groups = {}
+    for item in kit_items:
+        model = item.get('device_key') or item.get('device_label') or item.get('device')
+        category = item.get('category_id') or item.get('category_name') or item.get('category_name_en')
+        kit_groups.setdefault((model, category), []).append(item)
+    trailing_groups = []
+    for items in kit_groups.values():
+        first = items[0]
+        title = ('For {} · {}' if language == 'en' else '适用于 {} 机型 · {}').format(_clean(first.get('device_label') or first.get('device') or first.get('device_key')), _clean((first.get('category_name_en') or first.get('category_name')) if language == 'en' else first.get('category_name')))
+        trailing_groups.append((items, title, True))
+    trailing_groups.extend((items, copy[key], True) for items, key in ((tools, 'tools'), (accessories, 'accessories')) if items)
+    if custom:
+        trailing_groups.append((custom, "Custom Items" if language == "en" else "自定义项目", True))
+    historical_configs = [item for item in other if item.get("kind") in ("option", "surcharge")]
+    if historical_configs:
+        title = "Historical Configurations (Device Unconfirmed)" if language == "en" else "历史配置（归属待确认）"
+        trailing_groups.append((historical_configs, title, True))
+        other = [item for item in other if item.get("kind") not in ("option", "surcharge")]
+    if other:
+        trailing_groups.append((other, copy['other'], True))
     for index, group in enumerate(devices, start=1):
         final_total = grand_total if index == len(devices) and not trailing_groups else None
-        device_story, subtotal = _quote_device_story(group, index, styles, context, final_total)
+        device_story, subtotal = _quote_device_story(group, group["sequence"], styles, context, final_total)
         _append_module(story, device_story)
-    for group_index, (items, title_key) in enumerate(trailing_groups):
+    for group_index, (items, title_key, literal_title) in enumerate(trailing_groups):
         final_total = grand_total if group_index == len(trailing_groups) - 1 else None
-        table, subtotal = _item_table(copy[title_key], items, styles, language, currency, True, grand_total=final_total, primary_group=True, layout=context.layout, image_cache=context.image_cache)
-        _append_module(story, _guarded_table(table, final_total is not None))
-    if not devices and not tools and not accessories and not other:
+        is_kit = items[0].get("kind") == "standalone_kit"
+        table, subtotal = _item_table(title_key if literal_title else copy[title_key], items, styles, language, context.currency, not context.prices_omitted, grand_total=final_total, primary_group=not is_kit, layout=context.layout, image_cache=context.image_cache)
+        heading = [_section_heading(copy["standalone_kits"], styles)] if is_kit else []
+        _append_module(story, heading + _guarded_table(table, final_total is not None))
+    if not devices and not trailing_groups:
         story.append(_paragraph(copy["empty"], styles["body"]))
     return _build_document(context, story)

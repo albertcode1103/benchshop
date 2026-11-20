@@ -1,0 +1,98 @@
+{
+  "generated_at": "2026-11-20T12:23:00+08:00",
+  "status": "installed_verified_pending_project_import_and_plan",
+  "scope": "Install and verify the reviewed plan-binding entry; no image import, plan generation, candidate start, stop-write, migration or TLS change.",
+  "host": {
+    "ssh_alias": "benchshop-root",
+    "instance_id_metadata": "iZbp1dg94h9byumxg3zldqZ",
+    "instance_id_project_side": "i-bp1dg94h9byumxg3zldq",
+    "instance_suffix_matches": true,
+    "hostname": "iZbp1dg94h9byumxg3zldqZ",
+    "ssh_host_key_ed25519": "SHA256:+996TO1q2pMzTAS7gQQUEj+6PTYa63RRInDrzcuKx0Y",
+    "ssh_host_key_matches_project": true,
+    "region_zone_metadata": "HTTP 403 from 100.100.100.200; not available",
+    "operation_time": "2026-11-20T12:15:00+08:00"
+  },
+  "reviewed_candidate": {
+    "entry_path": "D:/Project/benchshop/ecs/requirements/2026-11-20-plan-binding/benchshop-release",
+    "entry_sha256": "fe37833050b1af05122a4d49e3c4e91c6e90c716a620d154f3d5677752123a01",
+    "patch_sha256": "1fb1d6d9a2993d4edeb3a6198885ed922dbbef75122996a9e1e153431a963be0",
+    "helper_sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb",
+    "project_review_log": "/vol1/1000/Docker/benchshop-ecs-backup/preflight-0039-plan-binding-review-20261120/isolated.log",
+    "project_review_log_sha256": "a74bbdca97a1eb7e33911bfc8e59554d23c5145c00ae7841dc39c15da0c9da30",
+    "project_review_result": "8 scenario groups PASS plus 12 existing regression PASS; exact candidate bytes verified",
+    "project_review_evidence": [
+      "apply refuses with exit 12 before any Docker call and leaves plans/Compose unchanged",
+      "template drift and restore detected",
+      "wrong directory/symlink/writable file or parent rejected before Docker inspection",
+      "missing protected import evidence prevents a new plan",
+      "existing plans still verify against the active 0038 template"
+    ]
+  },
+  "installed": {
+    "entry": {
+      "path": "/usr/local/bin/benchshop-release",
+      "sha256": "fe37833050b1af05122a4d49e3c4e91c6e90c716a620d154f3d5677752123a01",
+      "owner_mode": "root:root 0755",
+      "project_account_can_write": false
+    },
+    "helper": {
+      "path": "/usr/local/lib/benchshop/release_handover.py",
+      "sha256": "509f3d05e81d6b6278987128d7e07cf52af4cb890863dcb7be6a902ca9b960cb",
+      "owner_mode": "root:root 0755",
+      "project_account_can_write": false
+    }
+  },
+  "backups": {
+    "original_entry": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.a65044ec.bak",
+      "sha256": "a65044ec507e014ccb13847f23a8457f48198b140d0a11461281927efeed54b5",
+      "owner_mode": "root:root 0600"
+    },
+    "original_helper": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/release_handover.py.existing.bak",
+      "sha256": "0862a0584ca813ca837701331de820dce13638f9c0b2cd4aa7557dd11955efb8",
+      "owner_mode": "root:root 0600"
+    },
+    "reviewed_entry": {
+      "path": "/opt/benchshop-handover/verification/0039-entry-backups/benchshop-release.fc3c8b65.bak",
+      "sha256": "fc3c8b656724841887be004cf341a5c46241114518eae803eb5c9fb94e3c436a",
+      "owner_mode": "root:root 0600"
+    }
+  },
+  "templates": {
+    "candidate_0039": {
+      "path": "/opt/benchshop-production/releases/templates/compose.ecs.0039.yml",
+      "sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+      "owner_mode": "root:root 0600",
+      "project_account_can_write": false
+    },
+    "active_0038": {
+      "path": "/opt/benchshop-production/releases/compose.ecs.yml",
+      "sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+      "owner_mode": "root:root 0600",
+      "unchanged": true
+    }
+  },
+  "plan_binding": {
+    "plan_command": "sudo -n /usr/local/bin/benchshop-release plan <manifest> --compose-template /opt/benchshop-production/releases/templates/compose.ecs.0039.yml",
+    "verify_command": "sudo -n /usr/local/bin/benchshop-release verify <plan-id>",
+    "fields": ["compose_ecs_path", "compose_ecs_sha256", "previous_compose_ecs_path", "previous_compose_ecs_sha256"],
+    "apply_guard": "template-bound plan returns exit 12 before Docker calls; separate apply extension and review required",
+    "plan_generated": false
+  },
+  "checks": {
+    "bash_n": "passed",
+    "existing_0038_plan_verify": "source_evidence=True, compose_match=True, rc=0",
+    "project_isolated_review": "8 scenario groups + 12 regression PASS",
+    "project_account_entry_write": false,
+    "project_account_template_write": false
+  },
+  "current_state": {
+    "images": "no 0039/0038 nasr20261120b tags; no new import receipts",
+    "plans": "latest 20261117T111539Z (0038); no 0039 plan",
+    "tls": "unchanged; independent TLS archive pending",
+    "production": "0038 healthy; readiness OK; WeChat disabled"
+  },
+  "next": "Project side transfers/imports the four API/Web archives and registers the 0039 plan with --compose-template; permission side does not import or generate the plan."
+}

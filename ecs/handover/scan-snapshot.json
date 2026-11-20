@@ -1,0 +1,30 @@
+{
+  "schema": "benchshop-handover-scan/v1",
+  "checked_at": "2026-11-20T13:16:00+08:00",
+  "monitor_task": "bbomjrwhn",
+  "local_hashes": {
+    "communication": "60128c98770a0e7e873f54ac3d62251071ee28fb573db9f78074b8c8935dc596",
+    "status": "44adabb539dc6e02d5d6b1d6eec996bf3a7d0cff4e82d98521eaf9ddbb1e3965",
+    "six_stage_fixed_inputs": "87cf40471391bfdf3431380c3016405ba05708b9e0ffd2fa758f56fb9affb5d6"
+  },
+  "ecs": {
+    "entry_sha256": "5ed61497406cd8463632077023a1c4b6ee52aadf0197fc50b87dbbe7b6be7d03",
+    "helper_sha256": "4f6554681c86a4cee8a2bea3843c4f87b808d3838e00a9a41ed36117f7951e4a",
+    "plan": "20261120T043125Z",
+    "candidate_images_present": 4,
+    "tls_image_imported": false,
+    "api_health": "healthy",
+    "db_revision": "20261115_0038",
+    "wechat_enabled": false
+  },
+  "gates": {
+    "plan_registered": true,
+    "plan_verified": true,
+    "apply_extension_installed": true,
+    "tls_imported": false,
+    "maintenance_authorized": false,
+    "final_backup_collected": false,
+    "six_stage_executed": false
+  },
+  "next": "Wait for project/user authorization for TLS import, certificate identity/ACL, maintenance window/final backup, then apply/six-stage."
+}

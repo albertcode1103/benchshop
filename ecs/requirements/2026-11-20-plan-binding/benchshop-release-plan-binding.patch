@@ -1,0 +1,118 @@
+--- /d/Project/benchshop/output/ecs-preflight-0039-20261119/review-extract-20261119/benchshop-release	2026-11-19 23:41:56.000000000 +0800
++++ /d/Project/benchshop/ecs/requirements/2026-11-20-plan-binding/benchshop-release	2026-11-20 12:10:09.979714700 +0800
+@@ -20,7 +20,7 @@
+ usage() {
+   cat <<'EOF'
+ benchshop-release <command>
+-  plan <manifest.json>       validate candidate + write root-owned plan
++  plan <manifest.json> [--compose-template <protected path>]  validate candidate + write root-owned plan
+   list                       list plans
+   show <plan-id>             show a plan
+   verify <plan-id>           compare current image IDs/config with plan
+@@ -149,17 +149,38 @@
+ 
+ cmd_plan() {
+   local manifest=${1:?manifest required}
++  local compose_template=$COMPOSE_ECS
+   local real sha
++  if [ "${2:-}" = "--compose-template" ]; then
++    [ "$#" -eq 3 ] || { echo "usage: plan <manifest> [--compose-template <protected path>]" >&2; exit 2; }
++    compose_template=$3
++  elif [ "$#" -ne 1 ]; then
++    echo "usage: plan <manifest> [--compose-template <protected path>]" >&2; exit 2
++  fi
+   real=$(resolve_manifest "$manifest")
+   require_config
+   sha=$(sha256sum "$real" | awk '{print $1}')
+-  python3 - "$real" "$sha" "${SUDO_USER:-unknown}" "$COMPOSE_ECS" <<'PY'
++  python3 - "$real" "$sha" "${SUDO_USER:-unknown}" "$compose_template" "$COMPOSE_ECS" <<'PY'
+ import datetime, glob, hashlib, json, os, re, subprocess, sys
+-manifest, sha, operator, compose_ecs = sys.argv[1:5]
++manifest, sha, operator, compose_ecs, active_compose = sys.argv[1:6]
+ ROOT = '/opt/benchshop-production'
+ def die(msg):
+     print(msg, file=sys.stderr)
+     raise SystemExit(1)
++def protected_compose(path, template):
++    if os.path.islink(path):
++        die('compose path must not be a symlink')
++    path = os.path.realpath(path)
++    base = '/opt/benchshop-production/releases/templates/' if template else '/opt/benchshop-production/releases/'
++    if not path.startswith(base):
++        die('compose path outside the protected release area')
++    probe = path
++    while probe not in ('/', '/opt'):
++        st = os.stat(probe)
++        if st.st_uid != 0 or st.st_mode & 0o022:
++            die('compose path is not root-owned and non-writable: ' + probe)
++        probe = os.path.dirname(probe)
++    return path
+ def sha_file(path):
+     h = hashlib.sha256()
+     with open(path, 'rb') as f:
+@@ -176,6 +197,10 @@
+     die('invalid manifest json: ' + str(e))
+ if not isinstance(data, dict):
+     die('manifest must be a JSON object')
++if active_compose != ROOT + '/releases/compose.ecs.yml':
++    die('active compose path mismatch')
++compose_ecs = protected_compose(compose_ecs, compose_ecs != active_compose)
++active_compose = protected_compose(active_compose, False)
+ api = data.get('api_image')
+ web = data.get('web_image')
+ source = data.get('source', 'registry')
+@@ -246,7 +271,10 @@
+     'operator': operator,
+     'manifest_name': os.path.basename(manifest),
+     'manifest_sha256': sha,
++    'compose_ecs_path': compose_ecs,
+     'compose_ecs_sha256': sha_file(compose_ecs),
++    'previous_compose_ecs_path': active_compose,
++    'previous_compose_ecs_sha256': sha_file(active_compose),
+     'image_source': source,
+     'api_source_image_id': sources.get('api', ''),
+     'web_source_image_id': sources.get('web', ''),
+@@ -302,7 +330,7 @@
+   local f="$PLANS/$id.json"
+   [ -f "$f" ] && [ ! -L "$f" ] || { echo "plan not found" >&2; exit 3; }
+   python3 - "$f" "$COMPOSE_ECS" <<'PY'
+-import hashlib, json, subprocess, sys
++import hashlib, json, os, subprocess, sys
+ plan = json.load(open(sys.argv[1], encoding='utf-8'))
+ compose = sys.argv[2]
+ def sha_file(path):
+@@ -319,7 +347,14 @@
+ if plan.get('image_source') == 'offline':
+     evidence = bool(plan.get('verification_sha256') and plan.get('api_source_image_id') and plan.get('web_source_image_id'))
+ print(f"source_evidence={evidence}")
+-print(f"compose_match={sha_file(compose) == plan.get('compose_ecs_sha256')}")
++try:
++    compose = plan.get('compose_ecs_path', compose)
++    if not isinstance(compose, str) or not compose.startswith('/opt/benchshop-production/releases/') or os.path.islink(compose):
++        raise ValueError('invalid compose path')
++    compose_match = sha_file(compose) == plan.get('compose_ecs_sha256')
++except Exception:
++    compose_match = False
++print(f"compose_match={compose_match}")
+ print(f"current_api_id={cur_api} previous_match={cur_api == plan.get('previous_api_id')} candidate_match={cur_api == plan.get('api_image_id')}")
+ print(f"current_web_id={cur_web} previous_match={cur_web == plan.get('previous_web_id')} candidate_match={cur_web == plan.get('web_image_id')}")
+ PY
+@@ -373,7 +408,7 @@
+   require_config
+   lock_application
+   python3 - "$f" "$COMPOSE_ECS" <<'PY'
+-import hashlib, json, subprocess, sys
++import hashlib, json, os, subprocess, sys
+ plan = json.load(open(sys.argv[1], encoding='utf-8'))
+ compose = sys.argv[2]
+ def sha_file(path):
+@@ -382,6 +417,9 @@
+         for chunk in iter(lambda: f.read(1024 * 1024), b''):
+             h.update(chunk)
+     return h.hexdigest()
++if plan.get('compose_ecs_path') and plan.get('compose_ecs_path') != compose:
++    print('template-bound plan requires a reviewed apply extension; refusing', file=sys.stderr)
++    raise SystemExit(12)
+ if plan.get('image_source') == 'offline' and not (plan.get('verification_sha256') and plan.get('api_source_image_id') and plan.get('web_source_image_id')):
+     print('offline plan lacks source/verification evidence; re-plan with a verified manifest', file=sys.stderr)
+     raise SystemExit(10)
