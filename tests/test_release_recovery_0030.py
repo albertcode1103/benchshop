@@ -1,4 +1,4 @@
-"""Recovery rehearsal against the real 0030 migration chain and synthetic data."""
+"""Recovery rehearsal against the current migration chain and synthetic data."""
 
 import json
 import os
@@ -41,7 +41,7 @@ def _atomic_restore(source: Path, target: Path) -> None:
     replace_verified_database(temporary, target)
 
 
-def test_0030_synthetic_database_backup_and_recovery_rehearsal(tmp_path):
+def test_current_schema_backup_and_recovery_rehearsal(tmp_path):
     source = tmp_path / "source-0030.db"
     _initialize_0030(source)
     upload = tmp_path / "uploads" / "recovery.png"
@@ -71,7 +71,7 @@ def test_0030_synthetic_database_backup_and_recovery_rehearsal(tmp_path):
         )
         connection.commit()
     version, before_counts, references = database_info(source)
-    assert version == "20260911_0030"
+    assert version == "20261118_0039"
     assert "commerce_shares" in before_counts and before_counts["commerce_shares"] == 1
     assert references == {"api/v1/media/recovery.png"}
 

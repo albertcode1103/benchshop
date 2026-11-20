@@ -1,6 +1,6 @@
 # Python
-backend/.venv/
-backend/.venv312/
+services/api/backend/.venv/
+services/api/backend/.venv312/
 __pycache__/
 *.py[cod]
 .pytest_cache/
@@ -8,9 +8,10 @@ __pycache__/
 htmlcov/
 
 # Runtime data and backups
-backend/*.db
-backend/*.db-*
-backend/*.db.backup-*
+/backend/
+services/api/backend/*.db
+services/api/backend/*.db-*
+services/api/backend/*.db.backup-*
 backups/
 **/migration-backups/
 uploads/
@@ -19,6 +20,9 @@ output/
 outputs/
 tmp/
 *.log
+
+# Generated responsive image derivatives and manifests
+apps/web/assets/image-variants/
 
 # Local configuration and editor state
 .env
@@ -40,3 +44,6 @@ desktop.ini
 *.tmp
 *.temp
 ~$*
+
+# Verified disposable API build wheels (hash lock is tracked under deploy/)
+/wheels/

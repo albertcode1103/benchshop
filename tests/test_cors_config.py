@@ -13,8 +13,8 @@ def test_production_rejects_unsafe_cors(monkeypatch, value):
 
 def test_explicit_lan_origin_and_development(monkeypatch):
     monkeypatch.setenv("BOTEN_ENV", "production")
-    monkeypatch.setenv("BOTEN_CORS_ORIGINS", "http://192.168.31.69:8080")
-    assert cors_origins() == ["http://192.168.31.69:8080"]
+    monkeypatch.setenv("BOTEN_CORS_ORIGINS", "http://192.0.2.20:8080")
+    assert cors_origins() == ["http://192.0.2.20:8080"]
     assert cors_origin_regex() is None
     monkeypatch.delenv("BOTEN_CORS_ORIGINS")
     monkeypatch.setenv("BOTEN_ENV", "development")

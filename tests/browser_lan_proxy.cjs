@@ -4,7 +4,7 @@ const vm = require('node:vm');
 const fs = require('node:fs');
 const { chromium } = require('playwright');
 const source = fs.readFileSync('js/runtime-config.js', 'utf8');
-for (const url of ['http://127.0.0.1:8081/', 'http://192.168.31.53:8081/', 'http://192.168.31.69:8080/', 'https://bench.example/']) {
+for (const url of ['http://127.0.0.1:8081/', 'http://192.168.31.53:8081/', 'http://192.0.2.20:8080/', 'https://bench.example/']) {
   const window = { location: new URL(url) };
   vm.runInNewContext(source, { window });
   assert.equal(window.BOTEN_API_BASE, '');

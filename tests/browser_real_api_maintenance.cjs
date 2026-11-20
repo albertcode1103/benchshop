@@ -67,11 +67,13 @@ function hasPriceValue(value) {
     const preview = (await required(`/customer/shares/${share.code}`, { token: customer.session.token })).payload;
     assert.equal(preview.note, '隔离三角色验收'); assert(!hasPriceValue(preview));
     await required(`/customer/shares/${share.code}/import`, { token: customer.session.token, method: 'POST', body: { lang: 'zh', idempotency_key: `${runKey}-import` } });
+    const contact = {phone_country:customer.user.phone_country || 'CN', display_name:customer.user.display_name || '隔离询价客户',
+      phone:customer.user.phone || '15900000000', email:customer.user.email || ''};
     const currentInquiry = (await required('/customer/inquiries/current-configuration', { token: customer.session.token, method: 'POST', body: {
-      product_id: 'cr1016', color: 'Red', selections, lang: 'zh', message: '当前设备询价', idempotency_key: `${runKey}-current-inquiry`,
+      product_id: 'cr1016', color: 'Red', selections, lang: 'zh', message: '当前设备询价', idempotency_key: `${runKey}-current-inquiry`, contact,
     } })).payload;
     const cartInquiry = (await required('/customer/inquiries/cart', { token: customer.session.token, method: 'POST', body: {
-      lang: 'zh', message: '购物车询价', idempotency_key: `${runKey}-cart-inquiry`,
+      lang: 'zh', message: '购物车询价', idempotency_key: `${runKey}-cart-inquiry`, contact,
     } })).payload;
     assert.equal(currentInquiry.source_type, 'current_device'); assert.equal(cartInquiry.source_type, 'cart');
     assert(!hasPriceValue(cartInquiry));

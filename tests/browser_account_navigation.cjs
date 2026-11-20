@@ -34,6 +34,7 @@ const quotes = [{ id:'quote-1', title:'Long quotation / 长报价标题 '.repeat
             if (url.pathname.endsWith('/profile/details')) return route.fulfill({json:{...user,...request.postDataJSON(),version:2}});
             throw new Error('Unexpected mutation: '+url.pathname);
           }
+          if (url.pathname === '/api/v1/customer/me/shares/share-1') return route.fulfill({json:{...shares[0],items:[]}});
           if (url.pathname.endsWith('/auth/profile')) return route.fulfill({json:user});
           if (url.pathname.endsWith('/auth/countries')) return route.fulfill({json:{items:[{code:'CN',name:lang==='en'?'China':'中国',calling_code:'+86'}]}});
           const kind = url.pathname.split('/').pop();

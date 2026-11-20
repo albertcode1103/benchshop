@@ -22,8 +22,9 @@ repo._load_share_item = load
 repo._canonical_cart_order = lambda item: 0
 refs = [{'item_type':'tool','id':'old-row'}]
 original = repo.create_commerce_share(refs,'qa',note='Original')
+reuse_refs = [{'item_type':'tool','id':'old-row'}]
+def create(n): return repo.create_commerce_share(reuse_refs,'qa','en','Original',f'unique-request-{n}',True)
 refs = [{'item_type':'tool','id':'new-row'}]
-def create(n): return repo.create_commerce_share(refs,'qa','en','Changed',f'unique-request-{n}',True)
 with ThreadPoolExecutor(max_workers=4) as pool:
     results = list(pool.map(create,range(4)))
 assert all(r['code']==original['code'] and r['note']=='Original' and r['reused'] for r in results)
@@ -58,7 +59,7 @@ with get_connection() as db:
     db.execute("INSERT INTO saved_configs(id,user_id,name,product_id,snapshot_json) VALUES('fixture-config','qa','Fixture','fixture-model','{}')")
     db.execute("INSERT INTO config_shares(id,config_id,code,created_by,expires_at,item_count,note) VALUES('legacy','fixture-config','999999','qa','2099-01-01',1,'Legacy note')")
     db.execute("INSERT INTO config_share_items(id,share_id,sort_order,display_name,snapshot_json) VALUES('legacy-item','legacy',0,'Fixture',?)", (json.dumps(load('device_config','old-device-row','qa')['payload']),))
-legacy=create(103)
+legacy=repo.create_commerce_share([{'item_type':'device_config','id':'old-device-row'}],'qa',note='Legacy note',reuse_existing=True)
 assert legacy['code']=='999999' and legacy['note']=='Legacy note' and legacy['document_version']==1
 quantity=50
 refs=[{'item_type':'tool','id':'fresh-tool'}]

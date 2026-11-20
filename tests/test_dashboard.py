@@ -1,4 +1,5 @@
 """Dashboard integration tests against a migrated, disposable SQLite database."""
+import json
 import tempfile
 import unittest
 from datetime import datetime, timezone
@@ -29,7 +30,7 @@ class DashboardTests(unittest.TestCase):
             cls.addClassCleanup(item.stop)
         database_upgrade.upgrade_database()
         with database.get_connection() as db:
-            for user_id, role in [('admin', 'admin'), ('a', 'sales'), ('b', 'sales'), ('customer', 'customer')]:
+            for user_id, role in [('admin', 'admin'), ('a', 'sales'), ('b', 'sales'), ('customer', 'customer'), ('customer2', 'customer')]:
                 db.execute('INSERT INTO users(id,role,display_name,email) VALUES (?,?,?,?)', (user_id, role, user_id, user_id+'@example.invalid'))
             db.execute("INSERT INTO products(id,name,title_name,enabled) VALUES ('p','P','Product',1),('off','Off','Off',0)")
             db.execute("INSERT INTO saved_configs(id,user_id,name,product_id,snapshot_json) VALUES ('config','customer','Legacy share','p','{}')")
@@ -55,11 +56,25 @@ class DashboardTests(unittest.TestCase):
                 ('today_valid', 'a', 'sent', '2026-09-13', None),
                 ('yesterday_expired', 'a', 'sent', '2026-09-12', None),
                 ('no_validity', 'a', 'sent', None, None),
+                ('withdrawn', 'a', 'sent', '2026-09-14', None),
                 ('archived', 'a', 'archived', '2026-09-14', None),
             ]:
                 db.execute('''INSERT INTO commerce_quotes(id,user_id,title,items_json,lifecycle_status,valid_until,
                     source_type,source_document_id,created_at,updated_at) VALUES (?,?,?,'[]',?,?,?,?,'2026-09-13 00:00:00','2026-09-13 00:00:00')''',
                     (quote_id, owner, quote_id, status, valid, 'inquiry' if source else 'direct', source))
+                if status == 'sent':
+                    revision_id = 'revision-' + quote_id
+                    db.execute("INSERT INTO quote_revisions(id,quote_id,revision_number,snapshot_json,created_by) VALUES (?,?,1,?,?)",
+                               (revision_id, quote_id, json.dumps({'quote': {'valid_until': valid}}), owner))
+                    db.execute("INSERT INTO quote_deliveries(id,quote_id,recipient_user_id,delivered_by,revision_id,delivered_at) VALUES (?,?,'customer',?,?,'2026-09-12 17:00:00')",
+                               ('delivery-' + quote_id, quote_id, owner, revision_id))
+            # The next recipient expiry is counted once, regardless of deliveries.
+            db.execute("INSERT INTO quote_revisions(id,quote_id,revision_number,snapshot_json,created_by) VALUES ('second-validity','today_valid',2,?,'a')",
+                       (json.dumps({'quote': {'valid_until': '2026-09-16'}}),))
+            db.execute("INSERT INTO quote_deliveries(id,quote_id,recipient_user_id,delivered_by,revision_id) VALUES ('second-delivery','today_valid','customer2','a','second-validity')")
+            db.execute("UPDATE quote_deliveries SET status='withdrawn' WHERE quote_id='withdrawn'")
+            # Editing a sent quote must not change the validity of its published revision.
+            db.execute("UPDATE commerce_quotes SET valid_until='2026-09-27' WHERE id='today_valid'")
             db.execute("INSERT INTO quotes(id,config_id,user_id,items_json,created_at) VALUES ('legacy_quote','config','a','[]','2026-09-13 00:00:00')")
             for n, (active, expires) in enumerate([(1, '2026-09-14'), (0, '2026-09-14'), (1, '2026-09-13T04:00:00Z')]):
                 db.execute("INSERT INTO commerce_shares(id,code,created_by,expires_at,active,view_count,created_at) VALUES (?,?,'customer',?,?,3,'2026-09-13 00:00:00')", (f's{n}', f'10000{n}', expires, active))
@@ -85,10 +100,11 @@ class DashboardTests(unittest.TestCase):
         a = dashboard({'id': 'a', 'role': 'sales'})
         b = dashboard({'id': 'b', 'role': 'sales'})
         admin = dashboard({'id': 'admin', 'role': 'admin'})
-        self.assertEqual(27, a['counts']['followup'])
+        self.assertEqual(28, a['counts']['followup'])
         self.assertEqual(26, a['counts']['stale'])
         self.assertEqual(3, b['counts']['followup'])
-        self.assertEqual(31, admin['counts']['followup'])
+        self.assertEqual(32, admin['counts']['followup'])
+        self.assertEqual(1, a['counts']['unassigned'])
         self.assertNotIn('admin', a)
         self.assertNotIn('admin', b)
         self.assertIn('admin', admin)
@@ -99,7 +115,7 @@ class DashboardTests(unittest.TestCase):
                 self.assertEqual(result['counts'][queue], first['total'])
                 if queue == 'followup':
                     self.assertEqual([row['id'] for row in result['tasks']['inquiries']], [row['id'] for row in first['items'][:5]])
-        self.assertEqual(7, len(list_staff_inquiries('a', 'sales', page=2, queue='followup')['items']))
+        self.assertEqual(8, len(list_staff_inquiries('a', 'sales', page=2, queue='followup')['items']))
 
     def test_quote_scope_lifecycle_and_expiry_boundaries(self):
         for owner, role in [('a', 'sales'), ('b', 'sales'), ('admin', 'admin')]:
@@ -110,20 +126,30 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(result['counts']['drafts'], len(list_quotes(None if role == 'admin' else owner, status_filter='draft')))
         a = dashboard({'id': 'a', 'role': 'sales'})
         self.assertEqual({'today_valid', 'sent_a', 'exact_7d'}, {r['id'] for r in a['tasks']['due']})
+        self.assertEqual('2026-09-13', next(r['valid_until'] for r in a['tasks']['due'] if r['id'] == 'today_valid'))
         self.assertEqual(2, a['counts']['drafts'])  # Includes legacy document once.
 
-    def test_time_range_public_trends_and_legacy_shares(self):
+    def test_time_range_assigned_inquiries_and_public_shares(self):
         a = dashboard({'id': 'a', 'role': 'sales'}, 7)
         b = dashboard({'id': 'b', 'role': 'sales'}, 30)
-        self.assertEqual(a['trend']['inquiries'], b['trend']['inquiries'][-7:])
+        self.assertEqual(a['trend']['shares'], b['trend']['shares'][-7:])
+        self.assertNotEqual(a['trend']['inquiries'], b['trend']['inquiries'][-7:])
         self.assertEqual('2026-09-13', a['trend']['dates'][-1])
-        self.assertEqual(1, a['trend']['inquiries'][-2])
+        self.assertEqual(1, b['trend']['inquiries'][-2])
         self.assertEqual([0]*5, a['trend']['inquiries'][:5])
         self.assertEqual(4, a['trend']['shares'][-1])
         self.assertEqual({'active': 2, 'views': 11}, a['shares'])
         self.assertEqual({'active', 'closed', 'expired'}, {r['status'] for r in a['recent']['shares']})
         self.assertEqual(a['counts'], dashboard({'id': 'a', 'role': 'sales'}, 30)['counts'])
-        self.assertEqual(10, a['trend']['quotes'][-1])
+        self.assertEqual(11, a['trend']['quotes'][-1])
+        self.assertEqual({'draft': 2, 'sent': 8, 'archived': 1}, a['distribution']['quotes'])
+        self.assertEqual(1, a['distribution']['inquiries']['pending'])
+        for user_id in ('a', 'b'):
+            scoped = dashboard({'id': user_id, 'role': 'sales'}, 7)
+            rows = list_staff_inquiries(user_id, 'sales', scope='assigned', created_from='2026-09-13', created_to='2026-09-13')
+            self.assertEqual(scoped['trend']['inquiries'][-1], rows['total'])
+            rows = list_staff_inquiries(user_id, 'sales', scope='assigned', status='business_assigned')
+            self.assertEqual(scoped['distribution']['inquiries']['assigned'], rows['total'])
         for item in a['catalog']:
             self.assertEqual((1, 2), (item['enabled'], item['total']))
 

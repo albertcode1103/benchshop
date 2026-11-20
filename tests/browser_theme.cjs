@@ -6,7 +6,7 @@ const fs=require('node:fs');
   fs.mkdirSync('tmp/theme-review',{recursive:true});
   const browser=await chromium.launch({channel:'msedge',headless:true});
   try {
-    for(const lang of ['zh','en']) for(const width of [1280,393]) {
+    for(const lang of ['zh','en']) for(const width of [1280,1024,768,393,320]) {
       const context=await browser.newContext({viewport:{width,height:852},colorScheme:'dark'});
       await context.addInitScript(l=>{
         sessionStorage.setItem('boten_user_token','fixture-only');
@@ -26,6 +26,11 @@ const fs=require('node:fs');
       await page.goto('http://127.0.0.1:8082/');
       await page.locator('#home-device:not([disabled])').click();
       await page.locator('.option-card-config').first().waitFor();
+      const purchaseBox=await page.locator('#purchase-mode').boundingBox();
+      if(width>600) assert.equal(purchaseBox.width,208,'wide purchase mode width');
+      assert(purchaseBox.x>=0 && purchaseBox.x+purchaseBox.width<=width,'purchase mode overflow');
+      const descSize=await page.locator('.option-card-config').first().evaluate(card=>{const note=document.createElement('div');note.className='option-desc';note.textContent='Configuration description';card.append(note);const size=getComputedStyle(note).fontSize;note.remove();return size;});
+      assert.equal(descSize,'12px');
       assert.equal(await page.locator('html').getAttribute('data-theme'),'dark');
       const darkLogo = await page.locator('.brand-logo').evaluate(e => {
         const style = getComputedStyle(e);
@@ -37,19 +42,29 @@ const fs=require('node:fs');
       await page.emulateMedia({colorScheme:'light'});
       await page.waitForFunction(()=>document.documentElement.dataset.theme==='light');
       assert.equal(await page.locator('html').getAttribute('data-theme'),'light');
-      await page.locator('#account-toggle').click();
-      const toggle=page.locator('#account-theme-toggle');
-      assert.equal(await toggle.textContent(),lang==='en'?'Dark Mode':'深色模式');
-      assert.equal(await toggle.evaluate(e=>e.nextElementSibling.id),'account-logout');
+      const toggle=page.locator('#header-theme-toggle');
+      const headerLayout = await page.locator('.header-inner').evaluate(el => {
+        const leading = el.querySelector('.header-leading').getBoundingClientRect();
+        const actions = el.querySelector('.header-actions').getBoundingClientRect();
+        return { separated: leading.right <= actions.left + 1, inside: actions.right <= innerWidth + 1, width: document.documentElement.scrollWidth <= innerWidth };
+      });
+      assert.deepEqual(headerLayout, {separated:true, inside:true, width:true}, 'header overflow at ' + width);
+      assert.equal(await toggle.getAttribute('aria-label'),lang==='en'?'Switch to dark mode':'切换到深色模式');
+      assert.equal(await toggle.evaluate(e=>e.nextElementSibling.id),'language-switcher');
+      if(width < 900) {
+        const account=page.locator('#account-toggle'), box=await account.boundingBox();
+        assert.equal(box.width,44); assert.equal(box.height,44);
+        assert.equal(await account.evaluate(e=>getComputedStyle(e).borderRadius),'50%');
+        assert(await account.getAttribute('aria-label'));
+      }
+      const langBox=await page.locator('#language-switcher button').boundingBox();
+      assert(langBox.width >= 44 && langBox.height >= 44, 'language touch target below 44px');
       const selection=await page.evaluate(()=>JSON.stringify(state.getSnapshot()));
       await toggle.focus(); await page.keyboard.press('Space');
       assert.equal(await toggle.getAttribute('aria-checked'),'true');
-      assert(await page.locator('#account-menu').isVisible());
+      assert.equal(await page.locator('#account-menu').isVisible(),false);
       assert.equal(await page.evaluate(()=>JSON.stringify(state.getSnapshot())),selection);
-      await page.keyboard.press('ArrowDown');
-      assert.equal(await page.evaluate(()=>document.activeElement.id),'account-logout');
-      await page.keyboard.press('ArrowUp');
-      assert.equal(await page.evaluate(()=>document.activeElement.id),'account-theme-toggle');
+      assert.equal(await page.evaluate(()=>document.activeElement.id),'header-theme-toggle');
       await page.screenshot({path:`tmp/theme-review/home-${lang}-${width}.png`});
       await page.keyboard.press('Escape');
       for(const id of ['auth-dialog','share-dialog','sales-contact-dialog']) {

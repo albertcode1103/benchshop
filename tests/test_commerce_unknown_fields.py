@@ -11,7 +11,8 @@ from backend.config_routes import (
     (SaveConfigRequest, dict(product_id='test', color='Red', selections={})),
     (CartBatchRequest, dict(items=[])),
     (ConfigBatchRequest, dict(config_ids=[])),
-    (CurrentDeviceInquiryRequest, dict(product_id='test', color='Red', idempotency_key='test-key-123')),
+    (CurrentDeviceInquiryRequest, dict(product_id='test', color='Red', idempotency_key='test-key-123',
+                                     contact=dict(phone_country='US', display_name='Synthetic contact', phone='2025550123'))),
 ])
 def test_unknown_top_level_field_rejected(model, values):
     model(**values)

@@ -1,30 +1,56 @@
+import re
 import unittest
 from pathlib import Path
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
-ADMIN_JS = (PROJECT_ROOT / "admin" / "admin.js").read_text(encoding="utf-8")
-ADMIN_CATALOG_V2 = (PROJECT_ROOT / "admin" / "catalog-v2.js").read_text(encoding="utf-8")
-ADMIN_HTML = (PROJECT_ROOT / "admin" / "index.html").read_text(encoding="utf-8")
-ADMIN_CSS = (PROJECT_ROOT / "admin" / "admin.css").read_text(encoding="utf-8")
-CUSTOMER_HTML = (PROJECT_ROOT / "index.html").read_text(encoding="utf-8")
-CUSTOMER_RENDERER = (PROJECT_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
-CUSTOMER_PRICE = (PROJECT_ROOT / "js" / "price.js").read_text(encoding="utf-8")
-CUSTOMER_CART = (PROJECT_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
-CUSTOMER_SCROLL_RESET = (PROJECT_ROOT / "js" / "scroll-reset.js").read_text(encoding="utf-8")
-CUSTOMER_LANGUAGE = (PROJECT_ROOT / "js" / "language.js").read_text(encoding="utf-8")
-CUSTOMER_MARKETPLACE = (PROJECT_ROOT / "js" / "catalog-marketplace.js").read_text(encoding="utf-8")
-CUSTOMER_NAVIGATION_DRAWER = (PROJECT_ROOT / "js" / "navigation-drawer.js").read_text(encoding="utf-8")
-CUSTOMER_SHARE_VIEWER = (PROJECT_ROOT / "js" / "share-viewer.js").read_text(encoding="utf-8")
-CUSTOMER_DATA = (PROJECT_ROOT / "js" / "data.js").read_text(encoding="utf-8")
-CUSTOMER_LAYOUT_CSS = (PROJECT_ROOT / "css" / "layout.css").read_text(encoding="utf-8")
-CUSTOMER_COMPONENTS_CSS = (PROJECT_ROOT / "css" / "components.css").read_text(encoding="utf-8")
-ACCOUNT_HTML = (PROJECT_ROOT / "account" / "index.html").read_text(encoding="utf-8")
-ACCOUNT_JS = (PROJECT_ROOT / "account" / "account.js").read_text(encoding="utf-8")
-ACCOUNT_CSS = (PROJECT_ROOT / "account" / "account.css").read_text(encoding="utf-8")
+WEB_ROOT = PROJECT_ROOT / "apps" / "web"
+BACKEND_ROOT = PROJECT_ROOT / "services" / "api" / "backend"
+ADMIN_JS = (WEB_ROOT / "admin" / "admin.js").read_text(encoding="utf-8")
+ADMIN_CATALOG_V2 = (WEB_ROOT / "admin" / "catalog-v2.js").read_text(encoding="utf-8")
+ADMIN_HTML = (WEB_ROOT / "admin" / "index.html").read_text(encoding="utf-8")
+ADMIN_CSS = (WEB_ROOT / "admin" / "admin.css").read_text(encoding="utf-8")
+CUSTOMER_HTML = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+CUSTOMER_RENDERER = (WEB_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
+CUSTOMER_PRICE = (WEB_ROOT / "js" / "price.js").read_text(encoding="utf-8")
+CUSTOMER_CART = (WEB_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
+CUSTOMER_SCROLL_RESET = (WEB_ROOT / "js" / "scroll-reset.js").read_text(encoding="utf-8")
+CUSTOMER_LANGUAGE = (WEB_ROOT / "js" / "language.js").read_text(encoding="utf-8")
+CUSTOMER_MARKETPLACE = (WEB_ROOT / "js" / "catalog-marketplace.js").read_text(encoding="utf-8")
+CUSTOMER_STANDALONE_KITS = (WEB_ROOT / "js" / "standalone-kits.js").read_text(encoding="utf-8")
+CUSTOMER_NAVIGATION_DRAWER = (WEB_ROOT / "js" / "navigation-drawer.js").read_text(encoding="utf-8")
+CUSTOMER_SHARE_VIEWER = (WEB_ROOT / "js" / "share-viewer.js").read_text(encoding="utf-8")
+CUSTOMER_DATA = (WEB_ROOT / "js" / "data.js").read_text(encoding="utf-8")
+CUSTOMER_LAYOUT_CSS = (WEB_ROOT / "css" / "layout.css").read_text(encoding="utf-8")
+CUSTOMER_COMPONENTS_CSS = (WEB_ROOT / "css" / "components.css").read_text(encoding="utf-8")
+ACCOUNT_HTML = (WEB_ROOT / "account" / "index.html").read_text(encoding="utf-8")
+ACCOUNT_JS = (WEB_ROOT / "account" / "account.js").read_text(encoding="utf-8")
+ACCOUNT_CSS = (WEB_ROOT / "account" / "account.css").read_text(encoding="utf-8")
 
 
 class AdminFrontendContractTests(unittest.TestCase):
+    def test_quote_list_headers_and_card_cells_follow_one_order(self) -> None:
+        table = ADMIN_HTML.split('class="business-table quotes-business-table"', 1)[1].split("</table>", 1)[0]
+        self.assertEqual(
+            re.findall(r"<th(?:\s[^>]*)?>([^<]+)</th>", table),
+            ["报价单", "经办人", "客户", "订单概览", "币种与金额", "状态", "操作"],
+        )
+        renderer = ADMIN_JS.split("function renderQuotes()", 1)[1].split("function setQuotePage", 1)[0]
+        self.assertEqual(re.findall(r'data-label="([^"]+)"', renderer), ["经办人", "客户", "订单概览", "币种与金额", "状态"])
+        document_cell = renderer.split("<tr><td>", 1)[1].split("</td>", 1)[0]
+        self.assertIn("quote.title", document_cell)
+        self.assertNotIn("escapeHtml(number)", document_cell)
+        self.assertIn("renderQuoteListSource(quote)", document_cell)
+        self.assertIn("formatDateTime(quote.updated_at)", document_cell)
+
+    def test_quote_editor_fullscreen_keeps_metadata_in_header(self) -> None:
+        editor = ADMIN_JS.split("async function openQuoteEditor(", 1)[1].split("async function editQuote", 1)[0]
+        header = editor.split("<header>", 1)[1].split("</header>", 1)[0]
+        for action in ("title", "customer", "currency", "auto"):
+            self.assertIn(f'data-quote-setting="{action}"', header)
+        self.assertLess(header.index('data-quote-setting="language"'), header.index('quote-fullscreen"'))
+        self.assertIn(".quote-editor-dialog.is-fullscreen .quote-editor-meta { display: none; }", ADMIN_CSS)
+
     def test_catalog_identity_is_separate_and_normalized_across_customer_and_admin_views(self) -> None:
         self.assertIn("window.normalizeCatalogCode", CUSTOMER_DATA)
         self.assertIn('class="option-code"', CUSTOMER_RENDERER)
@@ -35,7 +61,8 @@ class AdminFrontendContractTests(unittest.TestCase):
 
     def test_product_navigation_uses_a_two_level_accessible_drawer(self) -> None:
         self.assertIn('id="catalog-drawer-toggle"', CUSTOMER_HTML)
-        self.assertIn('id="catalog-stage-toggle"', CUSTOMER_HTML)
+        self.assertNotIn('id="catalog-stage-toggle"', CUSTOMER_HTML)
+        self.assertIn('id="purchase-mode"', CUSTOMER_HTML)
         self.assertIn('viewCatalog: "目录"', CUSTOMER_LANGUAGE)
         self.assertIn('viewCatalog: "Catalog"', CUSTOMER_LANGUAGE)
         self.assertIn('id="catalog-navigation-drawer"', CUSTOMER_HTML)
@@ -54,6 +81,26 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('visibility: hidden; pointer-events: none;', CUSTOMER_COMPONENTS_CSS)
         self.assertIn('transform: translateX(-200%);', CUSTOMER_COMPONENTS_CSS)
 
+    def test_standalone_kit_purchase_uses_design_system_controls(self) -> None:
+        self.assertIn('class="device-select-control purchase-mode-control"', CUSTOMER_HTML)
+        self.assertIn('class="device-select"', CUSTOMER_HTML)
+        self.assertIn('id="standalone-kit-summary"', CUSTOMER_HTML)
+        self.assertIn('id="standalone-kit-filters"', CUSTOMER_HTML)
+        self.assertIn('id="kit-summary-panel"', CUSTOMER_HTML)
+        self.assertIn('id="kit-summary-add"', CUSTOMER_HTML)
+        self.assertIn('id="kit-summary-announcement" class="sr-only" role="status"', CUSTOMER_HTML)
+        self.assertNotIn('id="standalone-kit-hint"', CUSTOMER_HTML)
+        self.assertIn('class="kit-sticky-header"', CUSTOMER_HTML)
+        self.assertIn('data-kit-step="-1"', CUSTOMER_STANDALONE_KITS)
+        self.assertIn('catalog-quantity-control kit-quantity-control', CUSTOMER_STANDALONE_KITS)
+        self.assertIn('catalog-product-grid kit-options', CUSTOMER_STANDALONE_KITS)
+        self.assertIn('catalog-product-card kit-choice', CUSTOMER_STANDALONE_KITS)
+        self.assertIn('data-kit-category', CUSTOMER_STANDALONE_KITS)
+        self.assertIn('catalog-summary-row', CUSTOMER_STANDALONE_KITS)
+        self.assertIn('aria-busy', CUSTOMER_STANDALONE_KITS)
+        self.assertIn('kit-empty', CUSTOMER_STANDALONE_KITS)
+        self.assertIn('selectedEntries', CUSTOMER_STANDALONE_KITS)
+
     def test_product_editor_shell_uses_one_consistent_gutter(self) -> None:
         self.assertIn('.product-dialog #product-form > header {', ADMIN_CSS)
         self.assertIn('.product-dialog #product-form > .editor-tabs {', ADMIN_CSS)
@@ -71,7 +118,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('id="account-share-entry" role="menuitem"', CUSTOMER_HTML)
         self.assertIn('id="account-logout" class="account-menu-logout" role="menuitem"', CUSTOMER_HTML)
         self.assertIn('.account-menu-anchor { position: relative; }', CUSTOMER_COMPONENTS_CSS)
-        self.assertIn('event.key === "Escape"', (PROJECT_ROOT / "js" / "auth.js").read_text(encoding="utf-8"))
+        self.assertIn('event.key === "Escape"', (WEB_ROOT / "js" / "auth.js").read_text(encoding="utf-8"))
 
     def test_profile_is_a_separate_hierarchical_page(self) -> None:
         self.assertIn('data-account-panel="profile"', ACCOUNT_HTML)
@@ -102,7 +149,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('/customer/shares/${code}?lang=${lang}', CUSTOMER_SHARE_VIEWER)
         self.assertIn('/import', CUSTOMER_SHARE_VIEWER)
         self.assertIn('item.available', CUSTOMER_SHARE_VIEWER)
-        self.assertIn('idempotency_key: customerShareImportKey', CUSTOMER_SHARE_VIEWER)
+        self.assertIn('idempotency_key: importKey', CUSTOMER_SHARE_VIEWER)
 
     def test_optional_configuration_grid_stays_two_columns_at_all_widths(self) -> None:
         self.assertGreaterEqual(
@@ -123,7 +170,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn("window.addEventListener('pageshow'", CUSTOMER_SCROLL_RESET)
         self.assertIn("window.botenRememberLanguageScroll", CUSTOMER_SCROLL_RESET)
         self.assertIn("if (event.persisted) stop()", CUSTOMER_SCROLL_RESET)
-        customer_main = (PROJECT_ROOT / "js" / "main.js").read_text(encoding="utf-8")
+        customer_main = (WEB_ROOT / "js" / "main.js").read_text(encoding="utf-8")
         self.assertIn('requestAnimationFrame(window.botenResetReloadScroll)', customer_main)
 
     def test_sales_can_open_catalog_navigation(self) -> None:
@@ -175,33 +222,29 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('translation_status: product.translation_status', ADMIN_CATALOG_V2)
 
     def test_quote_and_share_pdf_downloads_use_dom_links(self) -> None:
-        self.assertIn('await exportQuote(savedQuote)', ADMIN_JS)
+        self.assertIn('exportQuote(quote)', ADMIN_JS)
         self.assertIn('document.body.appendChild(link);', ADMIN_JS)
         self.assertNotIn('printWindow.document.write', ADMIN_JS)
 
-    def test_admin_share_drawer_traps_focus_and_restores_background(self) -> None:
-        self.assertIn('shareDrawerElement.setAttribute("role", "dialog")', ADMIN_JS)
-        self.assertIn('shareDrawerElement.setAttribute("aria-hidden", "true")', ADMIN_JS)
-        self.assertIn('shareDrawerElement.setAttribute("aria-hidden", "false")', ADMIN_JS)
-        self.assertIn('if (app) app.inert = true', ADMIN_JS)
-        self.assertIn('if (app) app.inert = false', ADMIN_JS)
-        self.assertIn('event.key === "Escape"', ADMIN_JS)
-        self.assertIn('previousShareFocus.focus()', ADMIN_JS)
+    def test_business_details_use_native_modal_and_restore_focus(self) -> None:
+        self.assertIn('root.showModal()', ADMIN_JS)
+        self.assertIn('root.setAttribute("aria-labelledby", "business-detail-title")', ADMIN_JS)
+        self.assertIn('opener.focus({ preventScroll: true })', ADMIN_JS)
 
     def test_quote_prefill_uses_selected_motor_snapshot_price(self) -> None:
         self.assertIn('const cnyPricing = pricing.CNY || {}', ADMIN_JS)
         self.assertIn('const usdPricing = pricing.USD || {}', ADMIN_JS)
         self.assertIn('price_cny: baseCny', ADMIN_JS)
         self.assertIn('price_usd: baseUsd', ADMIN_JS)
-        self.assertIn('const snapshotPrice = selectedCurrency === "USD"', ADMIN_JS)
+        self.assertIn('const referencePrice = Math.max(0, toFiniteNumber(selectedCurrency === "USD"', ADMIN_JS)
 
     def test_toast_is_promoted_above_open_dialogs(self) -> None:
         self.assertIn('document.querySelectorAll("dialog[open]")', ADMIN_JS)
         self.assertIn('host.appendChild(toast)', ADMIN_JS)
 
     def test_auth_ui_uses_country_selected_phone_inputs(self) -> None:
-        customer_html = (PROJECT_ROOT / "index.html").read_text(encoding="utf-8")
-        customer_auth = (PROJECT_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
+        customer_html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        customer_auth = (WEB_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
         self.assertIn('data-auth-identifier="email"', customer_html)
         self.assertIn('id="auth-country"', customer_html)
         self.assertIn('id="auth-calling-code"', customer_html)
@@ -214,7 +257,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('email: document.getElementById("auth-email").value.trim().toLowerCase() || null', customer_auth)
 
     def test_auth_failure_releases_submit_and_uses_structured_translation(self) -> None:
-        customer_auth = (PROJECT_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
+        customer_auth = (WEB_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
         self.assertIn('let authSubmitting = false', customer_auth)
         self.assertIn('submit.setAttribute("aria-busy", "true")', customer_auth)
         self.assertIn('submit.removeAttribute("aria-busy")', customer_auth)
@@ -225,8 +268,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('NETWORK_UNAVAILABLE', customer_auth)
 
     def test_staff_can_enter_admin_with_their_customer_session(self) -> None:
-        customer_html = (PROJECT_ROOT / "index.html").read_text(encoding="utf-8")
-        customer_auth = (PROJECT_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
+        customer_html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        customer_auth = (WEB_ROOT / "js" / "auth.js").read_text(encoding="utf-8")
         self.assertIn('id="account-admin-entry"', customer_html)
         self.assertIn('sessionStorage.setItem(ADMIN_TOKEN_KEY, token)', customer_auth)
         self.assertIn('window.open("./admin/", "_blank")', customer_auth)
@@ -235,7 +278,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('sessionStorage.getItem(CUSTOMER_TOKEN_KEY)', ADMIN_JS)
 
     def test_color_editor_uses_bilingual_names_and_image_preview(self) -> None:
-        customer_api = (PROJECT_ROOT / "js" / "catalog-api.js").read_text(encoding="utf-8")
+        customer_api = (WEB_ROOT / "js" / "catalog-api.js").read_text(encoding="utf-8")
         self.assertIn('data-color-field="name_zh"', ADMIN_CATALOG_V2)
         self.assertIn('data-color-field="name_en"', ADMIN_CATALOG_V2)
         self.assertIn('data-color-field="display_color"', ADMIN_CATALOG_V2)
@@ -249,9 +292,9 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('colorNames[color.code] = color.name || color.code', customer_api)
 
     def test_customer_catalog_v2_sales_contact_and_independent_catalog(self) -> None:
-        customer_api = (PROJECT_ROOT / "js" / "catalog-api.js").read_text(encoding="utf-8")
-        customer_price = (PROJECT_ROOT / "js" / "price.js").read_text(encoding="utf-8")
-        runtime_config = (PROJECT_ROOT / "js" / "runtime-config.js").read_text(encoding="utf-8")
+        customer_api = (WEB_ROOT / "js" / "catalog-api.js").read_text(encoding="utf-8")
+        customer_price = (WEB_ROOT / "js" / "price.js").read_text(encoding="utf-8")
+        runtime_config = (WEB_ROOT / "js" / "runtime-config.js").read_text(encoding="utf-8")
         self.assertIn('window.BOTEN_API_BASE = "";', runtime_config)
         self.assertNotIn('window.location.port', runtime_config)
         self.assertNotIn(':8001', runtime_config)
@@ -271,11 +314,11 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('https://wa.me/8617625542926', runtime_config)
         self.assertIn('id="catalog-marketplace"', CUSTOMER_HTML)
         self.assertIn('/api/v1/catalog/items?type=', CUSTOMER_MARKETPLACE)
-        self.assertIn('/cart/catalog-options/${encodeURIComponent(optionId)}', CUSTOMER_MARKETPLACE)
+        self.assertIn('/cart/catalog-options/${encodeURIComponent(id)}', CUSTOMER_MARKETPLACE)
         self.assertIn('window.refreshCatalogCartOnly', CUSTOMER_MARKETPLACE)
         self.assertNotIn('catalog-item-price', CUSTOMER_MARKETPLACE)
-        self.assertNotIn('specialNote: option.special_note', customer_api)
-        self.assertNotIn('option-special-note', CUSTOMER_RENDERER)
+        self.assertIn('specialNote: option.special_note', customer_api)
+        self.assertIn('option-special-note', CUSTOMER_RENDERER)
         self.assertNotIn('option-note', CUSTOMER_RENDERER)
 
     def test_customer_device_description_preserves_database_line_breaks(self) -> None:
@@ -288,37 +331,38 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('overflow-wrap: anywhere;', page_description_rule)
 
     def test_saved_cart_requests_current_catalog_language(self) -> None:
-        customer_cart = (PROJECT_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
-        customer_price = (PROJECT_ROOT / "js" / "price.js").read_text(encoding="utf-8")
+        customer_cart = (WEB_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
+        customer_price = (WEB_ROOT / "js" / "price.js").read_text(encoding="utf-8")
         self.assertIn('/configs?lang=${cartLanguage()}', customer_cart)
         self.assertIn('/cart/catalog-items?lang=${cartLanguage()}', customer_cart)
         self.assertIn('/cart/share', customer_cart)
-        self.assertIn('/api/v1/shares/${encodeURIComponent(cartPdfAttempt.share.code)}/pdf?lang=${cartPdfAttempt.lang}', customer_cart)
+        self.assertIn('/api/v1/cart/export/pdf', customer_cart)
+        self.assertIn('idempotency_key: createPdfRequestKey()', customer_cart)
         self.assertIn('/cart/batch-archive', customer_cart)
         self.assertIn('item_type: item.itemType', customer_cart)
         self.assertIn('getColorLabel(snapshot.currentColor, model)', customer_price)
         self.assertNotIn('Green 绿色', customer_price)
 
     def test_customer_cart_uses_device_tool_accessory_order(self) -> None:
-        catalog_repository = (PROJECT_ROOT / "backend" / "catalog_cart_repository.py").read_text(encoding="utf-8")
-        config_repository = (PROJECT_ROOT / "backend" / "config_repository.py").read_text(encoding="utf-8")
-        commerce_repository = (PROJECT_ROOT / "backend" / "commerce_repository.py").read_text(encoding="utf-8")
+        catalog_repository = (BACKEND_ROOT / "catalog_cart_repository.py").read_text(encoding="utf-8")
+        config_repository = (BACKEND_ROOT / "config_repository.py").read_text(encoding="utf-8")
+        commerce_repository = (BACKEND_ROOT / "commerce_repository.py").read_text(encoding="utf-8")
         self.assertIn("function compareCartChronology", CUSTOMER_CART)
         self.assertIn("function compareCatalogSystemOrder", CUSTOMER_CART)
         self.assertIn("function orderCartItems(items)", CUSTOMER_CART)
         self.assertLess(CUSTOMER_CART.index('item.itemType === "device_config"'), CUSTOMER_CART.index('item.catalogType === "tools"'))
         self.assertLess(CUSTOMER_CART.index('item.catalogType === "tools"'), CUSTOMER_CART.index('item.catalogType === "accessories"'))
-        self.assertIn("renderCatalogCartGroup(type, items)", CUSTOMER_CART)
+        self.assertIn("function renderCatalogCartGroup(type, items,", CUSTOMER_CART)
         self.assertNotIn("data-select-cart-group=", CUSTOMER_CART)
         self.assertIn("data-edit-catalog-group=", CUSTOMER_CART)
         self.assertNotIn("data-detail-catalog-group=", CUSTOMER_CART)
         self.assertIn("COALESCE(o.sort_order, 2147483647)", catalog_repository)
         self.assertIn("ORDER BY created_at ASC, id ASC", config_repository)
-        self.assertIn('ITEM_TYPE_ORDER = {"device_config": 0, "tool": 1, "accessory": 2}', commerce_repository)
+        self.assertIn('ITEM_TYPE_ORDER = {"device_config": 0, "standalone_kit": 1, "tool": 2, "accessory": 3}', commerce_repository)
         self.assertIn("key=_canonical_cart_order", commerce_repository)
 
     def test_catalog_cart_groups_have_editable_quantity_dialogs(self) -> None:
-        self.assertIn("function showCatalogGroupDialog(type)", CUSTOMER_CART)
+        self.assertIn("function showCatalogGroupDialog(type, productId)", CUSTOMER_CART)
         self.assertIn("data-catalog-quantity-step", CUSTOMER_CART)
         self.assertIn("data-mark-catalog-delete", CUSTOMER_CART)
         self.assertIn("marked-for-delete", CUSTOMER_CART)
@@ -344,15 +388,16 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('exportCombinedPdf: "导出 PDF"', CUSTOMER_LANGUAGE)
         self.assertIn('exportCombinedPdf: "Export PDF"', CUSTOMER_LANGUAGE)
         self.assertIn('class="cart-header-actions"', CUSTOMER_HTML)
-        self.assertIn('id="cart-pdf"', CUSTOMER_HTML)
-        self.assertIn('id="cart-share"', CUSTOMER_HTML)
-        self.assertIn('function requestShareNote(quota, forPdf = false)', CUSTOMER_CART)
+        self.assertNotIn('id="cart-pdf"', CUSTOMER_HTML)
+        self.assertNotIn('id="cart-share"', CUSTOMER_HTML)
+        self.assertIn('function requestCartShareExport(', CUSTOMER_CART)
         footer = CUSTOMER_HTML.split('class="cart-panel-footer"')[1]
         self.assertIn('class="cart-footer-actions"', footer)
-        self.assertLess(footer.index('id="cart-pdf"'), footer.index('id="cart-share"'))
-        self.assertLess(footer.index('id="cart-share"'), footer.index('id="cart-inquiry"'))
-        self.assertIn('textarea maxlength="30"', CUSTOMER_CART)
-        self.assertIn('JSON.stringify({ items, lang: cartLanguage(), note })', CUSTOMER_CART)
+        self.assertLess(footer.index('id="cart-share-export"'), footer.index('id="cart-inquiry"'))
+        self.assertIn('value="pdf"', CUSTOMER_CART)
+        self.assertIn('value="share"', CUSTOMER_CART)
+        self.assertIn('rows="3" required', CUSTOMER_CART)
+        self.assertIn('JSON.stringify({ items, lang: cartLanguage(), note, reuse_existing: true })', CUSTOMER_CART)
         self.assertIn('id="customer-share-note" class="customer-share-note"', CUSTOMER_HTML)
         self.assertIn('function renderCustomerShareDevice(item, index)', CUSTOMER_SHARE_VIEWER)
         self.assertIn('class="customer-share-option-code"', CUSTOMER_SHARE_VIEWER)
@@ -369,10 +414,10 @@ class AdminFrontendContractTests(unittest.TestCase):
 
     def test_cart_actions_operate_on_all_saved_items(self) -> None:
         self.assertIn("function allCartItems()", CUSTOMER_CART)
-        self.assertIn("async function shareCart()", CUSTOMER_CART)
-        self.assertIn("async function exportCartPdf()", CUSTOMER_CART)
+        self.assertIn("async function shareCart(items, note)", CUSTOMER_CART)
+        self.assertIn("async function exportCartPdf(items, note)", CUSTOMER_CART)
         self.assertIn("function requestCartInquiry()", CUSTOMER_CART)
-        self.assertIn('document.getElementById("cart-share")', CUSTOMER_CART)
+        self.assertIn('document.getElementById("cart-share-export")', CUSTOMER_CART)
         self.assertIn('document.getElementById("cart-inquiry")', CUSTOMER_CART)
         self.assertIn('inquiryTitle: "联系销售获取报价"', CUSTOMER_LANGUAGE)
         self.assertIn('inquiryTitle: "Contact Sales for a Quote"', CUSTOMER_LANGUAGE)
@@ -382,10 +427,10 @@ class AdminFrontendContractTests(unittest.TestCase):
 
     def test_quote_lifecycle_management_exposes_archive_restore_and_history(self) -> None:
         self.assertIn('data-view-panel="quotes"', ADMIN_HTML)
-        self.assertIn('报价草稿、已发送版本和归档记录', ADMIN_HTML)
+        self.assertIn('管理草稿、已导出、已发送和已归档的报价', ADMIN_HTML)
         self.assertIn('id="quote-status-filter"', ADMIN_HTML)
         self.assertIn('function quoteListPath()', ADMIN_JS)
-        self.assertIn('new URLSearchParams({ status: state.quoteStatus })', ADMIN_JS)
+        self.assertIn('new URLSearchParams({ status: state.quoteStatus, page: state.quotePage, page_size: state.quotePageSize })', ADMIN_JS)
         self.assertIn('function quoteLifecycleLabel(status)', ADMIN_JS)
         self.assertIn('data-archive-quote=', ADMIN_JS)
         self.assertIn('data-restore-quote=', ADMIN_JS)
@@ -405,7 +450,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('quote.lifecycle_status === "archived" || quote.prices_hidden', ACCOUNT_JS)
         self.assertIn('quoteVersion: quote.version', ADMIN_JS)
         self.assertIn('version: quoteId ? quoteVersion : null', ADMIN_JS)
-        self.assertIn('version: savedQuote.version', ADMIN_JS)
+        self.assertIn('quoteVersion = saved.version', ADMIN_JS)
         self.assertIn('const exportAction = status === "archived" ? ""', ADMIN_JS)
 
     def test_quote_editor_remains_editable_on_phone_viewports(self) -> None:
@@ -446,32 +491,39 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('@media (max-width: 1024px)', ADMIN_CSS)
         self.assertIn('.sidebar-collapse-toggle { display: none; }', ADMIN_CSS)
 
-    def test_business_lists_use_compact_fixed_horizontal_layouts(self) -> None:
+    def test_business_lists_use_table_and_narrow_card_layouts(self) -> None:
+        inquiry_filter = ADMIN_HTML.split('id="inquiry-filter-form"', 1)[1].split("</form>", 1)[0]
+        self.assertNotIn("<details", inquiry_filter)
+        self.assertIn('<label><span>待办范围</span><select id="inquiry-queue-filter">', inquiry_filter)
         self.assertIn('class="table-wrap business-table-wrap inquiry-table-wrap"', ADMIN_HTML)
         self.assertIn('aria-label="询价列表，可左右滑动"', ADMIN_HTML)
         self.assertIn('class="business-table inquiries-business-table"', ADMIN_HTML)
-        self.assertIn('.inquiries-business-table { width: 100%; min-width: 1120px; }', ADMIN_CSS)
+        self.assertIn('.business-table tbody tr { display: grid;', ADMIN_CSS)
         self.assertIn('.business-table-wrap { max-width: 100%; overflow-x: auto;', ADMIN_CSS)
-        self.assertIn('colspan="7" class="empty">暂无询价记录', ADMIN_JS)
+        self.assertIn('colspan="6" class="empty">暂无询价记录', ADMIN_JS)
         self.assertIn('colspan="6" class="empty">暂无分享记录', ADMIN_JS)
-        self.assertIn('function renderCommerceCountLines(counts)', ADMIN_JS)
+        self.assertIn('<th>发送人</th><th>分享备注</th><th>分享内容</th>', ADMIN_HTML)
+        self.assertIn('<th>询价联系人</th><th>询价备注</th><th>询价内容</th>', ADMIN_HTML)
+        self.assertIn('<col class="inquiry-col-sender" /><col class="inquiry-col-note" /><col class="inquiry-col-content" />', ADMIN_HTML)
+        inquiry_row = ADMIN_JS.split('function renderInquiries(', 1)[1].split('</tr>', 1)[0]
+        self.assertEqual(re.findall(r'data-label="([^"]+)"', inquiry_row), ['询价联系人', '询价备注', '询价内容', '业务进度'])
+        self.assertIn('<section class="share-note-block"><h3 class="share-meta-title">询价备注</h3>', ADMIN_JS)
+        self.assertIn('function renderCommerceCountLines(counts, models = [])', ADMIN_JS)
+        self.assertIn('[Number(counts.kit || 0), "件独立套件"]', ADMIN_JS)
         self.assertIn('[Number(counts.device || 0), "台设备"]', ADMIN_JS)
         self.assertIn('[Number(counts.tool || 0), "件工具"]', ADMIN_JS)
         self.assertIn('[Number(counts.accessory || 0), "件附件"]', ADMIN_JS)
-        self.assertIn('`<div>${escapeHtml(formatNumber(count))}${label}</div>`', ADMIN_JS)
+        self.assertIn('.join(" · ");', ADMIN_JS)
         self.assertIn('.business-content-counts { display: grid;', ADMIN_CSS)
-        self.assertIn('function renderCustomerLines(name, email, phone)', ADMIN_JS)
+        self.assertIn('function renderCustomerLines(name, email, phone, detail = false)', ADMIN_JS)
         self.assertIn('renderCustomerLines(share.sender_name, share.sender_email, share.sender_phone)', ADMIN_JS)
-        self.assertIn('renderCustomerLines(quote.customer_name, quote.customer_email, quote.customer_phone)', ADMIN_JS)
+        self.assertIn('renderQuoteCustomerLines(quote.customer_name, quote.customer_phone, quote.customer_email)', ADMIN_JS)
         self.assertIn('.business-customer-lines { display: grid;', ADMIN_CSS)
         self.assertIn('id="quote-query"', ADMIN_HTML)
         self.assertIn('function quoteListPath()', ADMIN_JS)
         self.assertIn('quoteSearchTimer = setTimeout', ADMIN_JS)
-        self.assertIn('function ensureInquiryDrawer()', ADMIN_JS)
-        self.assertIn('className = "share-drawer inquiry-drawer"', ADMIN_JS)
-        self.assertIn('function openInquiryDrawer()', ADMIN_JS)
-        self.assertIn('function closeInquiryDrawer()', ADMIN_JS)
-        self.assertIn('.inquiry-drawer .inquiry-detail-body { overflow: visible; }', ADMIN_CSS)
+        self.assertIn('openBusinessDetail("inquiry", "询价详情"', ADMIN_JS)
+        self.assertIn('dialog.business-detail-drawer', ADMIN_CSS)
         self.assertIn('const selectedSourceId = sourceSelect.value;', ADMIN_JS)
         self.assertIn('candidates.some((item) => String(item.id) === selectedSourceId)', ADMIN_JS)
         self.assertIn('const expectedCatalogType = kind === "tool" ? "tools"', ADMIN_JS)
@@ -480,14 +532,14 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('const isConfiguredValue = (value) =>', ADMIN_JS)
         self.assertIn('"未配置", "未选择", "无", "none", "not configured"', ADMIN_JS)
         self.assertIn('renderCustomerLines(share.sender_name, share.sender_email, share.sender_phone)', ADMIN_JS)
-        self.assertIn('<h2 data-share-drawer-title>分享记录</h2>', ADMIN_JS)
+        self.assertIn('openBusinessDetail("share",', ADMIN_JS)
         self.assertIn('分享记录 <span translate="no">', ADMIN_JS)
-        self.assertIn('<span>报价状态</span>${quoteState}', ADMIN_JS)
+        self.assertIn('<h3 class="share-meta-title">报价状态</h3>${quoteState}', ADMIN_JS)
 
     def test_customer_picker_and_large_quote_editor_accessibility_contract(self) -> None:
         self.assertNotIn('placeholder="姓名、邮箱或手机号" autofocus', ADMIN_JS)
         self.assertIn('window.matchMedia("(min-width: 701px)").matches', ADMIN_JS)
-        self.assertIn('requestAnimationFrame(() => input.focus())', ADMIN_JS)
+        self.assertIn('requestAnimationFrame(() => (mode === "search" ? input : picker.querySelector(', ADMIN_JS)
         self.assertIn('.quote-customer-result:focus-visible', ADMIN_CSS)
         self.assertIn('outline: 2px solid var(--orange)', ADMIN_CSS)
         self.assertIn('content-visibility: auto', ADMIN_CSS)
@@ -495,7 +547,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('width="${Number(item.image_width) || 640}"', ADMIN_CATALOG_V2)
         self.assertIn('alt_zh || item.alt_en || "设备图片"', ADMIN_CATALOG_V2)
 
-    def test_catalog_pages_add_directly_to_cart_without_pending_summary(self) -> None:
+    def test_catalog_pages_stage_cart_changes_until_summary_confirmation(self) -> None:
         for marker in (
             'id="catalog-summary-panel"',
             'id="catalog-cart-summary-list"',
@@ -508,7 +560,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn("window.getCatalogCartSnapshot", CUSTOMER_CART)
         self.assertIn("function renderMarketplaceSummary", CUSTOMER_MARKETPLACE)
         self.assertIn("const selected = inCartQuantity > 0", CUSTOMER_MARKETPLACE)
-        self.assertIn('body: JSON.stringify({ quantity: submittedQuantity, lang: marketplaceLanguage() })', CUSTOMER_MARKETPLACE)
+        self.assertIn('id="catalog-summary-update"', CUSTOMER_HTML)
+        self.assertIn('expected_versions: catalogMarketplaceState.pendingVersions.get(id)', CUSTOMER_MARKETPLACE)
         self.assertIn('class="catalog-product-selected-mark"', CUSTOMER_MARKETPLACE)
         self.assertIn('window.addEventListener("boten:cart-updated"', CUSTOMER_MARKETPLACE)
         self.assertIn('catalogSummary.hidden = !showCatalog', CUSTOMER_RENDERER)
@@ -533,10 +586,10 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertNotIn('.catalog-marketplace-status.success', CUSTOMER_COMPONENTS_CSS)
         self.assertNotIn('class="catalog-product-in-cart"', CUSTOMER_MARKETPLACE)
         self.assertIn('class="catalog-quantity-label"', CUSTOMER_MARKETPLACE)
-        self.assertIn('async function changeMarketplaceCartQuantity(optionId, quantity, delta)', CUSTOMER_MARKETPLACE)
-        self.assertIn('if (delta < 0 && quantity === 1)', CUSTOMER_MARKETPLACE)
+        self.assertIn('async function stageMarketplaceQuantity(optionId, target)', CUSTOMER_MARKETPLACE)
+        self.assertIn('if (target === 0 && originalQuantity > 0', CUSTOMER_MARKETPLACE)
         self.assertIn('await window.confirmCartRemoval?.(message, title)', CUSTOMER_MARKETPLACE)
-        self.assertIn('scheduleMarketplaceQuantitySave(optionId, quantity + delta)', CUSTOMER_MARKETPLACE)
+        self.assertIn('async function updateMarketplaceCart()', CUSTOMER_MARKETPLACE)
         self.assertIn('method: "PUT"', CUSTOMER_MARKETPLACE)
         self.assertIn('window.refreshCatalogCartOnly', CUSTOMER_MARKETPLACE)
         self.assertIn('window.refreshCatalogCartOnly = async function refreshCatalogCartOnly()', CUSTOMER_CART)
@@ -549,11 +602,11 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('scrollbar-gutter: stable;', CUSTOMER_COMPONENTS_CSS)
 
     def test_cart_actions_and_share_filters_are_exposed(self) -> None:
-        customer_html = (PROJECT_ROOT / "index.html").read_text(encoding="utf-8")
-        customer_state = (PROJECT_ROOT / "js" / "state.js").read_text(encoding="utf-8")
+        customer_html = (WEB_ROOT / "index.html").read_text(encoding="utf-8")
+        customer_state = (WEB_ROOT / "js" / "state.js").read_text(encoding="utf-8")
         self.assertNotIn('id="share-current"', customer_html)
         self.assertNotIn('id="export-print"', customer_html)
-        for element_id in ("cart-share", "cart-pdf", "cart-inquiry", "config-edit-status", "cart-operation-status"):
+        for element_id in ("cart-share-export", "cart-inquiry", "config-edit-status", "cart-operation-status"):
             self.assertIn('id="{}"'.format(element_id), customer_html)
         for removed_id in ("cart-select-all", "cart-share-selected", "cart-pdf-selected", "cart-remove-selected"):
             self.assertNotIn('id="{}"'.format(removed_id), customer_html)
@@ -565,9 +618,9 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('/shares/${button.dataset.closeShare}/status', ADMIN_JS)
 
     def test_customer_price_boundary_and_unified_top_selector_are_explicit(self) -> None:
-        backend_routes = (PROJECT_ROOT / "backend" / "config_routes.py").read_text(encoding="utf-8")
-        pdf_service = (PROJECT_ROOT / "backend" / "pdf_service.py").read_text(encoding="utf-8")
-        customer_renderer = (PROJECT_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
+        backend_routes = (BACKEND_ROOT / "config_routes.py").read_text(encoding="utf-8")
+        pdf_service = (BACKEND_ROOT / "pdf_service.py").read_text(encoding="utf-8")
+        customer_renderer = (WEB_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
         self.assertIn('user=Depends(staff_user)', backend_routes)
         self.assertIn('without_prices({"items": list_public_catalog_items', backend_routes)
         self.assertGreaterEqual(backend_routes.count('include_prices=False'), 2)
@@ -578,8 +631,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('window.botenShowDeviceSelection', customer_renderer)
 
     def test_inquiry_workflow_is_separate_from_shares_and_exposed_to_staff(self) -> None:
-        backend_routes = (PROJECT_ROOT / "backend" / "config_routes.py").read_text(encoding="utf-8")
-        inquiry_repository = (PROJECT_ROOT / "backend" / "inquiry_repository.py").read_text(encoding="utf-8")
+        backend_routes = (BACKEND_ROOT / "config_routes.py").read_text(encoding="utf-8")
+        inquiry_repository = (BACKEND_ROOT / "inquiry_repository.py").read_text(encoding="utf-8")
         self.assertIn('data-view="inquiries"', ADMIN_HTML)
         self.assertIn('data-view-panel="inquiries"', ADMIN_HTML)
         self.assertIn('/api/v1/staff/inquiries?', ADMIN_JS)
@@ -597,10 +650,10 @@ class AdminFrontendContractTests(unittest.TestCase):
             self.assertIn(marker, ADMIN_JS)
         self.assertIn('const isLockedQuoteLine', ADMIN_JS)
         self.assertIn('device_specifications', ADMIN_JS)
-        self.assertIn('inquiry.customer_email_snapshot', ADMIN_JS)
+        self.assertIn('item.customer_email_snapshot?.trim()', ADMIN_JS)
         self.assertIn('source_inquiry_id', ADMIN_JS)
-        self.assertIn('idempotency_key: deliveryKey', ADMIN_JS)
-        self.assertIn('确认发送报价', ADMIN_JS)
+        self.assertIn('idempotency_key: crypto.randomUUID?.()', ADMIN_JS)
+        self.assertIn('确认发送', ADMIN_JS)
         self.assertIn('restoreBusinessFilterState()', ADMIN_JS)
         self.assertIn('function canonicalCommerceItems(', ADMIN_JS)
         self.assertIn('function aggregateCommerceItems(', ADMIN_JS)
@@ -608,15 +661,15 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('quote-customer-summary', ADMIN_JS)
         self.assertIn('openRecipientPicker', ADMIN_JS)
         self.assertIn('name="manual_address"', ADMIN_JS)
-        self.assertIn('data-manual-customer', ADMIN_JS)
+        self.assertIn('name="manual_customer"', ADMIN_JS)
         self.assertIn('event.submitter?.value !== "apply"', ADMIN_JS)
         self.assertNotIn('openManualCustomerEditor', ADMIN_JS)
         self.assertIn('customer_phone:', ADMIN_JS)
-        self.assertIn('手动填写的客户未绑定系统账号', ADMIN_JS)
+        self.assertIn('手动填写本次报价信息', ADMIN_JS)
         self.assertIn('class="quote-customer-result"', ADMIN_JS)
         self.assertNotIn('name="recipient_query"', ADMIN_JS)
         self.assertIn('item.kind === "product" ? "设备基础价格"', ADMIN_JS)
-        self.assertIn('event.target.matches(".quote-price-input")', ADMIN_JS)
+        self.assertIn('event.target.matches(".quote-qty-input, .quote-price-input")', ADMIN_JS)
         self.assertIn('.quote-edit-row:focus-within .quote-item-name', ADMIN_CSS)
         self.assertIn('.quote-commerce-group-title { position: sticky;', ADMIN_CSS)
         self.assertIn('@router.get("/staff/inquiries")', backend_routes)
@@ -624,8 +677,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('def inquiry_quote_items(', inquiry_repository)
 
     def test_customer_page_restores_visible_device_or_first_in_catalog_order(self) -> None:
-        customer_state = (PROJECT_ROOT / "js" / "state.js").read_text(encoding="utf-8")
-        customer_renderer = (PROJECT_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
+        customer_state = (WEB_ROOT / "js" / "state.js").read_text(encoding="utf-8")
+        customer_renderer = (WEB_ROOT / "js" / "renderer.js").read_text(encoding="utf-8")
         self.assertIn('sessionStorage.getItem("boten-page-device-state")', customer_state)
         self.assertIn('configData.models.filter((model) => model.navigationVisible !== false)', customer_state)
         self.assertIn('visibleModels.find((model) => model.id === preferredModelId)', customer_state)
@@ -658,7 +711,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('data-edit-mapping-note', ADMIN_CATALOG_V2)
         self.assertIn('optional_config_overrides', ADMIN_CATALOG_V2)
         self.assertIn('mapping-option-code', ADMIN_CATALOG_V2)
-        self.assertNotIn('option-special-note', CUSTOMER_RENDERER)
+        self.assertIn('option-special-note', CUSTOMER_RENDERER)
 
     def test_catalog_v2_exposes_three_roots_and_manual_bilingual_crud(self) -> None:
         for root_id in ("catalog-optional", "catalog-tools", "catalog-accessories"):
@@ -672,7 +725,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertNotIn('catalogReview', ADMIN_CATALOG_V2)
         self.assertNotIn('id="product-translation-draft"', ADMIN_HTML)
         self.assertNotIn('<span>翻译状态</span>', ADMIN_HTML)
-        self.assertIn('字段标题保持中文，右上角切换当前编辑的内容语言。', ADMIN_CATALOG_V2)
+        # Simultaneous bilingual editing is exercised by browser_admin_bilingual_filters.cjs.
+        self.assertNotIn('右上角切换当前编辑的内容语言', ADMIN_CATALOG_V2)
 
     def test_catalog_item_editor_uses_shared_editor_card_layout(self) -> None:
         for marker in (

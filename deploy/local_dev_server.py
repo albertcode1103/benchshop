@@ -9,7 +9,8 @@ from io import BytesIO
 
 
 PROJECT_DIR = Path(__file__).resolve().parents[1]
-API_HOST = "192.168.31.69"
+WEB_DIR = PROJECT_DIR / "apps" / "web"
+API_HOST = "192.0.2.20"
 API_PORT = 8080
 MODE = 'nas'
 HOP_BY_HOP_HEADERS = {
@@ -31,18 +32,18 @@ class DevelopmentHandler(SimpleHTTPRequestHandler):
         super().end_headers()
 
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=str(PROJECT_DIR), **kwargs)
+        super().__init__(*args, directory=str(WEB_DIR), **kwargs)
 
     def send_head(self):
         path = Path(self.translate_path(self.path)).resolve()
         try:
-            relative = path.relative_to(PROJECT_DIR.resolve())
+            relative = path.relative_to(WEB_DIR.resolve())
         except ValueError:
             self.send_error(404)
             return None
         if path.is_dir():
             path = (path / 'index.html').resolve()
-        if not path.is_relative_to(PROJECT_DIR.resolve()):
+        if not path.is_relative_to(WEB_DIR.resolve()):
             self.send_error(404)
             return None
         allowed_roots = {'admin', 'account', 'css', 'js', 'assets', 'tb'}
@@ -54,7 +55,7 @@ class DevelopmentHandler(SimpleHTTPRequestHandler):
             self.send_error(404)
             return None
         if path.suffix == '.html':
-            label = 'NAS 正式数据 · 可写 / NAS LIVE · WRITABLE' if MODE == 'nas' else '本机隔离模式 / LOCAL TEST'
+            label = 'NAS 调试数据 · 可写 / NAS DEBUG · WRITABLE' if MODE == 'nas' else '本机隔离模式 / LOCAL TEST'
             banner = ('<div role="status" style="position:fixed;bottom:0;left:0;right:0;z-index:2147483647;'
                       'background:#7f1d1d;color:white;font:12px/24px sans-serif;text-align:center;pointer-events:none">'
                       + label + '</div>')
@@ -166,7 +167,7 @@ if __name__ == "__main__":
     MODE = args.mode
     if args.api_port is not None:
         MODE = 'isolated'  # Backward-compatible explicit test port never targets NAS.
-    API_HOST = '192.168.31.69' if MODE == 'nas' else '127.0.0.1'
+    API_HOST = '192.0.2.20' if MODE == 'nas' else '127.0.0.1'
     API_PORT = 8080 if MODE == 'nas' else (args.api_port or 8001)
     port = args.port or (8082 if MODE == 'nas' else 8081)
     if MODE == 'nas' and port == 8081:

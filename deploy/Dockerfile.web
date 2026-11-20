@@ -1,21 +1,31 @@
-FROM nginx:1.27-alpine AS static-assets
+FROM python:3.12-slim AS static-assets
 
-COPY index.html /site/index.html
-COPY admin /site/admin
-COPY account /site/account
-COPY css /site/css
-COPY js /site/js
-COPY assets /site/assets
-COPY tb /site/tb
+RUN python -m pip install --no-cache-dir Pillow==13.0.0
+WORKDIR /build
+COPY deploy/static_assets.py /build/deploy/static_assets.py
+COPY services/api/backend/image_variants.py /build/services/api/backend/image_variants.py
+
+COPY apps/web/index.html /site/index.html
+COPY apps/web/admin /site/admin
+COPY apps/web/account /site/account
+COPY apps/web/css /site/css
+COPY apps/web/js /site/js
+COPY apps/web/assets /site/assets
+COPY apps/web/tb /site/tb
+RUN python -m deploy.static_assets --root /site
 # Only browser assets enter the final image, including its layers.
-RUN find /site -type f ! \( -iname '*.html' -o -iname '*.css' -o -iname '*.js' \
+RUN find /site -type l -delete \
+    && find /site -type f ! \( -iname '*.html' -o -iname '*.css' -o -iname '*.js' \
     -o -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' \
     -o -iname '*.svg' -o -iname '*.ico' -o -iname '*.woff' -o -iname '*.woff2' \
     -o -iname '*.ttf' -o -iname '*.otf' \
     -o -path '/site/assets/fonts/harmonyos-sans/LICENSE.txt' \) -delete \
     && chmod -R a+rX /site
 
-FROM nginx:1.27-alpine
+FROM nginx:1.30.6-alpine
+
+# Apply security fixes published after the upstream image was built.
+RUN apk upgrade --no-cache brotli-libs curl libcurl libexpat libxslt zlib
 
 COPY deploy/nginx.conf /etc/nginx/conf.d/default.conf
 COPY --from=static-assets /site/ /usr/share/nginx/html/

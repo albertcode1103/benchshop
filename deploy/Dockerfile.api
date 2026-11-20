@@ -1,8 +1,29 @@
-FROM python:3.12-slim
+ARG PYTHON_BASE=python:3.12.16-alpine3.24@sha256:69ebe56e2a764c399514a0a6117131cb730cc4d0e71e85c08deb9af74cbb9f41
+FROM ${PYTHON_BASE} AS dependencies
+COPY wheels /wheels
+COPY services/api/backend/requirements.txt /build/requirements.txt
+COPY services/api/backend/constraints-py312.txt /build/constraints.txt
+RUN python -m venv /opt/venv \
+    && /opt/venv/bin/python -m pip install --no-index --find-links=/wheels pip==26.2.1 \
+    && /opt/venv/bin/python -m pip install --no-index --find-links=/wheels -r /build/requirements.txt -c /build/constraints.txt \
+    && /opt/venv/bin/python -m pip check
+
+FROM ${PYTHON_BASE} AS public-assets
+
+COPY apps/web /public
+# Keep public raster assets only; private/source documents never enter final layers.
+RUN find /public -type l -delete \
+    && find /public -type f ! \( -iname '*.png' -o -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.webp' -o -iname '*.gif' \) -delete \
+    && chmod -R a+rX /public
+
+FROM ${PYTHON_BASE}
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     PIP_NO_CACHE_DIR=1
+
+ARG APK_MIRROR=https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64
+RUN python -c 'exec("import urllib.request,hashlib,pathlib,subprocess,shutil,os\npackages=[{\"package\": \"alpine-baselayout\", \"version\": \"3.7.2-r1\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/alpine-baselayout-3.7.2-r1.apk\", \"sha256\": \"b41ddec2088fd7c794ab4fcd79945016d61eadcab56d2414c51463c8c13e7c65\"}, {\"package\": \"alpine-baselayout-data\", \"version\": \"3.7.2-r1\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/alpine-baselayout-data-3.7.2-r1.apk\", \"sha256\": \"2eaa18c8535f6c50bd5846b1a3c27edd9b45a2672d81f13e1f8bf79bd18c41e3\"}, {\"package\": \"alpine-keys\", \"version\": \"2.6-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/alpine-keys-2.6-r0.apk\", \"sha256\": \"dd211936d544f4050924ce8aec078d24e7b1b036ae70b30bd07867349587c708\"}, {\"package\": \"alpine-release\", \"version\": \"3.24.4-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/alpine-release-3.24.4-r0.apk\", \"sha256\": \"841c28049cdb0fd7d13387503ea49d229225f6ff66a4ef059ffe777e81ac0591\"}, {\"package\": \"apk-tools\", \"version\": \"3.0.8-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/apk-tools-3.0.8-r0.apk\", \"sha256\": \"91cb7303b27da01364550daa767b85cbe88fc5f7e37b9adae0f847ec7e0890d9\"}, {\"package\": \"busybox\", \"version\": \"1.37.0-r31\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-1.37.0-r31.apk\", \"sha256\": \"0e626fa97cf937fda7bba4ed4dde8e2f2dbb5083ac34e02180cec0c4eba9351b\"}, {\"package\": \"busybox-binsh\", \"version\": \"1.37.0-r31\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/busybox-binsh-1.37.0-r31.apk\", \"sha256\": \"93f803ae5db6b729c0f66f4afba6e907ccc17d7d5f8b8c3d25bdb4636de2c48a\"}, {\"package\": \"ca-certificates\", \"version\": \"20261020-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ca-certificates-20261020-r0.apk\", \"sha256\": \"ca8de7a7469e2a04b9008eb728d6de1a6da691e09e3379d83dfd77bbfce4e3f9\"}, {\"package\": \"ca-certificates-bundle\", \"version\": \"20261020-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ca-certificates-bundle-20261020-r0.apk\", \"sha256\": \"bb008f6d214b6af7576324659856fb63dc8dcb4373f8345ff706388696f1254d\"}, {\"package\": \"gdbm\", \"version\": \"1.26-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/gdbm-1.26-r0.apk\", \"sha256\": \"3278ccba30b241168ca4ab93c919be805411b918fdc062f06d3684d12dc33ae3\"}, {\"package\": \"keyutils-libs\", \"version\": \"1.6.3-r4\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/keyutils-libs-1.6.3-r4.apk\", \"sha256\": \"855c94e6bd750fcd2ca34df29ae3602bc93bb0b4512b56d8f4ecca06919ed1b8\"}, {\"package\": \"krb5-conf\", \"version\": \"1.0-r2\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/krb5-conf-1.0-r2.apk\", \"sha256\": \"28b8e361a1583c04e98c261c3eb05ca7f0c0e80a9984a7c1b3cbfd7b60c86f37\"}, {\"package\": \"krb5-libs\", \"version\": \"1.22.3-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/krb5-libs-1.22.3-r0.apk\", \"sha256\": \"fad5b46a953e6a37a1bb61a84538fa08ecb6a07816f439eb06f2735aebfcbfbf\"}, {\"package\": \"libapk\", \"version\": \"3.0.8-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libapk-3.0.8-r0.apk\", \"sha256\": \"e7f59edfee903d17291eb67b8ce86eae87370b0ffb6902384d2e096c64962cc7\"}, {\"package\": \"libbz2\", \"version\": \"1.0.8-r6\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libbz2-1.0.8-r6.apk\", \"sha256\": \"2737e2b23ed08d4911ee62cd0163b5f4bf0379cacf4dc35b23a00209584c98fd\"}, {\"package\": \"libcom_err\", \"version\": \"1.47.4-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcom_err-1.47.4-r0.apk\", \"sha256\": \"4723d0fb8e286dc6adb54dd3cdaedcd8db54260f75ee778a5acb4c16922c0f52\"}, {\"package\": \"libcrypto3\", \"version\": \"3.5.9-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libcrypto3-3.5.9-r0.apk\", \"sha256\": \"6632d758d8f5e9ea3b650fe966f23bbf9a202f8b8dceecac93da135dec5e3689\"}, {\"package\": \"libffi\", \"version\": \"3.5.2-r1\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libffi-3.5.2-r1.apk\", \"sha256\": \"6da1a19313a40c56cac756fb11e2c4d5267831e1c22fc8323f24c943c94da6e0\"}, {\"package\": \"libgcc\", \"version\": \"15.2.0-r5\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libgcc-15.2.0-r5.apk\", \"sha256\": \"393dcd32629f06d7d85409c272d142d0c082772d10b87ef55ee82f47de3be637\"}, {\"package\": \"libintl\", \"version\": \"1.0-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libintl-1.0-r0.apk\", \"sha256\": \"cb03919cba5624b5e8759d04f3b31913b02585355988b914bc31de4746ff5ef6\"}, {\"package\": \"libncursesw\", \"version\": \"6.6_p20260516-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libncursesw-6.6_p20260516-r0.apk\", \"sha256\": \"cf8caa8a88bc4ce9d9e395567fefaf9ef7fbd55c50ae6155b35c1b58f3755023\"}, {\"package\": \"libnsl\", \"version\": \"2.0.1-r2\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/community/x86_64/libnsl-2.0.1-r2.apk\", \"sha256\": \"428fc887b217b73a49b0f6737232406a90cbb281184dc1d9d1e2c6cc9f765748\"}, {\"package\": \"libpanelw\", \"version\": \"6.6_p20260516-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libpanelw-6.6_p20260516-r0.apk\", \"sha256\": \"057be8b1b788580f4cb72c382a6dcc03467d15bd69700f32192bd709e7a57a12\"}, {\"package\": \"libssl3\", \"version\": \"3.5.9-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libssl3-3.5.9-r0.apk\", \"sha256\": \"05e3393fb95aa5751ca2f9d242f659f6cff82c1cc7767cc2df4a086f7ad01877\"}, {\"package\": \"libstdc++\", \"version\": \"15.2.0-r5\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libstdc++-15.2.0-r5.apk\", \"sha256\": \"14c987b556f5385a5db18376e788c75f37d85321b8dc1920d926ea7daac1d6f6\"}, {\"package\": \"libtirpc\", \"version\": \"1.3.5-r1\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libtirpc-1.3.5-r1.apk\", \"sha256\": \"73d0fa9459a9b506a88f5c545c77af86e46495b5cdd16b3502928ab306bb9616\"}, {\"package\": \"libtirpc-conf\", \"version\": \"1.3.5-r1\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libtirpc-conf-1.3.5-r1.apk\", \"sha256\": \"eb9b5e86ecb79f9d4092d9747466491a5f6d6b0b2ebb1d3812dc5cba4a04c0ba\"}, {\"package\": \"libuuid\", \"version\": \"2.42.3-r1\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libuuid-2.42.3-r1.apk\", \"sha256\": \"8306e5bb577696c9069fe1dfd9e1dcc39d2d481c6a1b0e707fd03c3e21aa6aa2\"}, {\"package\": \"libverto\", \"version\": \"0.3.2-r2\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/libverto-0.3.2-r2.apk\", \"sha256\": \"c20d2d8db18fe088c14cf00efa3780c81ff13f0663525df85d25ad44d415cdf5\"}, {\"package\": \"musl\", \"version\": \"1.2.6-r3\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-1.2.6-r3.apk\", \"sha256\": \"e142255d0fa397f14318996bc10378093dcc069dc3dd1b6818c8f28a789c21da\"}, {\"package\": \"musl-utils\", \"version\": \"1.2.6-r3\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/musl-utils-1.2.6-r3.apk\", \"sha256\": \"47263d05842c5e12d01e0369e5b5bea51733323501c00ca21968a5102de137ca\"}, {\"package\": \"ncurses-terminfo-base\", \"version\": \"6.6_p20260516-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ncurses-terminfo-base-6.6_p20260516-r0.apk\", \"sha256\": \"ce83be6d0bd10584a53c3a5868cc1595ce5f0f8e0b621f8f7f70b6144e521fc9\"}, {\"package\": \"readline\", \"version\": \"8.3.3-r1\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/readline-8.3.3-r1.apk\", \"sha256\": \"766911ecb986a6c5cf0841a6b556cd1e9dbbf22b3559726de32416486cd15c81\"}, {\"package\": \"scanelf\", \"version\": \"1.3.9-r1\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/scanelf-1.3.9-r1.apk\", \"sha256\": \"524e1c0b09bbf85a3474f98904dc30628472fcb0d37aa8f7201407f5c5e72c31\"}, {\"package\": \"sqlite-libs\", \"version\": \"3.53.4-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/sqlite-libs-3.53.4-r0.apk\", \"sha256\": \"a8a216e53d22faa3f04d2e3650c1991af66f8d0b42fadff5afcdb9afb60b19e5\"}, {\"package\": \"ssl_client\", \"version\": \"1.37.0-r31\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/ssl_client-1.37.0-r31.apk\", \"sha256\": \"e578a140670e4cf9816117b0c2063632bf3754ecbe8fa593a7fd2b4039372bf0\"}, {\"package\": \"tzdata\", \"version\": \"2026f-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/tzdata-2026f-r0.apk\", \"sha256\": \"f41a4a5913372a3694f157825f5133fe32743e679ed8476f258c984e13113602\"}, {\"package\": \"xz-libs\", \"version\": \"5.8.4-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/xz-libs-5.8.4-r0.apk\", \"sha256\": \"ab362dd515ead04c31a6c302163248da7aa4813e283c971e6dd3f789b453a1d9\"}, {\"package\": \"zlib\", \"version\": \"1.4-r0\", \"url\": \"https://dl-cdn.alpinelinux.org/alpine/v3.24/main/x86_64/zlib-1.4-r0.apk\", \"sha256\": \"7b05bc778b8b25cd880835b40114182bd4d1581717504d0129c810c0a14291cb\"}]\nroot=pathlib.Path(\"/tmp/verified-apk\");root.mkdir()\nfor item in packages:\n data=urllib.request.urlopen(os.environ[\"APK_MIRROR\"].rstrip(\"/\")+\"/\"+item[\"url\"].rsplit(\"/\",1)[-1],timeout=30).read()\n if hashlib.sha256(data).hexdigest()!=item[\"sha256\"]: raise RuntimeError(\"APK checksum mismatch\")\n (root/item[\"url\"].rsplit(\"/\",1)[-1]).write_bytes(data)\nsubprocess.run([\"apk\",\"--no-network\",\"add\",\"--upgrade\"]+[str(p) for p in sorted(root.glob(\"*.apk\"))],check=True)\nshutil.rmtree(root)\n")'
 
 WORKDIR /app
 
@@ -10,18 +31,33 @@ WORKDIR /app
 # no system CJK font is available. Avoid an external APT download during NAS
 # builds so deployment does not depend on Debian mirror connectivity.
 
-COPY backend/requirements.txt /app/backend/requirements.txt
-COPY backend/constraints-py312.txt /app/backend/constraints-py312.txt
-RUN python -m pip install --no-cache-dir pip==26.2.1 \
-    && python -m pip install --no-cache-dir -r /app/backend/requirements.txt -c /app/backend/constraints-py312.txt \
-    && python -m pip check
+COPY services/api/backend/requirements.txt /app/backend/requirements.txt
+COPY services/api/backend/constraints-py312.txt /app/backend/constraints-py312.txt
+COPY --from=dependencies /opt/venv /opt/venv
+ENV PATH="/opt/venv/bin:$PATH"
+RUN python -m pip check
 
-COPY alembic.ini /app/alembic.ini
-COPY backend /app/backend
-COPY assets/fonts /app/assets/fonts
-COPY tb/site/BOTEN.png /app/tb/site/BOTEN.png
+COPY services/api/alembic.ini /app/alembic.ini
+COPY services/api/backend /app/backend
+RUN chmod -R a+rX /app/backend
+COPY apps/web/assets/fonts /app/apps/web/assets/fonts
+COPY --from=public-assets /public/ /app/apps/web/
+RUN chmod 644 /app/alembic.ini && chmod -R a+rX /app/apps/web/assets/fonts
+RUN python -c "from backend.pdf_service import _load_logo; _load_logo().getRGBData()"
 COPY deploy/api-entrypoint.sh /app/deploy/api-entrypoint.sh
 RUN chmod 755 /app/deploy/api-entrypoint.sh
+
+# This API does not perform terminal comparisons, mounts or namespace entry.
+# Remove those CLI attack paths; retain package metadata so scans stay honest.
+# Keep distro package metadata so vulnerability scans retain their inventory.
+RUN rm -f /usr/bin/infocmp /usr/bin/mount /usr/bin/umount /usr/bin/nsenter /bin/mount /bin/umount /bin/nsenter \
+    && find /usr -xdev -type f -perm /6000 -exec chmod a-s {} + \
+    && : > /etc/fstab
+
+# Runtime images are updated by replacement, not by in-container pip installs.
+RUN /usr/local/bin/python -m pip uninstall -y pip \
+    && python -m pip uninstall -y pip \
+    && rm -rf /usr/local/lib/python3.12/ensurepip
 
 EXPOSE 8001
 ENTRYPOINT ["/app/deploy/api-entrypoint.sh"]

@@ -43,6 +43,6 @@ def check(base):
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('base_url', help='Same-origin Web URL, e.g. http://192.168.31.69:8080')
+    parser.add_argument('base_url', help='Same-origin Web URL, e.g. http://192.0.2.20:8080')
     args = parser.parse_args()
     raise SystemExit(0 if check(args.base_url) else 1)

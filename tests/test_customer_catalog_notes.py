@@ -26,16 +26,17 @@ def test_public_catalog_hides_all_note_languages(language, catalog_type):
 
 @pytest.mark.parametrize("suffix,repository", [
     ("", "get_product"), ("/snapshot", "get_public_product_snapshot")])
-def test_product_customer_endpoints_hide_legacy_and_current_notes(suffix, repository):
+def test_product_customer_endpoints_hide_internal_notes_and_keep_model_note(suffix, repository):
     option = {"id": "option", "code": "C-1", "name": "Config", "description": "Description",
               "notes": "private", "note": "private", "note_en": "private",
-              "special_note": "private", "description_override_en": "private"}
+              "special_note": "Visible model note", "description_override_en": "private"}
     product = {"categories": [{"options": [option]}]}
     with patch(f"backend.main.{repository}", return_value=product):
         response = TestClient(app).get("/api/v1/products/fixture" + suffix)
     assert response.status_code == 200
     assert response.json()["categories"][0]["options"][0] == {
-        "id": "option", "code": "C-1", "name": "Config", "description": "Description"}
+        "id": "option", "code": "C-1", "name": "Config", "description": "Description",
+        "special_note": "Visible model note"}
     assert option["notes"] == "private"
 
 

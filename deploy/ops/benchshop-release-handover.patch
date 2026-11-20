@@ -1,0 +1,41 @@
+--- a/benchshop-release
++++ b/benchshop-release
+@@ -27,6 +27,9 @@
+   rollback <plan-id> --confirm  restore the plan's previous api/web images
+   maintenance-stop --confirm  stop api/web for maintenance
+   maintenance-start --confirm start api/web after maintenance
++  handover status <plan-id>
++  handover check <plan-id> <stage>
++  handover record <plan-id> <stage> --confirm
+   help
+ 
+ Manifest (under /opt/benchshop-production/candidates):
+@@ -508,6 +511,20 @@
+   /usr/local/bin/benchshop-ctl health >/dev/null && echo "maintenance start: api/web started; health OK" || { echo "maintenance start: health FAILED" >&2; exit 9; }
+ }
+ 
++cmd_handover() {
++  local operation=${1:?handover operation required} id=${2:?plan id required}
++  shift 2
++  is_plan_id "$id" || { echo "invalid plan id" >&2; exit 2; }
++  case "$operation" in
++    status) [ "$#" -eq 0 ] || return 2 ;;
++    check) [ "$#" -eq 1 ] || return 2 ;;
++    record) [ "$#" -eq 2 ] && [ "$2" = "--confirm" ] || return 2 ;;
++    *) return 2 ;;
++  esac
++  log "handover $operation plan=$id"
++  python3 /usr/local/lib/benchshop/release_handover.py managed "$id" "$operation" "$@"
++}
++
+ cmd=${1:-help}
+ shift || true
+ case "$cmd" in
+@@ -519,6 +536,7 @@
+   rollback) cmd_rollback "$@" ;;
+   maintenance-stop) cmd_maintenance_stop "$@" ;;
+   maintenance-start) cmd_maintenance_start "$@" ;;
++  handover) cmd_handover "$@" ;;
+   help|-h|--help) usage ;;
+   *) echo "unsupported command: $cmd" >&2; usage >&2; exit 2 ;;
+ esac

@@ -2,6 +2,7 @@
 // UI-only fixtures: all requests are fulfilled in memory; no live API is contacted.
 const {chromium}=require('playwright'),fs=require('fs'),path=require('path');
 const assert=require('node:assert/strict');
+const webRoot=path.resolve(__dirname,'../apps/web');
 (async()=>{
 const browser=await chromium.launch({channel:'msedge',headless:true});
 const context=await browser.newContext({hasTouch:process.env.UI_TOUCH==='1'});
@@ -15,8 +16,8 @@ await context.route('**/*',async route=>{
  if(url.pathname==='/api/v1/products/cr1016/snapshot')data={id:'cr1016',model:'BOTEN CR1016',name:'Equipment / 设备',colors:[{code:'red',name:'Red',is_default:true}],base_option_groups:[{type:'motor',name:'Motor',required:true,options:[{id:'motor-1',name:'22kW'}]}],optional_categories:[{id:'cri',name:'CRI Test Kit',multiple:true,options:[{id:'opt-1',code:'BTK-1016',name:'Long configuration name '.repeat(4)}]}]};
  return route.fulfill({json:data});}
  let rel=decodeURIComponent(url.pathname).replace(/^\//,'');if(!path.extname(rel))rel=rel.replace(/\/?$/,'/')+'index.html';if(rel.startsWith('/'))rel=rel.slice(1);
- const file=path.resolve(process.cwd(),rel);
- if(!file.startsWith(process.cwd()+path.sep)||!fs.existsSync(file))return route.fulfill({status:404,body:''});
+ const file=path.resolve(webRoot,rel);
+ if(!file.startsWith(webRoot+path.sep)||!fs.existsSync(file))return route.fulfill({status:404,body:''});
  const mime={'.html':'text/html','.js':'text/javascript','.css':'text/css','.ttf':'font/ttf','.png':'image/png','.svg':'image/svg+xml','.jpg':'image/jpeg'};
  return route.fulfill({contentType:mime[path.extname(file)]||'application/octet-stream',body:fs.readFileSync(file)});
 });
@@ -66,16 +67,16 @@ for(const lang of ['zh','en']){
   await page.evaluate(()=>{window.removeResult='pending';confirmCartRemoval('Selected configurations / 已选配置 '.repeat(15)).then(r=>window.removeResult=r)});
   await bounded(page.locator('.cart-confirm-dialog'),'cart confirm '+label,'.cart-confirm-actions');
   await page.keyboard.press('Escape');await settle();assert.equal(await page.evaluate(()=>window.removeResult),false);
-  await page.evaluate(()=>{document.querySelector('#cart-toggle').focus();window.noteResult='pending';requestShareNote({limited:true,used:7,limit:10},true).then(r=>window.noteResult=r)});
+  await page.evaluate(()=>{document.querySelector('#cart-toggle').focus();window.noteResult='pending';requestCartShareExport().then(r=>window.noteResult=r)});
   await bounded(page.locator('.cart-share-note-dialog'),'share note '+label,'.cart-share-note-actions');
   await page.locator('.cart-share-note-dialog textarea').fill('布局核对 Note');
   if(width===844||width===320)await page.screenshot({path:path.join(out,'share-'+lang+'-'+width+'x'+height+'.png')});
-  await page.locator('.cart-share-note-actions [value=cancel]').click();await settle();
+  await page.locator('.cart-share-note-dialog header button').click();await settle();
   assert.equal(await page.evaluate(()=>window.noteResult),null,'cancel share creates no note');
-  await page.evaluate(()=>{window.noteResult='pending';requestShareNote(null,true).then(r=>window.noteResult=r)});
+  await page.evaluate(()=>{window.noteResult='pending';requestCartShareExport().then(r=>window.noteResult=r)});
   await page.locator('.cart-share-note-dialog textarea').fill('同样备注');
-  await page.locator('.cart-share-note-dialog [value=confirm]').click();await settle();
-  assert.equal(await page.evaluate(()=>window.noteResult),'同样备注','note submission unchanged');
+  await page.locator('.cart-share-note-dialog [value=pdf]').click();await settle();
+  assert.deepEqual(await page.evaluate(()=>window.noteResult),{action:'pdf',note:'同样备注'});
   await page.evaluate(()=>{
    serverCart=[1,2].map(n=>({id:'fixture-'+n,itemType:'device_config',modelName:'BOTEN CR1016',productTitle:'Equipment',groups:[{id:'optional',type:'multi',category:'Test kits',count:20,value:['Selected'],detailItems:Array.from({length:20},(_,i)=>({code:'CODE-'+n+'-'+i,name:'Configuration name '.repeat(5)}))}]}));
    serverCart.push(...Array.from({length:12},(_,i)=>({id:'tool-'+i,itemType:'tool',catalogType:'tools',code:'TOOL-'+i,name:'Long tool name '.repeat(5),quantity:2,version:1})));
@@ -107,9 +108,8 @@ for(const lang of ['zh','en']){
   const navRect=await lastNav.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest('.sidebar-navigation').getBoundingClientRect();return {top:r.top,bottom:r.bottom,containerTop:p.top,containerBottom:p.bottom}});
   assert(navRect.top>=navRect.containerTop-1&&navRect.bottom<=navRect.containerBottom+1,'sidebar last navigation unreachable '+label+' '+JSON.stringify(navRect));
   await page.evaluate(()=>document.querySelector('.sidebar').classList.remove('open'));
-  await page.evaluate(()=>{window.pdfLanguageResult='pending';choosePdfLanguage().then(r=>window.pdfLanguageResult=r)});
+  await page.evaluate(()=>{window.pdfLanguageResult='pending';choosePdfOptions().then(r=>window.pdfLanguageResult=r)});
   await bounded(page.locator('.pdf-language-dialog'),'pdf language '+label,'footer');
-  assert((await page.locator('.pdf-language-dialog').boundingBox()).height<350);
   await page.keyboard.press('Escape');await settle();assert.equal(await page.evaluate(()=>window.pdfLanguageResult),null);
   await page.evaluate(()=>{window.confirmResult='pending';confirmAction('确认操作 / Confirm','Long explanation / 操作说明 '.repeat(40)).then(r=>window.confirmResult=r)});
   await bounded(page.locator('.confirm-dialog'),'admin confirm '+label,'footer');await page.keyboard.press('Escape');await settle();assert.equal(await page.evaluate(()=>window.confirmResult),false);

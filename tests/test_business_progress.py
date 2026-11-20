@@ -17,6 +17,8 @@ with get_connection() as db:
     for name,states in [('draft',['draft']),('sent',['draft','sent']),('archived',['archived']),('closed',['sent']),('cancelled',['draft'])]:
         for i,state in enumerate(states):
             db.execute("INSERT INTO commerce_quotes(id,user_id,items_json,source_type,source_document_id,lifecycle_status) VALUES(?,?,'[]','inquiry',?,?)",(name+str(i),'qa2' if i else 'qa',name,state))
+            if state == 'sent':
+                db.execute("INSERT INTO quote_deliveries(id,quote_id,recipient_user_id,delivered_by) VALUES(?,?,'qa',?)",(name+str(i),name+str(i),'qa2' if i else 'qa'))
 expected={'new':'new','draft':'pending','sent':'sent','archived':'archived','closed':'closed','cancelled':'cancelled'}
 for ident,status in expected.items():
     result=list_staff_inquiries('qa','admin',1,1,status='business_'+status)

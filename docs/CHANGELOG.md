@@ -75,7 +75,7 @@
 - Albert-NAS 已按实际差异完成增量部署：发布包 SHA-256 为 `8bc07d762e495dcc9a2e7778d6684f7834284bbd62b9aea9c709183d36335656`，数据库在线备份为 `/data/backups/boten-before-4224d82-20260918-002554.db`，旧代码备份为 `/home/17625542926/benchshop-before-4224d82-20260918-002554.tar.gz`。
 - 发布采用缓存构建并依次更新 API、Web；API healthy，`/api/v1/ready` 返回 ready，数据库 `quick_check` 为 ok、外键错误为 0、迁移版本保持 `20260911_0030`，3 个 API 和 12 个 Web 运行文件的源码/容器哈希全部一致。启动窗口内出现的两次 API 502 和一次 Web connection reset 随容器就绪自动恢复，不是持续故障。
 - 当前发布状态为“已部署、待浏览器业务验收”；仍需人工检查目录备注隔离、设备参数编辑、询价进度、报价历史、首页/设备页、个人中心以及手机端和外网入口。
-- 从本机复核入口：`http://192.168.31.69:8080/api/v1/ready` 返回 HTTP 200；`https://fnos.albertcloud.xyz:18080/api/v1/ready` TLS 建连失败，HTTP 同地址返回 502。该结果表明 NAS 应用正常但对外 Lucky/TLS/IPv6 回源链路未通过，不能记为外网验收完成。
+- 从本机复核入口：`http://192.0.2.20:8080/api/v1/ready` 返回 HTTP 200；`https://fnos.albertcloud.xyz:18080/api/v1/ready` TLS 建连失败，HTTP 同地址返回 502。该结果表明 NAS 应用正常但对外 Lucky/TLS/IPv6 回源链路未通过，不能记为外网验收完成。
 
 ### 2026-09-17
 
@@ -209,3 +209,7 @@
 - 部署：未部署 / 已部署到 `<环境>`
 - 未完成：
 ```
+
+### 2026-11-20
+
+- Development checkpoint 0039 covers bilingual catalog and quote workflows, inquiry contacts, standalone kits, customer ownership, PDF exports, and readiness diagnostics. Production-specific records and configuration bindings are retained in the private development backup.

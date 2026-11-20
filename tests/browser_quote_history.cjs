@@ -8,7 +8,11 @@ const {chromium} = require('playwright');
     const page = await browser.newPage();
     const errors = [];
     let version = 4, archived = false;
-    const snapshot = {id:'q', version:1, title:'Historical title', customer_name:'Old customer', currency:'USD', total_price:40, items:[{kind:'tool', line_id:'l1', code:'T-1', name:'Historical tool', quantity:2, price:20}], revision:{revision_number:1, created_at:'2026-09-17 10:00:00'}};
+    const snapshot = {id:'q', version:1, title:'Historical title', customer_name:'Old customer', currency:'USD', total_price:940, items:[
+      {kind:'tool', line_id:'l1', code:'T-1', name:'Historical tool', quantity:2, price:20},
+      {kind:'product', device_key:'hidden', code:'Hidden machine', quantity:0},
+      {kind:'option', parent_device_key:'hidden', name:'Hidden attachment', quantity:1, price:900},
+    ], revision:{revision_number:1, created_at:'2026-09-17 10:00:00'}};
     page.on('pageerror', error => errors.push(error.message));
     await page.addInitScript(() => sessionStorage.setItem('boten_admin_token','fixture'));
     await page.route('**/*', route => {
@@ -40,7 +44,8 @@ const {chromium} = require('playwright');
     const preview = page.locator('.quote-history-preview');
     assert((await preview.innerText()).includes('Historical tool'));
     assert((await preview.innerText()).includes('Old customer'));
-    assert((await preview.innerText()).includes('40.00'));
+    assert.doesNotMatch(await preview.innerText(), /Hidden (machine|attachment)|940\.00/);
+    assert.match(await preview.innerText(), /USD 40\.00/);
     await page.locator('[data-apply-revision]').click();
     await preview.waitFor({state:'detached'});
     const applied = await page.evaluate(() => window.applied);

@@ -1,11 +1,19 @@
 // Browser actions against in-memory API fixtures only.
 const assert=require('node:assert/strict');const {chromium}=require('playwright');
+const fs=require('node:fs'),path=require('node:path');
+const web=path.resolve(__dirname,'../apps/web');
 (async()=>{const browser=await chromium.launch({channel:'msedge',headless:true});try{
  const page=await browser.newPage();let sequence=0;
  const roots=['tools','accessories'].map(type=>({id:'catalog-'+type,catalog_type:type,name:type,name_en:type,enabled:true,children:[]}));
  await page.addInitScript(()=>sessionStorage.setItem('boten_admin_token','fixture'));
- await page.route('**/api/v1/**',route=>{
+ await page.route('**/*',route=>{
   const p=new URL(route.request().url()).pathname,method=route.request().method();
+  if(!p.startsWith('/api/')) {
+   let rel=decodeURIComponent(p).replace(/^\//,'');if(!path.extname(rel))rel+='index.html';
+   const file=path.resolve(web,rel);
+   if(!file.startsWith(web+path.sep)||!fs.existsSync(file))return route.fulfill({status:404,body:''});
+   return route.fulfill({body:fs.readFileSync(file),contentType:({'.html':'text/html','.js':'text/javascript','.css':'text/css','.ttf':'font/ttf','.svg':'image/svg+xml'})[path.extname(file)]||'application/octet-stream'});
+  }
   if(p.endsWith('/auth/me'))return route.fulfill({json:{id:'qa',role:'admin'}});
   if(p.endsWith('/admin/catalog-tree'))return route.fulfill({json:{items:roots}});
   if(p.includes('/admin/catalog/categories')&&method!=='GET'){
@@ -16,16 +24,16 @@ const assert=require('node:assert/strict');const {chromium}=require('playwright'
   }
   if(method!=='GET')return route.abort();return route.fulfill({json:{items:[],total:0}});
  });
- await page.goto('http://127.0.0.1:8081/admin/#tool-catalog');await page.waitForLoadState('networkidle');
+ await page.goto('http://category.test/admin/#tool-catalog');await page.waitForLoadState('networkidle');
  for(const type of ['tools','accessories']){
   await page.evaluate(t=>switchView(t==='tools'?'tool-catalog':'accessory-catalog'),type);
   await page.locator('#add-config-category').click();
   await page.locator('dialog[open] [name=name_zh]').fill('新增分类');
-  await page.locator('dialog[open] [data-lang=en]').click();await page.locator('dialog[open] [name=name_en]').fill('New category');
+  await page.locator('dialog[open] [name=name_en]').fill('New category');
   await page.locator('dialog[open] [value=default]').click();await page.waitForFunction(()=>!document.querySelector('.catalog-category-editor-dialog[open]'));
   const item=roots.find(r=>r.catalog_type===type).children[0];assert(item);
   await page.evaluate(c=>editConfigCategory(c),item);
-  await page.locator('dialog[open] [data-lang=zh]').click();await page.locator('dialog[open] [name=name_zh]').fill('已修改');
+  await page.locator('dialog[open] [name=name_zh]').fill('已修改');
   await page.locator('dialog[open] [value=default]').click();await page.waitForFunction(()=>!document.querySelector('.catalog-category-editor-dialog[open]'));assert.equal(item.name,'已修改');
   await page.evaluate(c=>editConfigCategory(c),item);await page.locator('.catalog-delete-action').click();
   await page.locator('.confirm-dialog').getByRole('button',{name:'删除分类',exact:true}).click();await page.waitForFunction(()=>!document.querySelector('.catalog-category-editor-dialog[open]'));
