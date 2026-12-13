@@ -6,7 +6,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from .database import get_connection
 from .catalog_identity import normalize_catalog_code, strip_redundant_catalog_code
-from .media_routes import validate_media_reference
+from .media_routes import MEDIA_NAME, validate_media_reference
 from .media_maintenance import remove_unreferenced_media
 
 
@@ -40,7 +40,7 @@ def get_catalog_tree(include_disabled: bool = True) -> List[Dict[str, Any]]:
                 """
                 SELECT c.id, c.parent_id, c.catalog_type, c.name, c.name_en,
                        c.description, c.description_en, c.multiple, c.enabled,
-                       c.sort_order, c.version, c.translation_status
+                       c.sort_order, c.version, c.translation_status, c.home_image_path
                 FROM categories c
                 {}
                 ORDER BY
@@ -93,6 +93,27 @@ def get_catalog_tree(include_disabled: bool = True) -> List[Dict[str, Any]]:
         else:
             parent["children"].append(category)
     return roots
+
+
+def update_catalog_home_image(category_id: str, version: int, image_path: Optional[str]) -> Dict[str, Any]:
+    if CATALOG_ROOTS.get(category_id) not in ("tools", "accessories"):
+        raise CatalogValidationError("CATALOG_CATEGORY_NOT_FOUND", "category_id")
+    image_path = (image_path or "").strip() or None
+    prefix = "/api/v1/media/"
+    if image_path and (not image_path.startswith(prefix) or not MEDIA_NAME.fullmatch(image_path[len(prefix):])
+                       or not validate_media_reference(image_path)):
+        raise CatalogValidationError("CATALOG_MEDIA_NOT_FOUND", "image_path")
+    with get_connection() as db:
+        row = db.execute("SELECT version FROM categories WHERE id = ? AND parent_id IS NULL", (category_id,)).fetchone()
+        if row is None:
+            raise CatalogValidationError("CATALOG_CATEGORY_NOT_FOUND", "category_id")
+        updated = db.execute(
+            "UPDATE categories SET home_image_path = ?, version = version + 1 WHERE id = ? AND version = ?",
+            (image_path, category_id, version),
+        )
+        if not updated.rowcount:
+            raise CatalogValidationError("CATALOG_VERSION_CONFLICT", "version")
+    return {"id": category_id, "home_image_path": image_path, "version": version + 1}
 
 
 def _translation_status(value: Any, *, english_value: str, field: str) -> str:

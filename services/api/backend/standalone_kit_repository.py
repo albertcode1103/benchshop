@@ -20,7 +20,8 @@ def build_kit_snapshot(product_id: str, option_id: str):
                    o.notes AS note_zh, o.note_en,
                    COALESCE(po.image_override, o.image_path) AS image_path,
                    o.image_width, o.image_height, o.sort_order,
-                   COALESCE(po.price_override, o.price) AS price_cny, o.price_usd
+                   COALESCE(po.price_override, o.price) AS price_cny, o.price_usd,
+                   po.price_override IS NOT NULL AS has_cny_override
             FROM product_options po JOIN products p ON p.id=po.product_id
             JOIN options o ON o.id=po.option_id JOIN categories c ON c.id=o.category_id
             WHERE po.product_id=? AND po.option_id=? AND po.enabled=1 AND p.enabled=1
@@ -30,11 +31,13 @@ def build_kit_snapshot(product_id: str, option_id: str):
     if row is None:
         raise CatalogValidationError("CATALOG_OPTION_NOT_AVAILABLE", "option_id")
     snapshot = dict(row)
+    has_cny_override = snapshot.pop("has_cny_override")
     snapshot['item_type'] = 'standalone_kit'
     snapshot['prices'] = {}
     for currency, field in (('CNY', 'price_cny'), ('USD', 'price_usd')):
         minor = _major_to_minor(snapshot.pop(field))
-        snapshot['prices'][currency] = {'amount': _minor_to_decimal_string(minor), 'price_confirmed': minor > 0}
+        snapshot['prices'][currency] = {'amount': _minor_to_decimal_string(minor),
+                                        'price_confirmed': minor > 0 or (currency == 'CNY' and bool(has_cny_override))}
     return snapshot
 
 

@@ -39,15 +39,17 @@
 .profile-panel-header p { max-width: 64ch; margin-top: var(--space-xs); color: var(--color-text-secondary); font-size: .875rem; }
 .profile-form { display: grid; gap: 20px; padding-top: var(--space-lg); }
 #profile-address-form { margin-top: var(--space-lg); border-top: 1px solid var(--color-border); }
-.profile-form > label { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: var(--space-md); }
-.profile-form > label > span:first-child { font-size: 14px; font-weight: 600; }
+.profile-form > label, .profile-password-field { display: grid; grid-template-columns: 140px minmax(0, 1fr); align-items: center; gap: var(--space-md); }
+.profile-form > label > span:first-child, .profile-password-field > label { font-size: 14px; font-weight: 600; }
+.profile-password-field > div { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-sm); }
+.profile-password-field button { min-height: 44px; }
 .profile-form input, .profile-form select, .profile-form textarea { width: 100%; min-width: 0; max-width: 100%; min-height: 44px; padding: 10px var(--space-md); border: 1px solid var(--color-border); border-radius: var(--radius-md); background: var(--color-surface); color: var(--color-text); font: inherit; }
 .profile-form textarea { min-height: 72px; resize: vertical; }
 .profile-form :is(input, select, textarea) { font-size: 16px; }
 .profile-field-help { padding-left: 156px; color: var(--color-text-secondary); font-size: .8125rem; }
 .profile-form :is(input, select, textarea):focus-visible { outline: 2px solid var(--color-accent-action); outline-offset: 2px; }
 @media (max-width: 700px) {
-  .profile-form > label { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
+  .profile-form > label, .profile-password-field { grid-template-columns: minmax(0, 1fr); gap: var(--space-sm); }
   .profile-field-help { padding-left: 0; }
 }
 .profile-form small { justify-self: end; color: var(--color-text-secondary); font-variant-numeric: tabular-nums; }
@@ -76,6 +78,8 @@
 .profile-business-card-main { display: grid; gap: 3px; min-width: 0; }
 .profile-business-card-main strong { overflow-wrap: anywhere; font-size: 16px; line-height: 1.45; font-variant-numeric: tabular-nums; }
 .profile-business-card-main span, .profile-business-card-meta { color: var(--color-text-secondary); font-size: .75rem; }
+.profile-share-card-header { display: flex; grid-column: 1 / -1; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: var(--space-sm) var(--space-md); }
+.profile-share-card-header .profile-business-card-actions { max-width: 100%; }
 .profile-business-card-main .profile-share-heading { font-size: 18px; font-weight: 700; }
 .profile-business-card-main .profile-share-heading span { font-size: inherit; font-weight: inherit; color: var(--color-accent-dark); white-space: nowrap; }
 .profile-business-card-note { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: var(--space-sm); grid-column: 1 / -1; padding: 12px; border-radius: var(--radius-sm); background: var(--color-bg); font-size: 14px; line-height: 1.5; }
@@ -92,7 +96,8 @@
 .profile-status-badge.is-off { color: var(--color-text-secondary); background: var(--color-bg); }
 .profile-status-badge.is-new { color: var(--color-accent-dark); background: var(--color-accent-light); }
 .profile-list-empty { padding: var(--space-xl); border: 1px dashed var(--color-border); border-radius: var(--radius-md); color: var(--color-text-secondary); text-align: center; }
-.profile-list-pagination { display: flex; align-items: center; justify-content: space-between; gap: var(--space-md); padding-top: var(--space-lg); }
+.profile-list-empty p { margin: 0 0 var(--space-sm); }
+.profile-list-pagination { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-md); padding-top: var(--space-lg); }
 .profile-list-pagination > span { color: var(--color-text-secondary); font-size: .8125rem; }
 .profile-list-pagination > div { display: flex; gap: var(--space-sm); }
 .profile-business-dialog { width: min(900px, calc(100% - 32px)); }
@@ -107,7 +112,9 @@
 .profile-reauth-actions .btn { min-height: 44px; }
 .profile-business-dialog-card { display: flex; flex-direction: column; width: 100%; max-height: calc(100dvh - 40px); overflow: hidden; }
 .profile-business-dialog-body { min-height: 0; overflow-y: auto; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.profile-business-dialog-actions { display: flex; justify-content: flex-end; gap: var(--space-sm); padding-top: var(--space-md); border-top: 1px solid var(--color-border); }
+.profile-business-dialog-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: var(--space-sm); padding-top: var(--space-md); border-top: 1px solid var(--color-border); }
+#profile-business-dialog-status { flex: 1 0 100%; margin: 0; }
+#profile-business-dialog-status:empty { display: none; }
 .profile-detail-group { padding: var(--space-md) 0; border-top: 1px solid var(--color-border); }
 .profile-detail-group:first-child { border-top: 0; }
 .profile-detail-group h3 { margin-bottom: var(--space-sm); font-size: 1rem; }

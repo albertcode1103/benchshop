@@ -2,13 +2,14 @@
 
 import json
 import uuid
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
 
 from .database import get_connection
 
 
-def write_audit(user_id: str, action: str, entity_type: str, entity_id: str = "", details: Optional[Dict[str, Any]] = None) -> None:
-    with get_connection() as connection:
+def write_audit(user_id: str, action: str, entity_type: str, entity_id: str = "", details: Optional[Dict[str, Any]] = None, *, db=None) -> None:
+    with (nullcontext(db) if db is not None else get_connection()) as connection:
         connection.execute(
             "INSERT INTO audit_logs (id, user_id, action, entity_type, entity_id, details_json) VALUES (?, ?, ?, ?, ?, ?)",
             (uuid.uuid4().hex, user_id, action, entity_type, entity_id, json.dumps(details or {}, ensure_ascii=False)),

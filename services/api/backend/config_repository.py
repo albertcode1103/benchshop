@@ -7,6 +7,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
 from .database import get_connection
+from .document_availability import add_cart_availability
 from .repository import get_product, get_public_product_snapshot
 from .pricing_service import calculate_product_price
 from .security import to_iso, utc_now
@@ -71,7 +72,8 @@ def _build_legacy_snapshot(product_id: str, color: str, selections: Dict[str, An
     return snapshot
 
 
-def _build_v2_snapshot(product: Dict[str, Any], color: str, selections: Dict[str, Any], lang: str) -> Dict[str, Any]:
+def _build_v2_snapshot(product: Dict[str, Any], color: str, selections: Dict[str, Any], lang: str,
+                       *, _db=None, allow_unpriced_variant=False) -> Dict[str, Any]:
     colors = {item["code"]: item for item in product["colors"]}
     if color not in colors:
         raise ValueError("Unsupported product color")
@@ -148,14 +150,14 @@ def _build_v2_snapshot(product: Dict[str, Any], color: str, selections: Dict[str
                     "price_usd": option["price_usd"],
                     "price_confirmed": option["price_confirmed"],
                     "mapping_id": option.get("mapping_id"),
-                    "sort_order": option_index,
+                    "sort_order": option.get("sort_order", option_index),
                 }
             )
         categories.append(
             {
                 "id": category["id"],
                 "name": category["name"],
-                "sort_order": category_index,
+                "sort_order": category.get("sort_order", category_index),
                 "multiple": True,
                 "options": category_options,
             }
@@ -169,6 +171,8 @@ def _build_v2_snapshot(product: Dict[str, Any], color: str, selections: Dict[str
         optional_config_ids=optional_ids,
         currency="USD" if lang == "en" else "CNY",
         language=lang,
+        _db=_db,
+        allow_unpriced_variant=allow_unpriced_variant,
     )
     color_item = colors[color]
     return {
@@ -277,12 +281,23 @@ def get_saved_config(config_id: str, user_id: Optional[str] = None, lang: Option
     return _decode(row, lang)
 
 
-def list_saved_configs(user_id: str, lang: Optional[str] = None) -> List[Dict[str, Any]]:
+def list_saved_configs(user_id: str, lang: Optional[str] = None, *, include_availability: bool = False) -> List[Dict[str, Any]]:
     with get_connection() as connection:
         rows = connection.execute(
             "SELECT * FROM saved_configs WHERE user_id = ? AND archived_at IS NULL ORDER BY created_at ASC, id ASC", (user_id,)
         ).fetchall()
-    return [_decode(row, lang) for row in rows]  # type: ignore
+    if not include_availability:
+        return [_decode(row, lang) for row in rows]  # type: ignore
+    items = add_cart_availability([_decode(row) for row in rows], lambda _: "device_config")
+    for item in items:
+        snapshot = item["snapshot"]
+        try:
+            item["snapshot"] = _refresh_snapshot(snapshot, lang or "zh")
+        except (AttributeError, KeyError, TypeError):
+            pass  # Keep the saved snapshot when a historical format cannot be refreshed.
+        if item["snapshot"] is snapshot and item["availability"] == "active":
+            item["availability"] = "snapshot_only"
+    return items
 
 
 def delete_saved_config(config_id: str, user_id: str, version: Optional[int] = None) -> bool:
@@ -385,7 +400,7 @@ def create_share_bundle(config_ids: List[str], user_id: str, lang: str = "zh") -
         return {"id": share_id, "code": code, "config_id": unique_ids[0], "item_count": len(unique_ids), "expires_at": expires_at}
 
 
-def get_share(code: str, lang: Optional[str] = None, increment_view: bool = True) -> Optional[Dict[str, Any]]:
+def get_share(code: str, lang: Optional[str] = None, increment_view: bool = True, *, for_quote=False) -> Optional[Dict[str, Any]]:
     with get_connection() as connection:
         row = connection.execute(
             """
@@ -421,7 +436,19 @@ def get_share(code: str, lang: Optional[str] = None, increment_view: bool = True
     for share_item in share_items:
         decoded = dict(share_item)
         payload = json.loads(decoded.pop("snapshot_json"))
-        decoded["snapshot"] = payload.get(selected_lang) if isinstance(payload, dict) and "zh" in payload else _refresh_snapshot(payload, selected_lang)
+        if "zh" in payload or "en" in payload:
+            decoded["snapshot"] = payload.get(selected_lang) or {}
+            if for_quote:
+                decoded["pricing_by_currency"] = {}
+                for currency, locale, field in (("CNY", "zh", "base_price"), ("USD", "en", "price_usd")):
+                    captured = payload.get(locale) or {}
+                    pricing = dict(captured.get("pricing") or {})
+                    base = (captured.get("product") or {}).get(field)
+                    if base is not None:
+                        pricing.setdefault("base_price", base)
+                    decoded["pricing_by_currency"][currency] = pricing
+        else:
+            decoded["snapshot"] = payload if for_quote else _refresh_snapshot(payload, selected_lang)
         decoded_items.append(decoded)
     item["items"] = decoded_items
     item["item_count"] = len(decoded_items)

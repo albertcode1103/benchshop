@@ -5,7 +5,7 @@ from .account_errors import AccountError
 from .phone_countries import get_country
 
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
-PHONE_RE = re.compile(r"^\+[1-9][0-9]{6,14}$")
+PHONE_RE = re.compile(r"^\+[1-9][0-9]{5,14}$")
 ALLOWED_ROLES = {"customer", "sales", "admin"}
 
 def normalize_email(value: Optional[str]) -> Optional[str]:
@@ -21,7 +21,7 @@ def normalize_phone(country: Optional[str], value: Optional[str]) -> Optional[st
     if not value: return None
     record = get_country(country or "")
     if record is None: raise AccountError("ACCOUNT_PHONE_COUNTRY_INVALID", field="phone_country")
-    if not value.isdigit(): raise AccountError("ACCOUNT_PHONE_INVALID", field="phone")
+    if not value.isascii() or not value.isdigit(): raise AccountError("ACCOUNT_PHONE_INVALID", field="phone")
     minimum, maximum = record[4], record[5]
     if not minimum <= len(value) <= maximum:
         raise AccountError("ACCOUNT_PHONE_INVALID", field="phone")

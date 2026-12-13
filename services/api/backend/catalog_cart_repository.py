@@ -12,6 +12,17 @@ from .database import get_connection
 CATALOG_CART_TYPES = ("tools", "accessories")
 
 
+def public_catalog_home_image(catalog_type: str) -> Optional[str]:
+    if catalog_type not in CATALOG_CART_TYPES:
+        raise CatalogValidationError("CATALOG_TYPE_INVALID", "catalog_type")
+    with get_connection() as db:
+        row = db.execute(
+            "SELECT home_image_path FROM categories WHERE id=? AND parent_id IS NULL AND enabled=1",
+            ("catalog-" + catalog_type,),
+        ).fetchone()
+    return row["home_image_path"] if row else None
+
+
 def list_public_catalog_categories(catalog_type: str, language: str = "zh"):
     if catalog_type not in CATALOG_CART_TYPES:
         raise CatalogValidationError("CATALOG_TYPE_INVALID", "catalog_type")
@@ -84,6 +95,7 @@ def _catalog_snapshot(option_id: str) -> Dict[str, Any]:
                    o.notes AS note_zh, o.note_en, o.image_path,
                    o.image_width, o.image_height, o.price AS price_cny,
                    o.price_usd, o.translation_status,
+                   c.name AS category_name_zh, c.name_en AS category_name_en,
                    c.sort_order AS category_sort_order, o.sort_order
             FROM options o
             JOIN categories c ON c.id = o.category_id

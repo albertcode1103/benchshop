@@ -6,8 +6,7 @@ from typing import Tuple
 
 
 PBKDF2_ITERATIONS = 310000
-SESSION_DAYS = 30
-GUEST_SESSION_DAYS = 1
+SESSION_SECONDS = 24 * 60 * 60
 
 
 def utc_now() -> datetime:
@@ -42,11 +41,10 @@ def verify_password(password: str, encoded: str) -> bool:
         return False
 
 
-def issue_token(guest: bool = False) -> Tuple[str, str, str]:
+def issue_token() -> Tuple[str, str, str]:
     raw_token = secrets.token_urlsafe(32)
     token_hash = hashlib.sha256(raw_token.encode("utf-8")).hexdigest()
-    duration = GUEST_SESSION_DAYS if guest else SESSION_DAYS
-    expires_at = to_iso(utc_now() + timedelta(days=duration))
+    expires_at = to_iso(utc_now() + timedelta(seconds=SESSION_SECONDS))
     return raw_token, token_hash, expires_at
 
 

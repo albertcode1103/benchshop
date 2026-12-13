@@ -1,6 +1,8 @@
 const USER_TOKEN_KEY = "boten_user_token";
 const ADMIN_TOKEN_KEY = "boten_admin_token";
 let currentUser = null;
+let homeSessionCheck;
+let homeSessionUnavailable = false;
 let authMode = "login";
 let authIdentifierMode = localStorage.getItem("boten-language") === "en" ? "email" : "phone";
 let pendingAuthenticatedAction = null;
@@ -24,12 +26,13 @@ function refreshAuthCopy() {
   document.querySelectorAll('[data-auth-text="phone"]').forEach((item) => {
     item.textContent = isRegister ? (isEnglish ? "Phone (required)" : "手机号（必填）") : text("phone", "手机号", "Phone");
   });
-  document.querySelectorAll('[data-auth-text="country"]').forEach((item) => { item.textContent = text("country", "国家", "Country"); });
+  const countryLabel = text("countryRegion", "国家／地区", "Country / region");
+  document.querySelectorAll('[data-auth-text="country"]').forEach((item) => { item.textContent = countryLabel; });
   document.querySelectorAll(".auth-method-tab").forEach((tab) => { tab.textContent = text(tab.dataset.authIdentifier, tab.dataset.authIdentifier === "email" ? "邮箱" : "手机号", tab.dataset.authIdentifier === "email" ? "Email" : "Phone"); });
   document.querySelector(".auth-method-tabs")?.setAttribute("aria-label", text("loginMethod", "登录方式", "Sign-in method"));
   document.getElementById("auth-name")?.setAttribute("placeholder", text("nameHint", "请输入姓名", "Your name"));
   document.getElementById("auth-email")?.setAttribute("placeholder", text("emailHint", "name@example.com", "name@example.com"));
-  document.getElementById("auth-country")?.setAttribute("aria-label", text("country", "国家", "Country"));
+  document.getElementById("auth-country")?.setAttribute("aria-label", countryLabel);
   document.getElementById("auth-phone")?.setAttribute("aria-label", text("phoneNumber", "实际手机号", "Phone number"));
   document.getElementById("auth-phone")?.setAttribute("placeholder", text("phoneHint", "1590000000", "1590000000"));
   document.getElementById("auth-password-label").textContent = text("password", "密码", "Password");
@@ -51,10 +54,10 @@ const AUTH_ERROR_COPY = {
   ACCOUNT_EMAIL_INVALID: ["请输入有效的邮箱地址。", "Enter a valid email address."],
   ACCOUNT_EMAIL_REQUIRED: ["请填写邮箱。", "Email is required."],
   ACCOUNT_EMAIL_DUPLICATE: ["该邮箱已被其他账号使用。", "This email is already used by another account."],
-  ACCOUNT_PHONE_INVALID: ["手机号格式或长度与所选国家不匹配。", "Enter a valid phone number for the selected country."],
-  ACCOUNT_PHONE_REQUIRED: ["请选择国家并填写手机号。", "Country and phone number are required."],
+  ACCOUNT_PHONE_INVALID: ["手机号格式或长度与所选国家／地区不匹配。", "Enter a valid phone number for the selected country or region."],
+  ACCOUNT_PHONE_REQUIRED: ["请选择国家／地区并填写手机号。", "Country or region and phone number are required."],
   ACCOUNT_PHONE_DUPLICATE: ["该手机号已被其他账号使用。", "This phone number is already used by another account."],
-  ACCOUNT_PHONE_COUNTRY_INVALID: ["请选择有效国家。", "Select a valid country."],
+  ACCOUNT_PHONE_COUNTRY_INVALID: ["请选择有效的国家／地区。", "Select a valid country or region."],
   ACCOUNT_CONTACT_REQUIRED: ["邮箱和手机号至少保留一项。", "Keep at least an email address or phone number."],
   ACCOUNT_NAME_REQUIRED: ["请填写姓名。", "Enter your name."],
   ACCOUNT_PASSWORD_TOO_SHORT: ["密码至少需要 8 个字符。", "The password must contain at least 8 characters."],
@@ -84,7 +87,8 @@ function authErrorCopy(code) {
 
 async function authRequest(path, options = {}) {
   const token = sessionStorage.getItem(USER_TOKEN_KEY);
-  const { timeout = 15000, ...requestOptions } = options;
+  const { timeout = 15000, onResponse, ...requestOptions } = options;
+  const user = currentUser;
   const controller = new AbortController();
   const timeoutHandle = setTimeout(() => controller.abort(), timeout);
   try {
@@ -93,15 +97,17 @@ async function authRequest(path, options = {}) {
       headers: {
         "Content-Type": "application/json",
         "X-UI-Language": localStorage.getItem("boten-language") === "en" ? "en" : "zh-CN",
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+        ...window.botenBrowserSession.headers(CATALOG_API_BASE, token, path === "/auth/me" || path === "/auth/login" || path === "/auth/register" ? undefined : user?.id),
         ...(requestOptions.headers || {})
       },
       signal: controller.signal
     });
+    if (response.ok) onResponse?.(response);
     if (response.status === 204) return null;
     const body = await response.json().catch(() => ({}));
     if (!response.ok) {
       const code = body.error?.code || response.headers.get("X-Error-Code") || `HTTP_${response.status}`;
+      if (code === "ACCOUNT_SESSION_EXPIRED" && user && currentUser === user && path !== "/auth/me") expireHomeSession();
       const requestId = body.request_id || response.headers.get("X-Request-ID") || "";
       const detail = typeof body.detail === "string" ? body.detail
         : (typeof body.detail?.message === "string" ? body.detail.message : "");
@@ -171,12 +177,13 @@ function refreshAuthIdentifierFields() {
   document.getElementById("auth-email").setAttribute("aria-required", String(isRegister ? isEnglish : isEmail));
   document.getElementById("auth-phone").setAttribute("aria-required", String(isRegister || !isEmail));
   document.getElementById("auth-country").setAttribute("aria-required", String(isRegister || !isEmail));
+  window.botenCountryPicker?.sync(document.getElementById("auth-country"));
 }
 
 function authPhone(prefix = "auth") {
   const country = document.getElementById(`${prefix}-country`).value;
   const phone = document.getElementById(`${prefix}-phone`).value.trim().replace(/\s+/g, "");
-  if (!country || !/^\d{6,15}$/.test(phone)) throw new Error(authText("invalidPhone", "请选择国家并输入有效手机号", "Select a country and enter a valid phone number"));
+  if (!country || !/^\d{4,15}$/.test(phone)) throw new Error(authText("invalidPhone", "请选择国家／地区并输入有效手机号", "Select a country or region and enter a valid phone number"));
   return { country, phone };
 }
 
@@ -221,9 +228,10 @@ async function loadPhoneCountries() {
     const select = document.getElementById(`${prefix}-country`);
     if (!select) return;
     const previous = select.value || localStorage.getItem("boten-phone-country") || "CN";
-    select.replaceChildren(new Option(language === "en" ? "Select country" : "请选择国家", ""));
-    phoneCountries.forEach(({ name, code }) => select.add(new Option(name, code)));
+    select.replaceChildren(new Option(language === "en" ? "Select country or region" : "请选择国家／地区", ""));
+    phoneCountries.forEach(({ name, code, calling_code }) => select.add(new Option(`${name} (${calling_code})`, code)));
     select.value = phoneCountries.some((item) => item.code === previous) ? previous : "";
+    window.botenCountryPicker?.mount(select, phoneCountries, language);
     updateCallingCode(prefix);
   });
 }
@@ -289,11 +297,8 @@ function renderAccountState() {
 function enterAdmin() {
   if (!isAuthenticated() || !["admin", "sales"].includes(currentUser.role)) return;
   const token = sessionStorage.getItem(USER_TOKEN_KEY);
-  if (!token) return;
   closeAccountMenu();
-  sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
-  // The new same-origin window receives a copy of this sessionStorage at open
-  // time, allowing the admin page to validate the existing session normally.
+  if (token) sessionStorage.setItem(ADMIN_TOKEN_KEY, token);
   const adminWindow = window.open("./admin/", "_blank");
   if (!adminWindow) return;
   adminWindow.focus();
@@ -332,8 +337,11 @@ async function submitAuth(event) {
     const result = window.botenWechatAuth?.pending()
       ? await window.botenWechatAuth.submit(authMode, payload)
       : await authRequest(`/auth/${authMode}`, { method: "POST", body: JSON.stringify(payload) });
-    sessionStorage.setItem(USER_TOKEN_KEY, result.session.token);
+    window.botenBrowserSession.clearLegacyTokens();
+    if (result.session.token) sessionStorage.setItem(USER_TOKEN_KEY, result.session.token);
     currentUser = result.user;
+    homeSessionUnavailable = false;
+    window.botenBrowserSession.watch(result.session.expires_at, expireHomeSession);
     notifyAuth();
     const action = pendingAuthenticatedAction;
     pendingAuthenticatedAction = null;
@@ -350,7 +358,8 @@ async function submitAuth(event) {
       : [document.getElementById(authIdentifierMode === "email" ? "auth-email" : "auth-phone"), document.getElementById("auth-password")];
     const fieldMap = { display_name: "auth-name", email: "auth-email", phone_country: "auth-country", phone: "auth-phone", identifier: authIdentifierMode === "email" ? "auth-email" : "auth-phone", password: "auth-password" };
     const target = document.getElementById(fieldMap[failure.field]) || candidates.find((field) => field && !field.value.trim()) || (failure.code === "ACCOUNT_CREDENTIALS_INVALID" ? document.getElementById("auth-password") : candidates[0]);
-    target?.setAttribute("aria-invalid", "true"); target?.focus();
+    const field = window.botenCountryPicker?.control(target) ?? target;
+    field?.setAttribute("aria-invalid", "true"); field?.focus();
   } finally {
     authSubmitting = false;
     submit.disabled = false;
@@ -361,15 +370,40 @@ async function submitAuth(event) {
 }
 
 async function logoutUser() {
-  try { await authRequest("/auth/logout", { method: "POST" }); } catch (_) {}
-  sessionStorage.removeItem(USER_TOKEN_KEY);
-  sessionStorage.removeItem(ADMIN_TOKEN_KEY);
+  try { await authRequest("/auth/logout", { method: "POST" }); }
+  catch (error) {
+    if (error.status !== 401) { window.alert(error.message); return; }
+  }
+  expireHomeSession();
+}
+
+function expireHomeSession() {
+  window.botenBrowserSession.clearLegacyTokens();
+  window.botenBrowserSession.watch(null);
   currentUser = null;
   pendingAuthenticatedAction = null;
   closeAccountMenu();
   const authDialog = document.getElementById("auth-dialog");
   if (authDialog?.open) authDialog.close();
   notifyAuth();
+}
+
+function restoreHomeSession() {
+  if (homeSessionCheck) return homeSessionCheck;
+  const previous = currentUser;
+  homeSessionCheck = authRequest("/auth/me", { onResponse(response) {
+    if (currentUser === previous) window.botenBrowserSession.watch(response.headers.get("X-BenchShop-Session-Expires"), expireHomeSession);
+  } }).then((user) => {
+    if (currentUser !== previous || authSubmitting) return;
+    currentUser = user;
+    homeSessionUnavailable = false;
+    notifyAuth();
+  }).catch((error) => {
+    if (currentUser !== previous || authSubmitting) return;
+    homeSessionUnavailable = error.status !== 401;
+    if (!homeSessionUnavailable) expireHomeSession();
+  }).finally(() => { homeSessionCheck = null; });
+  return homeSessionCheck;
 }
 
 function formatAuthError(error, context = "login") {
@@ -386,7 +420,11 @@ function formatAuthError(error, context = "login") {
 }
 
 async function initAuth() {
-  document.getElementById("account-toggle")?.addEventListener("click", () => {
+  document.getElementById("account-toggle")?.addEventListener("click", async () => {
+    if (homeSessionUnavailable) {
+      await restoreHomeSession();
+      if (homeSessionUnavailable) { window.alert(authErrorCopy("NETWORK_UNAVAILABLE")); return; }
+    }
     if (currentUser?.role === "customer" && window.openAccountQuotes) window.openAccountQuotes();
     else toggleAccountMenu();
   });
@@ -434,11 +472,11 @@ async function initAuth() {
   refreshAuthCopy();
   setAuthIdentifierMode(authIdentifierMode);
 
-  const token = sessionStorage.getItem(USER_TOKEN_KEY);
-  if (token) {
-    try { currentUser = await authRequest("/auth/me"); }
-    catch (_) { sessionStorage.removeItem(USER_TOKEN_KEY); currentUser = null; }
-  }
+  await restoreHomeSession();
+  window.addEventListener("online", restoreHomeSession);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && (currentUser || homeSessionUnavailable)) void restoreHomeSession();
+  });
   notifyAuth();
   await window.botenWechatAuth?.init();
   const pageUrl = new URL(window.location.href);

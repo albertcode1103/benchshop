@@ -1,5 +1,6 @@
 from contextlib import asynccontextmanager
 import logging
+import re
 import uuid
 
 from fastapi import FastAPI, HTTPException, Query, Request
@@ -8,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from .config import cors_origin_regex, cors_origins
-from .database import initialize_database
+from .database import initialize_database, write_diagnostic_context
 from .repository import get_product, get_public_product_snapshot, list_products
 from .customer_payload import without_prices
 from .admin_routes import router as admin_router
@@ -98,12 +99,30 @@ async def unexpected_error_handler(request: Request, error: Exception):
 
 @app.middleware("http")
 async def request_context(request: Request, call_next):
-    request.state.request_id = request.headers.get("x-request-id", "").strip()[:64] or uuid.uuid4().hex[:12]
-    response = await call_next(request)
+    supplied_id = request.headers.get("x-request-id", "").strip()
+    request.state.request_id = supplied_id if re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", supplied_id) else uuid.uuid4().hex[:12]
+    operation = _sqlite_write_operation(request.method, request.url.path)
+    context_token = write_diagnostic_context.set((operation, _request_id(request))) if operation else None
+    try:
+        response = await call_next(request)
+    finally:
+        if context_token is not None:
+            write_diagnostic_context.reset(context_token)
     response.headers["X-Request-ID"] = request.state.request_id
     if request.url.path.startswith(("/api/v1/auth/", "/api/v1/customer/", "/api/v1/staff/", "/api/v1/admin/", "/api/v1/quotes", "/api/v1/cart/", "/api/v1/configs", "/api/v1/config-shares", "/api/v1/shares")) or response.headers.get("content-type", "").startswith("application/pdf"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def _sqlite_write_operation(method: str, path: str) -> str | None:
+    if method == "POST" and path == "/api/v1/quotes":
+        return "quote_save"
+    if method in {"POST", "PUT", "PATCH", "DELETE"} and (
+        path == "/api/v1/configs" or path.startswith("/api/v1/configs/")
+        or path.startswith(("/api/v1/cart/catalog-", "/api/v1/cart/kit-items", "/api/v1/cart/batch-archive"))
+    ):
+        return "cart_write"
+    return None
 
 
 @app.middleware("http")
@@ -124,7 +143,10 @@ async def audit_mutations(request: Request, call_next):
     )
     is_account_operation = path.startswith("/api/v1/admin/users")
     should_write_generic_audit = (not is_account_operation and response.status_code < 400) or (is_account_operation and response.status_code >= 400)
-    if should_log and should_write_generic_audit:
+    if not should_log or not should_write_generic_audit:
+        return response
+    operation = "accounts" if is_account_operation else "quotes" if path.startswith("/api/v1/quotes") else "admin"
+    try:
         user = getattr(request.state, "current_user", None)
         if user is None:
             authorization = request.headers.get("authorization", "")
@@ -134,14 +156,14 @@ async def audit_mutations(request: Request, call_next):
             parts = [part for part in path.split("/") if part]
             entity_type = parts[3] if len(parts) > 3 else "operation"
             entity_id = parts[4] if entity_type == "users" and len(parts) > 4 else (parts[-1] if len(parts) > 4 else "")
-            try:
-                details = {"path": path, "status": response.status_code, "request_id": _request_id(request)}
-                error_code = response.headers.get("X-Error-Code")
-                if error_code:
-                    details["error_code"] = error_code
-                write_audit(user["id"], request.method if response.status_code < 400 else request.method + "_failed", entity_type, entity_id, details)
-            except Exception:
-                pass
+            details = {"path": path, "status": response.status_code, "request_id": _request_id(request)}
+            error_code = response.headers.get("X-Error-Code")
+            if error_code:
+                details["error_code"] = error_code
+            write_audit(user["id"], request.method if response.status_code < 400 else request.method + "_failed", entity_type, entity_id, details)
+    except Exception as error:
+        logger.warning("audit_write_failed request_id=%s operation=%s:%s error_type=%s",
+                       _request_id(request), request.method, operation, type(error).__name__)
     return response
 
 app.include_router(auth_router)
@@ -159,9 +181,9 @@ def health():
 
 
 @app.get("/api/v1/ready")
-def ready():
+def ready(request: Request = None):
     from .readiness import database_ready
-    available = database_ready()
+    available = database_ready(_request_id(request) if request is not None else "-")
     return JSONResponse({"status": "ready" if available else "unavailable"}, status_code=200 if available else 503, headers={"Cache-Control": "no-store"})
 
 @app.get("/api/v1/products")

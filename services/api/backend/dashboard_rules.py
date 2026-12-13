@@ -12,6 +12,17 @@ INQUIRY_BUSINESS_SQL = """CASE WHEN i.status IN ('closed','cancelled') THEN i.st
     WHEN i.status='quoted' THEN 'pending' ELSE i.status END"""
 
 
+INQUIRY_STAGES = ("waiting", "working", "delivered", "ended")
+INQUIRY_STAGE_SQL = """CASE
+    WHEN i.status IN ('closed','cancelled') THEN 'ended'
+    WHEN EXISTS (SELECT 1 FROM commerce_quotes q
+        JOIN quote_deliveries d ON d.quote_id=q.id AND d.document_version=2 AND d.status='delivered'
+        WHERE q.source_type='inquiry' AND q.source_document_id=i.id AND q.lifecycle_status='sent'
+          AND d.recipient_user_id=i.created_by) THEN 'delivered'
+    WHEN i.status='new' AND NULLIF(i.assigned_to,'') IS NULL THEN 'waiting'
+    ELSE 'working' END"""
+
+
 def utc_now():
     return datetime.now(timezone.utc)
 
@@ -19,7 +30,7 @@ def utc_now():
 def inquiry_queue_clause(actor_id, actor_role, queue, now):
     if queue not in ('followup', 'stale', 'unassigned'):
         return '', ()
-    clause = " AND (" + INQUIRY_BUSINESS_SQL + ") IN ('new','assigned','contacted','pending')"
+    clause = " AND (" + INQUIRY_STAGE_SQL + ") IN ('waiting','working')"
     params = []
     if queue == 'unassigned':
         clause += " AND NULLIF(i.assigned_to,'') IS NULL"
@@ -35,36 +46,3 @@ def inquiry_queue_clause(actor_id, actor_role, queue, now):
 def beijing_day(column):
     """Local calendar dates for stored UTC datetimes, including offset ISO dates."""
     return "date(" + column + ", '+8 hours')"
-
-
-# Count each quote once, at its next active recipient expiry.
-# An older delivery without a revision keeps the legacy quote validity.
-DUE_QUOTES_SQL = """
-    WITH published AS (
-        SELECT q.id,
-               CASE WHEN d.revision_id IS NULL THEN q.valid_until
-                    WHEN json_valid(r.snapshot_json) THEN json_extract(r.snapshot_json,'$.quote.valid_until')
-               END AS valid_until
-        FROM commerce_quotes q
-        JOIN quote_deliveries d ON d.quote_id=q.id AND d.document_version=2 AND d.status='delivered'
-        LEFT JOIN quote_revisions r ON r.id=d.revision_id AND r.quote_id=q.id
-        WHERE q.lifecycle_status='sent'
-    ), dated AS (
-        SELECT id, valid_until, CASE WHEN length(valid_until)=10
-            THEN julianday(valid_until, '+1 day', '-8 hours') ELSE julianday(valid_until) END AS expires_at
-        FROM published
-    ), ranked AS (
-        SELECT id, valid_until, expires_at,
-               ROW_NUMBER() OVER (PARTITION BY id ORDER BY expires_at, valid_until) AS rank
-        FROM dated WHERE expires_at > julianday(?) AND expires_at <= julianday(?) + 7
-    )
-    SELECT id, valid_until, expires_at FROM ranked WHERE rank=1
-"""
-
-
-def due_quote_order(db, now):
-    rows = db.execute(
-        'SELECT id FROM (' + DUE_QUOTES_SQL + ') ORDER BY expires_at, id',
-        (now.isoformat(), now.isoformat()),
-    )
-    return {row[0]: index for index, row in enumerate(rows)}

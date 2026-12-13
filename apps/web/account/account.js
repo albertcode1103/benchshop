@@ -1,6 +1,7 @@
 const PROFILE_TOKEN_KEY = "boten_user_token";
 const profileLanguage = localStorage.getItem("boten-language") === "en" ? "en" : "zh";
 let profileUser = null;
+let profileSessionGeneration = 0;
 let profileCountries = [];
 let profileSharePage = 1;
 let profileShareTotal = 0;
@@ -8,23 +9,24 @@ let profileInquiryPage = 1;
 let profileInquiryTotal = 0;
 let pendingProfileContact = null;
 let profileReauthBusy = false;
-const PROFILE_SHARE_PAGE_SIZE = 10;
-const PROFILE_INQUIRY_PAGE_SIZE = 10;
+const PROFILE_PAGE_SIZE = 10;
+const PROFILE_REQUEST_TIMEOUT = 15_000;
+const PROFILE_PDF_TIMEOUT = 60_000;
 
 const profileCopy = {
   zh: {
     pageTitle: "个人中心", backHome: "主页", myProfile: "我的资料", myAccount: "我的账号", contact: "联系方式", security: "密码设置", signOut: "退出登录",
-    profileDesc: "维护用于识别和联系您的基本资料。", name: "姓名", gender: "性别", unset: "未设置", male: "男", female: "女", other: "其他", birth: "生日", signature: "个性签名", saveProfile: "保存资料",
-    contactDesc: "修改登录邮箱、国家或手机号后需重新登录；联系地址可独立保存。", email: "邮箱", country: "国家", phone: "手机号", currentPassword: "当前密码", saveRelogin: "保存并重新登录",
+    profileDesc: "维护用于识别和联系您的基本资料。", name: "姓名", gender: "性别", unset: "未设置", male: "男", female: "女", other: "其他", birth: "生日", saveProfile: "保存资料",
+    contactDesc: "修改登录邮箱、国家／地区或手机号后需重新登录；联系地址可独立保存。", email: "邮箱", country: "国家／地区", phone: "手机号", currentPassword: "当前密码", saveRelogin: "保存并重新登录",
     securityDesc: "设置至少 8 个字符的新密码。修改后需要重新登录。", newPassword: "新密码", confirmPassword: "确认新密码", changeRelogin: "修改密码并重新登录",
-    loading: "正在加载账号资料…", saved: "资料已保存。", redirecting: "修改已保存，即将返回登录页面。", nameRequired: "请填写姓名。", passwordRequired: "请输入当前密码。", passwordLength: "新密码至少需要 8 个字符。", passwordMismatch: "两次输入的新密码不一致。", requestFailed: "操作失败，请检查填写内容后重试。", networkError: "无法连接服务，请稍后重试。", selectCountry: "请选择国家", skip: "跳到主要内容", profileNav: "个人中心导航", phoneInvalid: "请输入有效手机号。", countryRequired: "请选择国家。", loadErrorTitle: "暂时无法加载个人中心", loadErrorMessage: "登录状态仍会保留，请检查服务状态后重试。", retry: "重新加载", myBusiness: "我的业务", myShares: "我的分享", myQuotes: "我的报价单", sharesDesc: "查看当前账号生成过的配置分享码及有效状态。", quotesDesc: "查看业务员发送给您的正式报价和 PDF。", active: "有效", expired: "已过期", closed: "已关闭", items: "项内容", views: "次查看", quoteCount: "份报价", createdAt: "创建于", expiresAt: "有效期至", details: "查看详情", copyCode: "复制分享码", copied: "分享码已复制", emptyShares: "当前账号还没有分享记录。", emptyQuotes: "当前账号还没有收到报价单。", previous: "上一页", next: "下一页", page: "第 {page} 页", newQuote: "新报价", viewed: "已查看", updated: "已更新", archivedQuote: "已撤回（仅历史记录）", sentAt: "发送于", quotationDetails: "报价详情", shareDetails: "分享详情", downloadPdf: "下载 PDF", unavailable: "当前已失效", total: "合计", quantity: "数量", unitPrice: "单价", loadingBusiness: "正在加载…", close: "关闭"
+    loading: "正在加载账号资料…", saved: "资料已保存。", redirecting: "修改已保存，即将返回登录页面。", nameRequired: "请填写姓名。", passwordRequired: "请输入当前密码。", passwordLength: "新密码至少需要 8 个字符。", passwordMismatch: "两次输入的新密码不一致。", requestFailed: "操作失败，请检查填写内容后重试。", networkError: "无法连接服务，请稍后重试。", selectCountry: "请选择国家／地区", skip: "跳到主要内容", profileNav: "个人中心导航", phoneInvalid: "请输入有效手机号。", countryRequired: "请选择国家／地区。", loadErrorTitle: "暂时无法加载个人中心", loadErrorMessage: "登录状态仍会保留，请检查服务状态后重试。", retry: "重新加载", myBusiness: "我的业务", myShares: "我的分享", myQuotes: "我的报价单", sharesDesc: "查看当前账号生成过的配置分享码及有效状态。", quotesDesc: "查看业务员发送给您的正式报价和 PDF。", active: "有效", expired: "已过期", closed: "已关闭", items: "项内容", views: "次查看", quoteCount: "份报价", createdAt: "创建于", expiresAt: "有效期至", details: "查看详情", copyCode: "复制分享码", copied: "分享码已复制", emptyShares: "当前账号还没有分享记录。", emptyQuotes: "当前账号还没有收到报价单。", previous: "上一页", next: "下一页", page: "第 {page} 页", newQuote: "新报价", viewed: "已查看", updated: "已更新", archivedQuote: "已撤回（仅历史记录）", sentAt: "发送于", quotationDetails: "报价详情", shareDetails: "分享详情", downloadPdf: "下载 PDF", unavailable: "当前已失效", total: "合计", quantity: "数量", unitPrice: "单价", loadingBusiness: "正在加载…", close: "关闭"
   },
   en: {
     pageTitle: "Profile", backHome: "Home", myProfile: "My Profile", myAccount: "My Account", contact: "My Contact", security: "Password", signOut: "Sign Out",
-    profileDesc: "Maintain the personal details used to identify your account.", name: "Name", gender: "Gender", unset: "Not set", male: "Male", female: "Female", other: "Other", birth: "Birthday", signature: "Signature", saveProfile: "Save Profile",
-    contactDesc: "Changing your sign-in email, country, or phone requires signing in again. Save your address separately.", email: "Email", country: "Country", phone: "Phone", currentPassword: "Current Password", saveRelogin: "Save and Sign In Again",
+    profileDesc: "Maintain the personal details used to identify your account.", name: "Name", gender: "Gender", unset: "Not set", male: "Male", female: "Female", other: "Other", birth: "Birthday", saveProfile: "Save Profile",
+    contactDesc: "Changing your sign-in email, country or region, or phone requires signing in again. Save your address separately.", email: "Email", country: "Country / region", phone: "Phone", currentPassword: "Current Password", saveRelogin: "Save and Sign In Again",
     securityDesc: "Set a new password with at least 8 characters. You will need to sign in again.", newPassword: "New Password", confirmPassword: "Confirm New Password", changeRelogin: "Change Password and Sign In Again",
-    loading: "Loading account details…", saved: "Profile saved.", redirecting: "Changes saved. Returning to sign in.", nameRequired: "Enter your name.", passwordRequired: "Enter your current password.", passwordLength: "The new password must contain at least 8 characters.", passwordMismatch: "The new passwords do not match.", requestFailed: "The request failed. Check the entered information and try again.", networkError: "Unable to reach the service. Try again later.", selectCountry: "Select country", skip: "Skip to main content", profileNav: "Profile navigation", phoneInvalid: "Enter a valid phone number.", countryRequired: "Select a country.", loadErrorTitle: "Unable to load your profile", loadErrorMessage: "Your sign-in is still saved. Check the service and try again.", retry: "Try Again", myBusiness: "My Business", myShares: "My Shares", myQuotes: "My Quotations", sharesDesc: "View configuration share codes created by this account and their current status.", quotesDesc: "View formal quotations sent to your account by the sales team.", active: "Active", expired: "Expired", closed: "Closed", items: "items", views: "views", quoteCount: "quotations", createdAt: "Created", expiresAt: "Expires", details: "View Details", copyCode: "Copy Code", copied: "Share code copied", emptyShares: "This account has no share records yet.", emptyQuotes: "This account has not received any quotations yet.", previous: "Previous", next: "Next", page: "Page {page}", newQuote: "New", viewed: "Viewed", updated: "Updated", archivedQuote: "Withdrawn (history only)", sentAt: "Sent", quotationDetails: "Quotation Details", shareDetails: "Share Details", downloadPdf: "Download PDF", unavailable: "Currently unavailable", total: "Total", quantity: "Quantity", unitPrice: "Unit Price", loadingBusiness: "Loading…", close: "Close"
+    loading: "Loading account details…", saved: "Profile saved.", redirecting: "Changes saved. Returning to sign in.", nameRequired: "Enter your name.", passwordRequired: "Enter your current password.", passwordLength: "The new password must contain at least 8 characters.", passwordMismatch: "The new passwords do not match.", requestFailed: "The request failed. Check the entered information and try again.", networkError: "Unable to reach the service. Try again later.", selectCountry: "Select country or region", skip: "Skip to main content", profileNav: "Profile navigation", phoneInvalid: "Enter a valid phone number.", countryRequired: "Select a country or region.", loadErrorTitle: "Unable to load your profile", loadErrorMessage: "Your sign-in is still saved. Check the service and try again.", retry: "Try Again", myBusiness: "My Business", myShares: "My Shares", myQuotes: "My Quotations", sharesDesc: "View configuration share codes created by this account and their current status.", quotesDesc: "View formal quotations sent to your account by the sales team.", active: "Active", expired: "Expired", closed: "Closed", items: "items", views: "views", quoteCount: "quotations", createdAt: "Created", expiresAt: "Expires", details: "View Details", copyCode: "Copy Code", copied: "Share code copied", emptyShares: "This account has no share records yet.", emptyQuotes: "This account has not received any quotations yet.", previous: "Previous", next: "Next", page: "Page {page}", newQuote: "New", viewed: "Viewed", updated: "Updated", archivedQuote: "Withdrawn (history only)", sentAt: "Sent", quotationDetails: "Quotation Details", shareDetails: "Share Details", downloadPdf: "Download PDF", unavailable: "Currently unavailable", total: "Total", quantity: "Quantity", unitPrice: "Unit Price", loadingBusiness: "Loading…", close: "Close"
   }
 };
 Object.assign(profileCopy.zh, {
@@ -40,7 +42,7 @@ Object.assign(profileCopy.zh, {
   cancelInquiryConfirm: "仅处于新询价状态且尚未开始处理的记录可以取消。确定取消这条询价吗？",
   confirmCancel: "确认取消", inquiryCancelled: "询价已取消。", note: "补充说明",
   newInquiry: "新询价", assignedInquiry: "已分配", contactedInquiry: "已联系",
-  quotedInquiry: "已报价", closedInquiry: "已完成", cancelledInquiry: "已取消"
+  quotedInquiry: "已转报价", closedInquiry: "已完成", cancelledInquiry: "已取消"
 });
 Object.assign(profileCopy.en, {
   reauthTitle: "Verify Current Password", reauthDescription: "Enter your current password to change your sign-in contact details. You will need to sign in again after saving.",
@@ -55,7 +57,7 @@ Object.assign(profileCopy.en, {
   cancelInquiryConfirm: "Only a new inquiry that has not been processed can be cancelled. Cancel this inquiry?",
   confirmCancel: "Cancel Inquiry", inquiryCancelled: "Inquiry cancelled.", note: "Note",
   newInquiry: "New", assignedInquiry: "Assigned", contactedInquiry: "Contacted",
-  quotedInquiry: "Quoted", closedInquiry: "Completed", cancelledInquiry: "Cancelled"
+  quotedInquiry: "Quote draft created", closedInquiry: "Completed", cancelledInquiry: "Cancelled"
 });
 const pc = profileCopy[profileLanguage];
 
@@ -70,27 +72,76 @@ class ProfileRequestError extends Error {
   }
 }
 
-async function profileRequest(path, options = {}) {
+async function profileFetch(path, options, read, timeout) {
   const token = sessionStorage.getItem(PROFILE_TOKEN_KEY);
-  if (!token) throw new Error("SESSION_REQUIRED");
-  let response;
+  const generation = profileSessionGeneration;
+  const sessionChanged = () => profileSessionGeneration !== generation || sessionStorage.getItem(PROFILE_TOKEN_KEY) !== token;
+  const source = options.signal;
+  const controller = new AbortController();
+  const cancel = () => controller.abort(source.reason);
+  if (source?.aborted) cancel();
+  else source?.addEventListener("abort", cancel, { once: true });
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    controller.abort();
+  }, timeout);
   try {
-    response = await fetch(`${window.BOTEN_API_BASE || ""}/api/v1${path}`, {
+    const response = await fetch(`${window.BOTEN_API_BASE || ""}/api/v1${path}`, {
       ...options,
-      headers: { "Content-Type": "application/json", "X-UI-Language": profileLanguage === "en" ? "en" : "zh-CN", Authorization: `Bearer ${token}`, ...(options.headers || {}) }
+      signal: controller.signal,
+      headers: { "Content-Type": "application/json", "X-UI-Language": profileLanguage === "en" ? "en" : "zh-CN", ...window.botenBrowserSession.headers(window.BOTEN_API_BASE, token, profileUser?.id), ...(options.headers || {}) }
     });
-  } catch (_) { throw new ProfileRequestError(pc.networkError, { code: "NETWORK_UNAVAILABLE" }); }
-  if (response.status === 204) return null;
-  const body = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    throw new ProfileRequestError(body.detail || pc.requestFailed, {
-      code: body.error?.code || `HTTP_${response.status}`,
-      field: body.error?.field,
-      params: body.error?.params,
-      status: response.status
-    });
+    if (sessionChanged()) throw new ProfileRequestError(pc.requestFailed, { code: "REQUEST_ABORTED" });
+    if (!response.ok) {
+      const body = await readProfileJson(response);
+      const issue = Array.isArray(body?.detail) ? body.detail[0] : null;
+      const field = body?.error?.field || issue?.loc?.at(-1);
+      const fields = { display_name: pc.name, birth_date: pc.birth, gender: pc.gender, email: pc.email,
+        phone: pc.phone, phone_country: pc.country, current_password: pc.currentPassword, password: pc.newPassword,
+        confirm_password: pc.confirmPassword, address: businessText("联系地址", "Contact address") };
+      const message = typeof body?.detail === "string" ? body.detail : fields[field]
+        ? businessText(`请检查${fields[field]}的填写格式。`, `Check the format of ${fields[field]}.`) : pc.requestFailed;
+      const code = body?.error?.code || `HTTP_${response.status}`;
+      if (code === "ACCOUNT_SESSION_EXPIRED" && profileUser) expireProfileSession();
+      throw new ProfileRequestError(message, {
+        code, field, params: body?.error?.params,
+        status: response.status
+      });
+    }
+    const data = response.status === 204 ? null : await read(response);
+    if (sessionChanged()) throw new ProfileRequestError(pc.requestFailed, { code: "REQUEST_ABORTED" });
+    const expiresAt = response.headers.get("X-BenchShop-Session-Expires");
+    if (expiresAt) window.botenBrowserSession.watch(expiresAt, expireProfileSession);
+    return data;
+  } catch (error) {
+    if (source?.aborted || sessionChanged()) throw new ProfileRequestError(pc.requestFailed, { code: "REQUEST_ABORTED" });
+    if (timedOut) throw new ProfileRequestError(businessText("请求超时，请重试。", "The request timed out. Try again."), { code: "REQUEST_TIMEOUT" });
+    if (error instanceof ProfileRequestError) throw error;
+    throw new ProfileRequestError(pc.networkError, { code: "NETWORK_UNAVAILABLE" });
+  } finally {
+    clearTimeout(timer);
+    source?.removeEventListener("abort", cancel);
   }
-  return body;
+}
+
+function readProfileJson(response) {
+  return response.json().catch(error => {
+    if (error instanceof SyntaxError) return {};
+    throw error;
+  });
+}
+
+async function profileRequest(path, options = {}) {
+  const generation = profileSessionGeneration;
+  const { retry = (options.method || "GET").toUpperCase() === "GET", ...fetchOptions } = options;
+  try {
+    return await profileFetch(path, fetchOptions, readProfileJson, PROFILE_REQUEST_TIMEOUT);
+  } catch (error) {
+    const retryable = [502, 503, 504].includes(error.status) || ["NETWORK_UNAVAILABLE", "REQUEST_TIMEOUT"].includes(error.code);
+    if (!retry || !retryable || fetchOptions.signal?.aborted || profileSessionGeneration !== generation) throw error;
+    return profileFetch(path, fetchOptions, readProfileJson, PROFILE_REQUEST_TIMEOUT);
+  }
 }
 
 function applyProfileCopy() {
@@ -98,7 +149,7 @@ function applyProfileCopy() {
   document.getElementById("profile-address-label").textContent = profileLanguage === "en" ? "Contact Address" : "联系地址";
   document.getElementById("profile-address-help").textContent = profileLanguage === "en" ? "Additional contact information. Saving your address does not require signing in again." : "附加联系信息，保存地址无需重新登录。";
   document.getElementById("profile-address-submit").textContent = profileLanguage === "en" ? "Save Address" : "保存地址";
-  document.title = "BenchShop-博特恩检测设备";
+  document.title = profileLanguage === "en" ? "BenchShop · Profile" : "BenchShop-博特恩检测设备";
   document.getElementById("profile-skip-link").textContent = pc.skip;
   document.getElementById("profile-brand-link").setAttribute("aria-label", pc.backHome);
   document.getElementById("profile-back-home").setAttribute("aria-label", pc.backHome);
@@ -108,7 +159,7 @@ function applyProfileCopy() {
   const values = {
     "profile-back-home-label": pc.backHome, "profile-account-group": pc.myAccount, "profile-sign-out": pc.signOut,
     "profile-details-title": pc.myProfile, "profile-details-description": pc.profileDesc, "profile-name-label": pc.name,
-    "profile-gender-label": pc.gender, "profile-birth-label": pc.birth, "profile-signature-label": pc.signature, "profile-details-submit": pc.saveProfile,
+    "profile-gender-label": pc.gender, "profile-birth-label": pc.birth, "profile-details-submit": pc.saveProfile,
     "profile-contact-title": pc.contact, "profile-contact-description": pc.contactDesc, "profile-email-label": pc.email, "profile-country-label": pc.country,
     "profile-phone-label": pc.phone, "profile-contact-password-label": pc.currentPassword, "profile-contact-submit": pc.saveRelogin,
     "profile-reauth-title": pc.reauthTitle, "profile-reauth-description": pc.reauthDescription,
@@ -145,13 +196,23 @@ function applyProfileCopy() {
   updateLanguageLabels();
 }
 
-function showProfilePanel(name) {
+let activeProfilePanel = "";
+
+function showProfilePanel(name, { historyMode = "replace", focus = false } = {}) {
   if (!document.getElementById("profile-load-error").hidden) return;
   const supported = ["profile", "account-contact", "account-security", "my-shares", "my-inquiries", "my-quotes"];
   const panel = supported.includes(name) ? name : "profile";
+  if (location.hash !== `#${panel}`) history[historyMode === "push" ? "pushState" : "replaceState"](null, "", `#${panel}`);
+  if (panel === activeProfilePanel) return;
+  activeProfilePanel = panel;
   document.querySelectorAll("[data-account-content]").forEach((section) => { section.hidden = section.dataset.accountContent !== panel; });
   document.querySelectorAll("[data-account-panel]").forEach((button) => { const active = button.dataset.accountPanel === panel; button.classList.toggle("active", active); if (active) button.setAttribute("aria-current", "page"); else button.removeAttribute("aria-current"); });
-  if (location.hash !== `#${panel}`) history.replaceState(null, "", `#${panel}`);
+  if (focus) {
+    const heading = document.querySelector(`[data-account-content="${panel}"] h1`);
+    heading?.setAttribute("tabindex", "-1");
+    window.scrollTo({ top: 0, behavior: "instant" });
+    heading?.focus({ preventScroll: true });
+  }
 }
 
 function renderProfileUser(savedFormId = "") {
@@ -167,8 +228,9 @@ function renderProfileUser(savedFormId = "") {
   document.getElementById("profile-email").value = profileUser.email || "";
   document.getElementById("profile-country").value = profileUser.phone_country || "CN";
   document.getElementById("profile-phone").value = profileUser.phone || "";
-  updateProfileCallingCode();
   pending.forEach(([form, fields]) => fields.forEach(([key, value]) => { if (form.elements[key]) form.elements[key].value = value; }));
+  window.botenCountryPicker?.sync(document.getElementById("profile-country"));
+  updateProfileCallingCode();
   document.querySelectorAll(".profile-form").forEach((form) => { if (form.id === savedFormId || form.dataset.dirty !== "true") rememberProfileForm(form); });
 }
 
@@ -182,8 +244,10 @@ function setFormStatus(id, message, type = "") {
 }
 
 function focusProfileError(error, fallbackId) {
-  const fields = { display_name: "profile-display-name", gender: "profile-gender", birth_date: "profile-birth-date", signature: "profile-signature", email: "profile-email", phone_country: "profile-country", phone: "profile-phone", current_password: fallbackId, password: "profile-new-password", confirm_password: "profile-confirm-password" };
-  const target = document.getElementById(fields[error.field] || fallbackId); target?.setAttribute("aria-invalid", "true"); target?.focus();
+  const fields = { display_name: "profile-display-name", gender: "profile-gender", birth_date: "profile-birth-date", email: "profile-email", phone_country: "profile-country", phone: "profile-phone", current_password: fallbackId, password: "profile-new-password", confirm_password: "profile-confirm-password" };
+  const field = document.getElementById(fields[error.field] || fallbackId);
+  const target = window.botenCountryPicker?.control(field) ?? field;
+  target?.setAttribute("aria-invalid", "true"); target?.focus();
 }
 
 async function saveProfileDetails(event) {
@@ -202,7 +266,7 @@ function nationalPhone(required = true) {
   const phone = document.getElementById("profile-phone").value.trim().replace(/\s+/g, "");
   if (!phone && !required) return null;
   const country = profileCountries.find(item => item.code === document.getElementById("profile-country").value);
-  if (!/^\d{6,15}$/.test(phone) || phone.length < (country?.minimum_length || 6) || phone.length > (country?.maximum_length || 15)) throw Object.assign(new Error(pc.phoneInvalid), { field: "phone" });
+  if (!/^\d{4,15}$/.test(phone) || phone.length < (country?.minimum_length || 4) || phone.length > (country?.maximum_length || 15)) throw Object.assign(new Error(pc.phoneInvalid), { field: "phone" });
   return phone;
 }
 
@@ -246,8 +310,7 @@ function returnToProfileSignIn(statusId) {
   document.querySelectorAll('.profile-form').forEach(form => { form.dataset.dirty = "false"; });
   document.querySelectorAll('input[type="password"]').forEach(field => { field.value = ""; });
   setFormStatus(statusId, pc.redirecting, "success");
-  sessionStorage.removeItem(PROFILE_TOKEN_KEY);
-  setTimeout(() => location.replace("../?auth=login"), 500);
+  setTimeout(expireProfileSession, 500);
 }
 
 function confirmProfileReauthentication(savedFormId) {
@@ -357,11 +420,18 @@ function profileCatalogIdentity(code, name, fallback = "--") {
   return `${canonical ? `<small class="profile-catalog-code">${escapeProfileHtml(canonical)}</small>` : ""}<span>${escapeProfileHtml(cleanName)}</span>`;
 }
 
-function profileDate(value) {
+function profileTimestamp(value) {
+  const text = String(value || "");
+  return new Date(/^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(\.\d+)?$/.test(text) ? `${text.replace(" ", "T")}Z` : text);
+}
+
+function profileDate(value, showTime = false) {
   if (!value) return "--";
-  const dateValue = new Date(value);
+  const dateValue = profileTimestamp(value);
   if (Number.isNaN(dateValue.getTime())) return String(value);
-  return new Intl.DateTimeFormat(profileLanguage === "en" ? "en" : "zh-CN", { year: "numeric", month: "2-digit", day: "2-digit" }).format(dateValue);
+  const options = { year: "numeric", month: "2-digit", day: "2-digit" };
+  if (showTime) Object.assign(options, { hour: "2-digit", minute: "2-digit" });
+  return new Intl.DateTimeFormat(profileLanguage === "en" ? "en" : "zh-CN", options).format(dateValue);
 }
 
 function profileMoney(value, currency) {
@@ -370,8 +440,28 @@ function profileMoney(value, currency) {
 
 function shareStatusLabel(status) { return pc[status] || status; }
 
+function profileShareExpiring(share) {
+  const remaining = profileTimestamp(share.expires_at).getTime() - Date.now();
+  return share.status === "active" && remaining > 0 && remaining <= 7 * 24 * 60 * 60 * 1000;
+}
+
+function profileShareViews(share) {
+  const recent = share.last_viewed_at ? ` · ${businessText("最近查看", "Last viewed")} ${profileDate(share.last_viewed_at, true)}` : "";
+  return `${Number(share.view_count || 0)} ${pc.views}${recent}`;
+}
+
+function profileShareStatus(share) {
+  const expiring = profileShareExpiring(share)
+    ? `<span class="profile-status-badge is-off">${businessText("即将到期", "Expiring soon")}</span>` : "";
+  return `<span class="profile-status-badge${share.status === "active" ? "" : " is-off"}">${escapeProfileHtml(shareStatusLabel(share.status))}</span>${expiring}`;
+}
+
 function inquiryStatusLabel(status) {
   return {
+    waiting: profileLanguage === "en" ? "Awaiting assignment" : "待接单",
+    working: profileLanguage === "en" ? "In progress" : "跟进中",
+    delivered: profileLanguage === "en" ? "Quote delivered" : "已报价",
+    ended: profileLanguage === "en" ? "Finished" : "已结束",
     new: pc.newInquiry, assigned: pc.assignedInquiry, contacted: pc.contactedInquiry,
     quoted: pc.quotedInquiry, closed: pc.closedInquiry, cancelled: pc.cancelledInquiry
   }[status] || status || "--";
@@ -379,7 +469,7 @@ function inquiryStatusLabel(status) {
 
 function inquirySourceLabel(inquiry) {
   const source = inquiry.source_type;
-  const model = inquiry.items?.find(item => item.item_type === "device_config")?.snapshot?.product?.name;
+  const model = inquiry.product_models?.[0] || inquiry.items?.find(item => item.item_type === "device_config")?.snapshot?.product?.name;
   if (source === "current_device" && model) return `${profileLanguage === "en" ? "Device" : "设备"} ${model}`;
   return source === "current_device" ? pc.currentDevice : source === "cart" ? pc.cart : source || "--";
 }
@@ -405,17 +495,9 @@ async function copyProfileText(value, button, statusId, successMessage) {
 }
 
 async function loadProfileInquiries(page = profileInquiryPage) {
-  const status = document.getElementById("profile-inquiries-status");
-  status.textContent = pc.loadingBusiness;
+  const requestId = beginProfileList("inquiries");
   try {
-    const requestId = ++businessRequests.inquiries;
-    const result = await profileRequest(`/customer/me/inquiries?page=${page}&page_size=${PROFILE_INQUIRY_PAGE_SIZE}${businessFilterQuery("inquiries")}`);
-    await Promise.all(result.items.filter(item => item.source_type === "current_device").map(async item => {
-      try {
-        const detail = await profileRequest(`/customer/me/inquiries/${encodeURIComponent(item.id)}?lang=${profileLanguage}`);
-        item.items = detail.items;
-      } catch (_) { /* Keep the source label when detail is temporarily unavailable. */ }
-    }));
+    const result = await profileRequest(`/customer/me/inquiries?page=${page}&page_size=${PROFILE_PAGE_SIZE}&lang=${profileLanguage}${businessFilterQuery("inquiries")}`);
     if (requestId !== businessRequests.inquiries) return;
     profileInquiryPage = Number(result.page || 1);
     profileInquiryTotal = Number(result.total || 0);
@@ -424,27 +506,20 @@ async function loadProfileInquiries(page = profileInquiryPage) {
       <article class="profile-business-card">
         <div class="profile-business-card-main"><strong translate="no">${escapeProfileHtml(inquiry.inquiry_number)}</strong><span>${escapeProfileHtml(inquirySourceLabel(inquiry))}</span></div>
         <div class="profile-business-card-actions"><button class="btn btn-secondary btn-sm" type="button" data-copy-inquiry="${escapeProfileHtml(inquiry.inquiry_number)}">${pc.copyInquiry}</button><button class="btn btn-secondary btn-sm" type="button" data-open-inquiry="${escapeProfileHtml(inquiry.id)}">${profileLanguage === "en" ? "View" : "查看"}</button>${inquiry.status === "new" ? `<button class="btn btn-secondary btn-sm profile-danger-action" type="button" data-cancel-inquiry="${escapeProfileHtml(inquiry.id)}" data-inquiry-version="${Number(inquiry.version || 0)}" data-inquiry-number="${escapeProfileHtml(inquiry.inquiry_number)}">${pc.cancelInquiry}</button>` : ""}</div>
-        <div class="profile-business-card-meta"><span class="profile-status-badge${inquiry.status === "new" ? " is-new" : inquiry.status === "cancelled" ? " is-off" : ""}">${escapeProfileHtml(inquiryStatusLabel(inquiry.status))}</span><span>${Number(inquiry.item_count || 0)} ${pc.submittedItems}</span><span>${pc.createdAt} ${profileDate(inquiry.created_at)}</span>${inquiry.updated_at && inquiry.updated_at !== inquiry.created_at ? `<span>${pc.updated} ${profileDate(inquiry.updated_at)}</span>` : ""}</div>
-      </article>`).join("") : `<div class="profile-list-empty">${pc.emptyInquiries}</div>`;
-    const pages = Math.max(1, Math.ceil(profileInquiryTotal / PROFILE_INQUIRY_PAGE_SIZE));
+        <div class="profile-business-card-meta"><span class="profile-status-badge${inquiry.status === "new" ? " is-new" : inquiry.status === "cancelled" ? " is-off" : ""}">${escapeProfileHtml(inquiryStatusLabel(inquiry.stage || inquiry.status))}</span><span>${Number(inquiry.item_count || 0)} ${pc.submittedItems}</span><span>${pc.createdAt} ${escapeProfileHtml(profileDate(inquiry.created_at))}</span>${inquiry.updated_at && inquiry.updated_at !== inquiry.created_at ? `<span>${pc.updated} ${escapeProfileHtml(profileDate(inquiry.updated_at, true))}</span>` : ""}</div>
+      </article>`).join("") : profileEmptyList("inquiries", pc.emptyInquiries);
     decorateBusinessRecords("inquiries", result.items);
-    document.getElementById("profile-inquiries-page").textContent = pc.page.replace("{page}", String(profileInquiryPage));
-    document.getElementById("profile-inquiries-prev").disabled = profileInquiryPage <= 1;
-    document.getElementById("profile-inquiries-next").disabled = profileInquiryPage >= pages;
-    status.textContent = "";
-    status.className = "profile-form-status";
+    profilePagination("inquiries", profileInquiryPage, profileInquiryTotal);
+    setFormStatus("profile-inquiries-status", "");
   } catch (error) {
-    status.textContent = error.message || pc.requestFailed;
-    status.className = "profile-form-status is-error";
+    showProfileListError("inquiries", requestId, page, error);
   }
 }
 
 async function loadProfileShares(page = profileSharePage) {
-  const status = document.getElementById("profile-shares-status");
-  status.textContent = pc.loadingBusiness;
+  const requestId = beginProfileList("shares");
   try {
-    const requestId = ++businessRequests.shares;
-    const result = await profileRequest(`/customer/me/shares?page=${page}&page_size=${PROFILE_SHARE_PAGE_SIZE}${businessFilterQuery("shares")}`);
+    const result = await profileRequest(`/customer/me/shares?page=${page}&page_size=${PROFILE_PAGE_SIZE}${businessFilterQuery("shares")}`);
     // Older API deployments do not include the note in the list response. Fill it
     // from the existing detail endpoint during a rolling frontend/backend update.
     await Promise.all((result.items || []).map(async (share) => {
@@ -460,32 +535,27 @@ async function loadProfileShares(page = profileSharePage) {
     const list = document.getElementById("profile-shares-list");
     list.innerHTML = result.items.length ? result.items.map((share) => `
       <article class="profile-business-card">
-        <div class="profile-business-card-main"><strong class="profile-share-heading">${profileLanguage === "en" ? "My Share" : "我的分享"} <span translate="no">${escapeProfileHtml(share.code)}</span></strong></div>
-        <div class="profile-business-card-actions"><button class="btn btn-secondary btn-sm" type="button" data-copy-share="${escapeProfileHtml(share.code)}">${pc.copyCode}</button><button class="btn btn-secondary btn-sm" type="button" data-open-share="${escapeProfileHtml(share.id)}">${profileLanguage === "en" ? "View" : "查看"}</button></div>
+        <div class="profile-share-card-header">
+          <div class="profile-business-card-main"><strong class="profile-share-heading">${profileLanguage === "en" ? "My Share" : "我的分享"} <span translate="no">${escapeProfileHtml(share.code)}</span></strong></div>
+          <div class="profile-business-card-actions"><button class="btn btn-secondary btn-sm" type="button" data-copy-share="${escapeProfileHtml(share.code)}">${pc.copyCode}</button><button class="btn btn-secondary btn-sm" type="button" data-open-share="${escapeProfileHtml(share.id)}">${profileLanguage === "en" ? "View" : "查看"}</button></div>
+        </div>
         ${share.note ? `<div class="profile-business-card-note"><strong>${profileLanguage === "en" ? "Note" : "配置备注"}</strong><span>${escapeProfileHtml(share.note)}</span></div>` : ""}
-        <div class="profile-business-card-meta"><span class="profile-status-badge${share.status === "active" ? "" : " is-off"}">${shareStatusLabel(share.status)}</span><span>${Number(share.item_count || 0)} ${pc.items}</span><span>${Number(share.view_count || 0)} ${pc.views}</span><span>${Number(share.quote_count || 0)} ${pc.quoteCount}</span><span>${pc.createdAt} ${profileDate(share.created_at)}</span><span>${pc.expiresAt} ${profileDate(share.expires_at)}</span></div>
-      </article>`).join("") : `<div class="profile-list-empty">${pc.emptyShares}</div>`;
-    const pages = Math.max(1, Math.ceil(profileShareTotal / PROFILE_SHARE_PAGE_SIZE));
+        <div class="profile-business-card-meta">${profileShareStatus(share)}<span>${Number(share.item_count || 0)} ${pc.items}</span><span>${escapeProfileHtml(profileShareViews(share))}</span><span>${Number(share.quote_count || 0)} ${pc.quoteCount}</span><span>${pc.createdAt} ${escapeProfileHtml(profileDate(share.created_at))}</span><span>${pc.expiresAt} ${escapeProfileHtml(profileDate(share.expires_at))}</span></div>
+      </article>`).join("") : profileEmptyList("shares", pc.emptyShares);
     decorateBusinessRecords("shares", result.items);
-    document.getElementById("profile-shares-page").textContent = pc.page.replace("{page}", String(profileSharePage));
-    document.getElementById("profile-shares-prev").disabled = profileSharePage <= 1;
-    document.getElementById("profile-shares-next").disabled = profileSharePage >= pages;
-    status.textContent = result.quota?.limited ? `${businessText("有效分享", "Active shares")}: ${result.quota.used}/${result.quota.limit}` : "";
-    status.className = "profile-form-status";
-  } catch (error) { status.textContent = error.message || pc.requestFailed; status.className = "profile-form-status is-error"; }
+    profilePagination("shares", profileSharePage, profileShareTotal);
+    setFormStatus("profile-shares-status", result.quota?.limited ? `${businessText("有效分享", "Active shares")}: ${result.quota.used}/${result.quota.limit}` : "");
+  } catch (error) { showProfileListError("shares", requestId, page, error); }
 }
 
 async function loadProfileQuotes(page = profileQuotePage) {
-  const status = document.getElementById("profile-quotes-status");
-  status.textContent = pc.loadingBusiness;
+  const requestId = beginProfileList("quotes");
+  const badgeRequest = ++unreadRequestSequence;
   try {
-    const requestId = ++businessRequests.quotes;
-    const result = await profileRequest(`/customer/me/quotes?page=${page}&page_size=20${businessFilterQuery("quotes")}`);
+    const result = await profileRequest(`/customer/me/quotes?page=${page}&page_size=${PROFILE_PAGE_SIZE}${businessFilterQuery("quotes")}`);
     if (requestId !== businessRequests.quotes) return;
     profileQuotePage = result.page || 1;
-    const unreadBadge = document.getElementById("profile-quote-unread");
-    unreadBadge.textContent = String(result.unread_count || 0);
-    unreadBadge.hidden = !result.unread_count;
+    updateProfileUnread(result.unread_count, badgeRequest);
     const list = document.getElementById("profile-quotes-list");
     list.innerHTML = result.items.length ? result.items.map((quote) => {
       const delivery = quote.delivery || {};
@@ -498,21 +568,71 @@ async function loadProfileQuotes(page = profileQuotePage) {
       return `<article class="profile-business-card${quote.unread ? " is-unread" : ""}">
         <div class="profile-business-card-main"><strong>${escapeProfileHtml(quote.unavailable ? quote.quote_number || businessText("历史报价", "Historical quotation") : quote.title)}</strong><span>${escapeProfileHtml(quote.sender?.display_name || quote.sender?.email || "BOTEN")}</span></div>
         <div class="profile-business-card-actions">${archived ? "" : `<button class="btn btn-secondary btn-sm" type="button" data-open-quote="${escapeProfileHtml(quote.id)}">${pc.details}</button><button class="btn btn-secondary btn-sm" type="button" data-download-quote="${escapeProfileHtml(quote.id)}">${pc.downloadPdf}</button>`}</div>
-        <div class="profile-business-card-meta"><span class="profile-status-badge${quote.unread ? " is-new" : ""}">${state}</span>${archived ? "" : `<span>${amount}</span>`}<span>${pc.sentAt} ${profileDate(delivery.delivered_at)}</span></div>
+        <div class="profile-business-card-meta"><span class="profile-status-badge${quote.unread ? " is-new" : ""}">${state}</span>${archived || quote.unavailable ? "" : `<span>${amount}</span>`}<span>${pc.sentAt} ${escapeProfileHtml(profileDate(delivery.delivered_at, true))}</span></div>
       </article>`;
-    }).join("") : `<div class="profile-list-empty">${pc.emptyQuotes}</div>`;
+    }).join("") : profileEmptyList("quotes", businessText("业务员发出报价后，会在这里显示。", "Quotations appear here after a salesperson sends them."));
     decorateBusinessRecords("quotes", result.items);
-    document.getElementById("profile-quotes-page").textContent = pc.page.replace("{page}", String(profileQuotePage));
-    document.getElementById("profile-quotes-prev").disabled = profileQuotePage <= 1;
-    document.getElementById("profile-quotes-next").disabled = profileQuotePage * 20 >= result.total;
-    status.textContent = ""; status.className = "profile-form-status";
-  } catch (error) { status.textContent = error.message || pc.requestFailed; status.className = "profile-form-status is-error"; }
+    profilePagination("quotes", profileQuotePage, Number(result.total || 0));
+    setFormStatus("profile-quotes-status", "");
+  } catch (error) { showProfileListError("quotes", requestId, page, error); }
 }
 
 const businessRequests = { shares: 0, inquiries: 0, quotes: 0 };
 let profileQuotePage = 1;
 const businessLoaders = { shares: loadProfileShares, inquiries: loadProfileInquiries, quotes: loadProfileQuotes };
 const businessText = (zh, en) => profileLanguage === "en" ? en : zh;
+
+let unreadRequestSequence = 0;
+let unreadRenderedSequence = 0;
+let unreadRefresh = null;
+
+function updateProfileUnread(count, requestId) {
+  if (requestId < unreadRenderedSequence) return;
+  unreadRenderedSequence = requestId;
+  const badge = document.getElementById("profile-quote-unread");
+  badge.textContent = String(count || 0);
+  badge.hidden = !count;
+}
+
+function refreshProfileUnread() {
+  if (!profileUser || document.visibilityState !== "visible" || unreadRefresh) return;
+  const refresh = {};
+  unreadRefresh = refresh;
+  const requestId = ++unreadRequestSequence;
+  profileRequest("/customer/me/quote-unread").then(result => updateProfileUnread(result.unread_count, requestId))
+    .catch(() => {}).finally(() => { if (unreadRefresh === refresh) unreadRefresh = null; });
+}
+
+function beginProfileList(kind) {
+  setFormStatus(`profile-${kind}-status`, pc.loadingBusiness);
+  document.getElementById(`profile-${kind}-retry`).hidden = true;
+  return ++businessRequests[kind];
+}
+
+function showProfileListError(kind, requestId, page, error) {
+  if (businessRequests[kind] !== requestId || error.code === "REQUEST_ABORTED") return;
+  setFormStatus(`profile-${kind}-status`, error.message || pc.requestFailed, "error");
+  const retry = document.getElementById(`profile-${kind}-retry`);
+  retry.onclick = () => businessLoaders[kind](page);
+  retry.hidden = false;
+}
+
+function profilePagination(kind, page, total) {
+  const pages = Math.max(1, Math.ceil(total / PROFILE_PAGE_SIZE));
+  document.getElementById(`profile-${kind}-page`).textContent = businessText(`第 ${page}/${pages} 页，共 ${total} 条`, `Page ${page} of ${pages} · ${total} records`);
+  document.getElementById(`profile-${kind}-prev`).disabled = page <= 1;
+  document.getElementById(`profile-${kind}-next`).disabled = page >= pages;
+}
+
+function profileEmptyList(kind, message) {
+  const fields = document.getElementById(`profile-${kind}-filters`).elements;
+  const filtered = fields.query.value.trim() || fields.status.value || fields.hidden.value === "true";
+  const description = filtered ? businessText("没有匹配的记录。", "No matching records.") : message;
+  const action = filtered
+    ? `<button type="button" class="btn btn-secondary btn-sm" data-clear-profile-filter="${kind}">${businessText("清除筛选", "Clear filters")}</button>`
+    : `<a class="btn btn-secondary btn-sm" href="../">${businessText("去设备页", "Browse equipment")}</a>`;
+  return `<div class="profile-list-empty"><p>${escapeProfileHtml(description)}</p>${action}</div>`;
+}
 
 function businessFilterQuery(kind) {
   const form = document.getElementById(`profile-${kind}-filters`);
@@ -524,7 +644,7 @@ function businessFilterQuery(kind) {
 function initBusinessFilters() {
   const statuses = {
     shares: [["active", pc.active], ["closed", pc.closed], ["expired", pc.expired]],
-    inquiries: ["new", "assigned", "contacted", "quoted", "closed", "cancelled"].map((key) => [key, inquiryStatusLabel(key)]),
+    inquiries: ["waiting", "working", "delivered", "ended"].map((key) => [key, inquiryStatusLabel(key)]),
     quotes: [["unread", pc.newQuote], ["viewed", pc.viewed], ["archived", pc.archivedQuote]],
   };
   Object.entries(statuses).forEach(([kind, options]) => {
@@ -533,7 +653,9 @@ function initBusinessFilters() {
     form.innerHTML = `<label><span>${businessText("搜索", "Search")}</span><input name="query" type="search" maxlength="200" autocomplete="off" placeholder="${businessText("标题或编号…", "Title or number…")}" /></label><label><span>${businessText("状态", "Status")}</span><select name="status"><option value="">${businessText("全部", "All")}</option>${options.map(([value, label]) => `<option value="${value}">${escapeProfileHtml(label)}</option>`).join("")}</select></label><label><span>${businessText("记录", "Records")}</span><select name="hidden"><option value="false">${businessText("当前记录", "Current")}</option><option value="true">${businessText("已删除", "Deleted")}</option></select></label><button type="submit" class="btn btn-secondary">${businessText("筛选", "Filter")}</button>`;
     const url = new URL(location.href);
     ["query", "status", "hidden"].forEach((key) => { if (url.searchParams.has(`${kind}_${key}`)) form.elements[key].value = url.searchParams.get(`${kind}_${key}`); });
-    document.getElementById(`profile-${kind}-status`).before(form);
+    const status = document.getElementById(`profile-${kind}-status`);
+    status.before(form);
+    status.insertAdjacentHTML("afterend", `<button id="profile-${kind}-retry" class="btn btn-secondary btn-sm" type="button" hidden>${pc.retry}</button>`);
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       const next = new URL(location.href);
@@ -552,10 +674,12 @@ function initBusinessFilters() {
 function decorateBusinessRecords(kind, records) {
   document.querySelectorAll(`#profile-${kind}-list .profile-business-card`).forEach((card, index) => {
     const record = records[index];
+    const identity = kind === "shares" ? record.code : kind === "inquiries" ? record.inquiry_number : record.quote_number || record.title;
     const actions = card.querySelector(".profile-business-card-actions");
     const action = (operation, label) => `<button type="button" class="btn ${operation === "hide" ? "btn-danger" : "btn-secondary"} btn-sm" data-personal-operation="${operation}" data-record-kind="${kind}" data-record-id="${escapeProfileHtml(record.id)}" data-record-version="${Number(record.customer_version || 1)}">${label}</button>`;
     if (record.hidden) {
       actions.innerHTML = action("restore", businessText("恢复", "Restore"));
+      labelProfileAction(actions.firstElementChild, identity);
       return;
     }
     if (kind === "shares") {
@@ -564,14 +688,20 @@ function decorateBusinessRecords(kind, records) {
       else if (record.can_reopen) actions.insertAdjacentHTML("beforeend", action("reopen", businessText("开启", "Reopen")));
     }
     actions.insertAdjacentHTML("beforeend", action("hide", businessText("删除", "Delete")));
+    actions.querySelectorAll("button").forEach(button => labelProfileAction(button, identity));
     if (actions.children.length > 3) {
       const extra = [...actions.children].slice(2);
       const more = document.createElement("details"); more.className = "profile-record-more";
       const summary = document.createElement("summary"); summary.className = "btn btn-secondary btn-sm"; summary.textContent = businessText("更多", "More"); more.appendChild(summary);
+      labelProfileAction(summary, identity);
       const menu = document.createElement("div"); extra.forEach((button) => menu.appendChild(button)); more.appendChild(menu); actions.appendChild(more);
       more.addEventListener("keydown", (event) => { if (event.key === "Escape") { more.open = false; summary.focus(); event.stopPropagation(); } });
     }
   });
+}
+
+function labelProfileAction(action, identity) {
+  if (identity) action.setAttribute("aria-label", `${action.textContent.trim()} · ${identity}`);
 }
 
 async function handlePersonalOperation(button, confirmed = false) {
@@ -603,8 +733,13 @@ function openProfileBusinessDialog(title, kicker, body, actions = "") {
   const actionBar = document.getElementById("profile-business-dialog-actions");
   actionBar.innerHTML = actions;
   actionBar.hidden = !actions;
+  if (actions) actionBar.insertAdjacentHTML("afterbegin", '<p id="profile-business-dialog-status" class="profile-form-status" role="status"></p>');
   const dialog = document.getElementById("profile-business-dialog");
   if (!dialog.open) dialog.showModal();
+}
+
+function profileDetailField(label, value) {
+  return value ? `<div class="profile-detail-row"><span>${escapeProfileHtml(label)}</span><strong>${escapeProfileHtml(value)}</strong></div>` : "";
 }
 
 function renderProfileDevicePreview(item, index) {
@@ -664,8 +799,9 @@ async function openOwnShare(shareId) {
   }).join("");
   const body = deviceSection + profileKitGroups(result.items) + catalogSections;
   const note = result.note ? `<section class="profile-detail-group profile-share-note"><h3>${profileLanguage === "en" ? "Configuration Note" : "配置备注"}</h3><p>${escapeProfileHtml(result.note)}</p></section>` : "";
+  const summary = `<section class="profile-detail-group profile-business-card-meta">${profileShareStatus(result)}<span>${escapeProfileHtml(profileShareViews(result))}</span>${result.expires_at ? `<span>${pc.expiresAt} ${escapeProfileHtml(profileDate(result.expires_at))}</span>` : ""}</section>`;
   const heading = [result.title, result.code].filter(Boolean).join(" · ");
-  openProfileBusinessDialog(heading, pc.shareDetails, note + (body || `<div class="profile-list-empty">${pc.emptyShares}</div>`));
+  openProfileBusinessDialog(heading, pc.shareDetails, summary + note + (body || `<div class="profile-list-empty">${pc.emptyShares}</div>`));
 }
 
 async function openOwnInquiry(inquiryId) {
@@ -674,8 +810,12 @@ async function openOwnInquiry(inquiryId) {
   const summary = `<section class="profile-detail-group"><div class="profile-detail-list">
     <div class="profile-detail-row"><span>${pc.inquiryNumber}</span><strong translate="no">${escapeProfileHtml(inquiry.inquiry_number)}</strong></div>
     <div class="profile-detail-row"><span>${pc.inquirySource}</span><strong>${escapeProfileHtml(inquirySourceLabel(inquiry))}</strong></div>
-    <div class="profile-detail-row"><span>${profileLanguage === "en" ? "Status" : "状态"}</span><strong>${escapeProfileHtml(inquiryStatusLabel(inquiry.status))}</strong></div>
-    <div class="profile-detail-row"><span>${pc.createdAt}</span><strong>${profileDate(inquiry.created_at)}</strong></div>
+    <div class="profile-detail-row"><span>${profileLanguage === "en" ? "Status" : "状态"}</span><strong>${escapeProfileHtml(inquiryStatusLabel(inquiry.stage || inquiry.status))}</strong></div>
+    ${profileDetailField(pc.createdAt, profileDate(inquiry.created_at))}
+    ${inquiry.stage === "ended" ? profileDetailField(businessText("结束原因", "Outcome"), inquiryStatusLabel(inquiry.status)) : ""}
+    ${profileDetailField(businessText("负责人", "Sales representative"), inquiry.assignee_name)}
+    ${[[pc.assignedInquiry, inquiry.assigned_at], [pc.contactedInquiry, inquiry.contacted_at], [pc.quotedInquiry, inquiry.quoted_at]]
+      .filter(([, value]) => value).map(([label, value]) => profileDetailField(label, profileDate(value, true))).join("")}
   </div></section>`;
   const sourceCodes = (inquiry.source_codes || []).length
     ? `<section class="profile-detail-group"><h3>${profileLanguage === "en" ? "Related share codes" : "关联分享码"}</h3><div class="profile-source-codes">${inquiry.source_codes.map((code) => `<code translate="no">${escapeProfileHtml(code)}</code>`).join("")}</div></section>`
@@ -695,7 +835,7 @@ async function openOwnInquiry(inquiryId) {
   }).join("");
   const note = inquiry.message ? `<section class="profile-detail-group"><h3>${pc.note}</h3><p class="profile-inquiry-note">${escapeProfileHtml(inquiry.message)}</p></section>` : "";
   const actions = inquiry.status === "new"
-    ? `<button class="btn btn-secondary profile-danger-action" type="button" data-cancel-inquiry="${escapeProfileHtml(inquiry.id)}" data-inquiry-version="${Number(inquiry.version || 0)}" data-inquiry-number="${escapeProfileHtml(inquiry.inquiry_number)}">${pc.cancelInquiry}</button>`
+    ? `<button class="btn btn-secondary profile-danger-action" type="button" aria-label="${escapeProfileHtml(`${pc.cancelInquiry} · ${inquiry.inquiry_number}`)}" data-cancel-inquiry="${escapeProfileHtml(inquiry.id)}" data-inquiry-version="${Number(inquiry.version || 0)}" data-inquiry-number="${escapeProfileHtml(inquiry.inquiry_number)}">${pc.cancelInquiry}</button>`
     : "";
   openProfileBusinessDialog(inquiry.inquiry_number, pc.inquiryDetails, summary + sourceCodes + contents + note, actions);
 }
@@ -733,37 +873,81 @@ async function openOwnQuote(quoteId) {
   }).join("");
   const pending = (quote.items || []).some(item => item.price_pending && !Number(item.price));
   const total = pending ? (profileLanguage === 'en' ? 'Pending' : '待报价') : profileMoney(quote.total_price, quote.currency);
-  const body = `<section class="profile-detail-group"><h3>${escapeProfileHtml(quote.sender?.display_name || "BOTEN")}</h3><div class="profile-detail-list">${rows}</div><div class="profile-quote-total"><span>${pc.total}</span><strong>${total}</strong></div></section>`;
-  openProfileBusinessDialog(quote.title, pc.quotationDetails, body, `<button class="btn btn-primary" type="button" data-download-quote="${escapeProfileHtml(quote.id)}">${pc.downloadPdf}</button>`);
-  await markProfileQuoteRead(quoteId, quote.read_version);
-  await loadProfileQuotes();
-}
-
-async function downloadOwnQuote(quoteId) {
-  const response = await fetch(`${window.BOTEN_API_BASE || ""}/api/v1/customer/me/quotes/${encodeURIComponent(quoteId)}/pdf?lang=${profileLanguage === "en" ? "en" : "zh"}&defer_read=true`, { headers: { Authorization: `Bearer ${sessionStorage.getItem(PROFILE_TOKEN_KEY)}`, "X-UI-Language": profileLanguage === "en" ? "en" : "zh-CN" } });
-  if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.detail || pc.requestFailed); }
-  const url = URL.createObjectURL(await response.blob());
-  const link = document.createElement("a"); link.href = url; link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || "BOTEN.pdf"; document.body.appendChild(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
-  await markProfileQuoteRead(quoteId, response.headers.get("X-Quote-Read-Version"));
-  await loadProfileQuotes();
+  const details = `<section class="profile-detail-group"><div class="profile-detail-list">
+    ${profileDetailField(businessText("报价编号", "Quotation number"), quote.quote_number)}
+    ${profileDetailField(businessText("业务员", "Sales representative"), quote.sender?.display_name)}
+    ${profileDetailField(pc.email, quote.sender?.email)}${profileDetailField(pc.phone, quote.sender?.phone)}
+    ${profileDetailField(pc.sentAt, quote.delivery?.delivered_at && profileDate(quote.delivery.delivered_at, true))}
+  </div></section>`;
+  const historyOnly = quote.unavailable || quote.prices_hidden || quote.lifecycle_status === "archived";
+  const body = historyOnly ? `<p>${escapeProfileHtml(quote.unavailable ? businessText("历史发送版本不可用", "Published version unavailable") : pc.archivedQuote)}</p>`
+    : `<section class="profile-detail-group"><div class="profile-detail-list">${rows}</div><div class="profile-quote-total"><span>${pc.total}</span><strong>${total}</strong></div></section>`;
+  const identity = quote.quote_number || quote.title;
+  const download = historyOnly ? "" : `<button class="btn btn-primary" type="button" aria-label="${escapeProfileHtml(`${pc.downloadPdf} · ${identity}`)}" data-download-quote="${escapeProfileHtml(quote.id)}">${pc.downloadPdf}</button>`;
+  openProfileBusinessDialog(quote.title || identity, pc.quotationDetails, details + body, download);
+  if (!historyOnly && await markProfileQuoteRead(quoteId, quote.read_version)) await loadProfileQuotes();
 }
 
 async function markProfileQuoteRead(quoteId, version) {
-  if (version) await profileRequest(`/customer/me/quotes/${encodeURIComponent(quoteId)}/read`, {
-    method: "POST", body: JSON.stringify({version})
-  });
+  if (!version) return false;
+  try {
+    const result = await profileRequest(`/customer/me/quotes/${encodeURIComponent(quoteId)}/read`, {
+      method: "POST", body: JSON.stringify({ version })
+    });
+    return result?.marked;
+  } catch (_) { return false; }
 }
 
-async function downloadOwnShare(shareCode) {
-  const response = await fetch(`${window.BOTEN_API_BASE || ""}/api/v1/shares/${encodeURIComponent(shareCode)}/pdf?lang=${profileLanguage}`, { headers: { Authorization: `Bearer ${sessionStorage.getItem(PROFILE_TOKEN_KEY)}`, "X-UI-Language": profileLanguage === "en" ? "en" : "zh-CN" } });
-  if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.detail || pc.requestFailed); }
-  const url = URL.createObjectURL(await response.blob());
-  const link = document.createElement("a"); link.href = url; link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || `ShareBench-BOTEN${shareCode}.pdf`; document.body.appendChild(link); link.click(); link.remove();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+const profileDownloads = new Set();
+
+async function downloadProfilePdf(button) {
+  const { downloadQuote: quoteId, downloadShare: shareCode } = button.dataset;
+  const path = quoteId ? `/customer/me/quotes/${encodeURIComponent(quoteId)}/pdf?lang=${profileLanguage}&defer_read=true`
+    : `/shares/${encodeURIComponent(shareCode)}/pdf?lang=${profileLanguage}`;
+  if (profileDownloads.has(path)) return;
+  profileDownloads.add(path);
+  const oldLabel = button.textContent;
+  button.disabled = true;
+  button.setAttribute("aria-busy", "true");
+  button.textContent = businessText("正在下载…", "Downloading…");
+  const statusId = button.closest("dialog") ? "profile-business-dialog-status" : quoteId ? "profile-quotes-status" : "profile-shares-status";
+  setFormStatus(statusId, "");
+  try {
+    const { blob, headers } = await profileFetch(path, {}, async response => ({
+      blob: await response.blob(), headers: response.headers
+    }), PROFILE_PDF_TIMEOUT);
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1]
+      || (quoteId ? "BOTEN.pdf" : `ShareBench-BOTEN${shareCode}.pdf`);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    if (quoteId && await markProfileQuoteRead(quoteId, headers.get("X-Quote-Read-Version"))) await loadProfileQuotes();
+  } catch (error) {
+    if (error.code === "REQUEST_ABORTED") return;
+    const dialogVisible = button.isConnected && button.closest("dialog")?.open;
+    const visibleStatus = dialogVisible || statusId !== "profile-business-dialog-status" ? statusId : "profile-quotes-status";
+    setFormStatus(visibleStatus, error.message || pc.requestFailed, "error");
+  } finally {
+    profileDownloads.delete(path);
+    button.disabled = false;
+    button.removeAttribute("aria-busy");
+    button.textContent = oldLabel;
+  }
 }
 
 async function handleProfileBusinessAction(event) {
+  const clearFilters = event.target.closest("[data-clear-profile-filter]");
+  if (clearFilters) {
+    const form = document.getElementById(`profile-${clearFilters.dataset.clearProfileFilter}-filters`);
+    form.reset();
+    form.requestSubmit();
+    form.elements.query.focus();
+    return;
+  }
   const personalButton = event.target.closest("[data-personal-operation]");
   if (personalButton) { await handlePersonalOperation(personalButton, personalButton.hasAttribute("data-personal-confirm")); return; }
   const copyButton = event.target.closest("[data-copy-share]");
@@ -790,8 +974,7 @@ async function handleProfileBusinessAction(event) {
     if (shareButton) await openOwnShare(shareButton.dataset.openShare);
     if (inquiryButton) await openOwnInquiry(inquiryButton.dataset.openInquiry);
     if (quoteButton) await openOwnQuote(quoteButton.dataset.openQuote);
-    if (downloadButton) await downloadOwnQuote(downloadButton.dataset.downloadQuote);
-    if (downloadShareButton) await downloadOwnShare(downloadShareButton.dataset.downloadShare);
+    if (downloadButton || downloadShareButton) await downloadProfilePdf(downloadButton || downloadShareButton);
     if (cancelButton) confirmCancelOwnInquiry(cancelButton.dataset.cancelInquiry, cancelButton.dataset.inquiryVersion, cancelButton.dataset.inquiryNumber);
     if (confirmCancelButton) await cancelOwnInquiry(confirmCancelButton);
     if (closeButton) document.getElementById("profile-business-dialog").close();
@@ -802,15 +985,26 @@ async function handleProfileBusinessAction(event) {
 }
 
 async function signOutProfile() {
-  try { await profileRequest("/auth/logout", { method: "POST" }); } catch (_) {}
-  sessionStorage.removeItem(PROFILE_TOKEN_KEY); location.replace("../");
+  try { await profileRequest("/auth/logout", { method: "POST" }); }
+  catch (error) {
+    if (error.code !== "REQUEST_ABORTED" && error.status !== 401) { window.alert(error.message); return; }
+  }
+  expireProfileSession("../");
+}
+
+function expireProfileSession(target = "../?auth=login") {
+  ++profileSessionGeneration;
+  window.botenBrowserSession.clearLegacyTokens();
+  window.botenBrowserSession.watch(null);
+  location.replace(target);
 }
 
 async function initProfilePage() {
   applyProfileCopy();
-  if (!sessionStorage.getItem(PROFILE_TOKEN_KEY)) { location.replace("../?auth=login"); return; }
-  document.querySelectorAll("[data-account-panel]").forEach((button) => button.addEventListener("click", () => showProfilePanel(button.dataset.accountPanel)));
-  window.addEventListener("hashchange", () => showProfilePanel(location.hash.slice(1)));
+  document.querySelectorAll("[data-account-panel]").forEach((button) => button.addEventListener("click", () => showProfilePanel(button.dataset.accountPanel, { historyMode: "push", focus: true })));
+  const syncPanel = () => showProfilePanel(location.hash.slice(1), { focus: true });
+  window.addEventListener("popstate", syncPanel);
+  window.addEventListener("hashchange", syncPanel);
   for (const kind of ["shares", "inquiries", "quotes"]) {
     document.getElementById(`profile-${kind}-status`).textContent = pc.loadingBusiness;
   }
@@ -819,22 +1013,26 @@ async function initProfilePage() {
     [profileUser, profileCountries] = await Promise.all([profileRequest("/auth/profile"), profileRequest(`/auth/countries?lang=${profileLanguage}`)]);
   } catch (error) {
     if (error?.status === 401 || error?.code === "ACCOUNT_SESSION_EXPIRED") {
-      sessionStorage.removeItem(PROFILE_TOKEN_KEY);
-      location.replace("../?auth=login");
+      expireProfileSession();
       return;
     }
     document.querySelectorAll("[data-account-content]").forEach((section) => { section.hidden = true; });
     document.getElementById("profile-load-error").hidden = false;
     document.getElementById("profile-load-error-message").textContent = error?.message || pc.loadErrorMessage;
     document.getElementById("profile-load-retry").addEventListener("click", () => location.reload());
+    window.addEventListener("online", () => location.reload(), { once: true });
     return;
   }
   const countrySelect = document.getElementById("profile-country");
-  countrySelect.innerHTML = `<option value="">${pc.selectCountry}</option>` + profileCountries.items.map((item) => `<option value="${item.code}">${item.name}</option>`).join("");
+  countrySelect.replaceChildren(new Option(pc.selectCountry, ""), ...profileCountries.items.map(
+    ({ name, code, calling_code }) => new Option(`${name} (${calling_code})`, code),
+  ));
   profileCountries = profileCountries.items;
+  window.botenCountryPicker?.mount(countrySelect, profileCountries, profileLanguage);
   document.getElementById("profile-birth-date").max = new Date().toISOString().slice(0, 10);
   renderProfileUser();
   initBusinessFilters();
+  document.addEventListener("visibilitychange", refreshProfileUnread);
   loadProfileShares().catch(() => {});
   loadProfileInquiries().catch(() => {});
   loadProfileQuotes().catch(() => {});
@@ -851,9 +1049,21 @@ async function initProfilePage() {
   document.getElementById("profile-address-form").addEventListener("submit", saveProfileAddress);
   document.getElementById("profile-sign-out").addEventListener("click", signOutProfile);
   document.getElementById("profile-shares-prev").addEventListener("click", () => { if (profileSharePage > 1) loadProfileShares(profileSharePage - 1); });
-  document.getElementById("profile-shares-next").addEventListener("click", () => { if (profileSharePage * PROFILE_SHARE_PAGE_SIZE < profileShareTotal) loadProfileShares(profileSharePage + 1); });
+  document.getElementById("profile-shares-next").addEventListener("click", () => { if (profileSharePage * PROFILE_PAGE_SIZE < profileShareTotal) loadProfileShares(profileSharePage + 1); });
   document.getElementById("profile-inquiries-prev").addEventListener("click", () => { if (profileInquiryPage > 1) loadProfileInquiries(profileInquiryPage - 1); });
-  document.getElementById("profile-inquiries-next").addEventListener("click", () => { if (profileInquiryPage * PROFILE_INQUIRY_PAGE_SIZE < profileInquiryTotal) loadProfileInquiries(profileInquiryPage + 1); });
+  document.getElementById("profile-inquiries-next").addEventListener("click", () => { if (profileInquiryPage * PROFILE_PAGE_SIZE < profileInquiryTotal) loadProfileInquiries(profileInquiryPage + 1); });
+  document.querySelectorAll("[data-profile-password-toggle]").forEach(button => {
+    const field = document.getElementById(button.dataset.profilePasswordToggle);
+    const label = field.labels[0].textContent.trim();
+    const update = () => {
+      const visible = field.type === "text";
+      button.textContent = visible ? businessText("隐藏", "Hide") : businessText("显示", "Show");
+      button.setAttribute("aria-label", businessText(`显示或隐藏${label}`, `Show or hide ${label}`));
+      button.setAttribute("aria-pressed", String(visible));
+    };
+    update();
+    button.addEventListener("click", () => { field.type = field.type === "password" ? "text" : "password"; update(); });
+  });
   document.getElementById("profile-shares-list").addEventListener("click", handleProfileBusinessAction);
   document.getElementById("profile-inquiries-list").addEventListener("click", handleProfileBusinessAction);
   document.getElementById("profile-quotes-list").addEventListener("click", handleProfileBusinessAction);

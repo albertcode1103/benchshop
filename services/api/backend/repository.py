@@ -1,4 +1,5 @@
 from decimal import Decimal
+from contextlib import nullcontext
 from typing import Any, Dict, List, Optional
 
 from .database import get_connection
@@ -37,10 +38,10 @@ def list_products(lang: str = "zh") -> List[Dict[str, Any]]:
     return result
 
 
-def get_public_product_snapshot(product_id: str, lang: str = "zh") -> Optional[Dict[str, Any]]:
+def get_public_product_snapshot(product_id: str, lang: str = "zh", *, _db=None) -> Optional[Dict[str, Any]]:
     """Build the normalized read-only product payload used by the customer configurator."""
     language = "en" if lang.startswith("en") else "zh"
-    with get_connection() as connection:
+    with (nullcontext(_db) if _db is not None else get_connection()) as connection:
         product_row = connection.execute(
             """
             SELECT id, name, name_en, title_name, title_name_en,
@@ -188,6 +189,7 @@ def get_public_product_snapshot(product_id: str, lang: str = "zh") -> Optional[D
             row["category_id"],
             {
                 "id": row["category_id"],
+                "sort_order": row["category_sort"],
                 "name": _localized(row, language, "category_name_zh", "category_name_en"),
                 "description": _localized(
                     row, language, "category_description_zh", "category_description_en"
@@ -201,6 +203,7 @@ def get_public_product_snapshot(product_id: str, lang: str = "zh") -> Optional[D
             {
                 "id": row["id"],
                 "code": row.get("code") or "",
+                "sort_order": row["option_sort"],
                 "name": _localized(row, language, "name_zh", "name_en"),
                 "description": _localized(row, language, "description_zh", "description_en"),
                 "note": _localized(row, language, "note_zh", "note_en"),

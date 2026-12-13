@@ -84,8 +84,8 @@ def create_customer_profile(*, created_by: str, display_name: Any, email: Any = 
     return _decode(row)  # type: ignore[return-value]
 
 
-def get_customer_profile(profile_id: str, *, viewer_id: Optional[str] = None, is_admin: bool = False) -> Optional[Dict[str, Any]]:
-    with get_connection() as db:
+def get_customer_profile(profile_id: str, *, viewer_id: Optional[str] = None, is_admin: bool = False, _db=None) -> Optional[Dict[str, Any]]:
+    with (nullcontext(_db) if _db is not None else get_connection()) as db:
         row = db.execute("SELECT * FROM customer_profiles WHERE id = ?{}".format("" if is_admin or viewer_id is None else " AND owner_id = ?"), (profile_id,) if is_admin or viewer_id is None else (profile_id, viewer_id)).fetchone()
     return _decode(row)
 

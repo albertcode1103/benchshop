@@ -43,11 +43,18 @@
     const image = event.target;
     if (image.tagName !== 'IMG') return;
     const original = image.getAttribute('data-image-original');
-    if (!original || image.hasAttribute('data-image-fallback')) return;
-    image.setAttribute('data-image-fallback', 'true'); image.removeAttribute('srcset');
-    image.src = original;
-    // Let the component's existing placeholder handler run only if the original also fails.
-    event.stopImmediatePropagation();
+    if (original && !image.hasAttribute('data-image-fallback')) {
+      image.setAttribute('data-image-fallback', 'true');
+      const triedVariant = image.hasAttribute('srcset') || image.getAttribute('src') !== original;
+      image.removeAttribute('srcset');
+      if (triedVariant) {
+        image.src = original;
+        return;
+      }
+    }
+    const placeholder = image.dataset.imagePlaceholder;
+    if (placeholder && image.getAttribute('src') !== placeholder) image.src = placeholder;
+    if (image.hasAttribute('data-mark-image-missing')) image.parentElement?.classList.add('missing');
   }, true);
   window.BenchShopImages = {describe, attributes, set};
 })();

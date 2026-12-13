@@ -3,7 +3,22 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="BOTEN Diesel Test Bench - 设备配置选择器" />
+  <meta name="description" content="Customize your Boten Diesel Test Bench, 开始定制您的共轨试验台" />
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="BenchShop" />
+  <meta property="og:title" content="BenchShop-博特恩检测设备" />
+  <meta property="og:description" content="Customize your Boten Diesel Test Bench, 开始定制您的共轨试验台" />
+  <meta property="og:url" content="https://benchshop.boten-diesel.com/" />
+  <meta property="og:image" content="https://benchshop.boten-diesel.com/assets/benchshop-share-cover-v2.png" />
+  <meta property="og:image:type" content="image/png" />
+  <meta property="og:image:width" content="1733" />
+  <meta property="og:image:height" content="907" />
+  <meta property="og:image:alt" content="BOTEN 标志与绿色共轨试验台" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="BenchShop-博特恩检测设备" />
+  <meta name="twitter:description" content="Customize your Boten Diesel Test Bench, 开始定制您的共轨试验台" />
+  <meta name="twitter:image" content="https://benchshop.boten-diesel.com/assets/benchshop-share-cover-v2.png" />
+  <meta name="twitter:image:alt" content="BOTEN 标志与绿色共轨试验台" />
   <meta name="theme-color" content="#ffffff" />
   <title>BenchShop-博特恩检测设备</title>
   <script src="js/theme.js?v=20261110-header-theme1"></script>
@@ -13,29 +28,33 @@
   <link rel="apple-touch-icon" href="tb/site/LOGO.png?v=20260831" />
   <link rel="stylesheet" href="css/main.css?v=20261110-ui-audit1" />
   <link rel="stylesheet" href="css/layout.css?v=20261110-sticky-eye1" />
-  <link rel="stylesheet" href="css/components.css?v=20261118-country-retry" />
+  <link rel="stylesheet" href="css/components.css?v=20261123-detail-flush-photo" />
   <link rel="stylesheet" href="css/print.css?v=20260831-1" />
   <link rel="stylesheet" href="css/theme.css?v=20261110-sticky-eye1" />
   <link rel="stylesheet" href="css/home.css?v=20260917-company-top" />
   <script src="js/runtime-config.js?v=20260911-8"></script>
   <script src="js/image-manifest.js" defer></script>
-  <script src="js/image-resources.js?v=20261010-images1" defer></script>
+  <script src="js/image-resources.js?v=20261121-image-fallback" defer></script>
   <script src="js/catalog-order.js?v=20261111-order1" defer></script>
   <script src="js/data.js?v=20260909-1" defer></script>
   <script src="js/catalog-api.js?v=20260920-model-note1" defer></script>
   <script src="js/state.js?v=20261110-flow1" defer></script>
   <script src="js/price.js?v=20260912-visible1" defer></script>
-  <script src="js/renderer.js?v=20261110-summary-float1" defer></script>
+  <script src="js/renderer.js?v=20261121-image-fallback" defer></script>
   <script src="js/navigation-drawer.js?v=20261110-navfix1" defer></script>
-  <script src="js/auth.js?v=20261118-country-retry" defer></script>
+  <link rel="stylesheet" href="css/phone-country-picker.css?v=20261121" />
+  <script src="js/phone-country-picker.js?v=20261121" defer></script>
+  <script src="js/browser-session.js?v=20261208" defer></script>
+  <script src="js/auth.js?v=20261208-session" defer></script>
   <script src="js/wechat-auth.js?v=20261115-wechat" defer></script>
-  <script src="js/account-quotes.js?v=20261118-inquiry-workbench" defer></script>
+  <script src="js/pdf-download.js?v=20261208-session" defer></script>
+  <script src="js/account-quotes.js?v=20261208-session" defer></script>
   <script src="js/share-viewer.js?v=20261109-kits1" defer></script>
-  <script src="js/cart.js?v=20261118-country-retry" defer></script>
-  <script src="js/standalone-kits.js?v=20261118-button-feedback" defer></script>
-  <script src="js/catalog-marketplace.js?v=20261111-order1" defer></script>
+  <script src="js/cart.js?v=20261208-session" defer></script>
+  <script src="js/standalone-kits.js?v=20261121-image-fallback" defer></script>
+  <script src="js/catalog-marketplace.js?v=20261123-item-detail" defer></script>
   <script src="js/pdf.js?v=20260903-1" defer></script>
-  <script src="js/home.js?v=20261010-images1" defer></script>
+  <script src="js/home.js?v=20261122-home-images" defer></script>
   <script src="js/main.js?v=20261109-kits1" defer></script>
   <script src="js/language.js?v=20261118-inquiry-ui" defer></script>
 </head>
@@ -368,6 +387,16 @@ stroke-width="2" aria-hidden="true">
       </div>
     </aside>
   </main>
+  <dialog id="catalog-item-detail" class="share-dialog" aria-labelledby="catalog-detail-name">
+    <header><div><span class="catalog-product-code" id="catalog-detail-code"></span><h2 id="catalog-detail-name"></h2></div>
+      <form method="dialog"><button class="btn btn-secondary" type="submit" autofocus>×</button></form>
+    </header>
+    <div class="catalog-detail-content">
+      <img class="catalog-detail-photo" alt="" data-image-placeholder="assets/images/placeholder-option.svg" />
+      <div class="catalog-detail-views"></div>
+      <p class="catalog-detail-description"></p>
+    </div>
+  </dialog>
 
   <footer class="site-footer no-print">
     <div class="container">
@@ -422,7 +451,7 @@ aria-controls="catalog-summary-panel" aria-label="查看购物车中的工具" h
             <button class="auth-method-tab active" id="auth-tab-phone" role="tab" aria-selected="true" aria-controls="auth-phone-field" tabindex="0" type="button" data-auth-identifier="phone">手机号</button>
           </div>
           <label class="auth-field" id="auth-email-field" role="tabpanel" aria-labelledby="auth-tab-email" hidden><span data-auth-text="email">邮箱</span><input id="auth-email" name="email" type="email" autocomplete="email" spellcheck="false" placeholder="name@example.com" /></label>
-          <div class="auth-field phone-contact-field" id="auth-phone-field" role="tabpanel" aria-labelledby="auth-tab-phone"><div class="country-select-row"><span data-auth-text="country">国家</span><select id="auth-country" name="phone_country" class="device-select country-select" aria-label="国家" required></select></div><label class="phone-number-row"><span data-auth-text="phone">手机号</span><span class="phone-input-group"><span id="auth-calling-code" class="calling-code" aria-live="polite">+86</span><input id="auth-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" spellcheck="false" pattern="[0-9]{6,15}" aria-label="实际手机号" placeholder="1590000000" required /></span></label></div>
+          <div class="auth-field phone-contact-field" id="auth-phone-field" role="tabpanel" aria-labelledby="auth-tab-phone"><div class="country-select-row"><span data-auth-text="country">国家／地区</span><select id="auth-country" name="phone_country" class="device-select country-select" aria-label="国家／地区" required></select></div><label class="phone-number-row"><span data-auth-text="phone">手机号</span><span class="phone-input-group"><span id="auth-calling-code" class="calling-code" aria-live="polite">+86</span><input id="auth-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" spellcheck="false" pattern="[0-9]{4,15}" aria-label="实际手机号" placeholder="1590000000" required /></span></label></div>
           <label class="auth-field"><span id="auth-password-label">密码</span><input id="auth-password" name="password" type="password" minlength="8" required autocomplete="current-password" placeholder="至少8个字符" /></label>
           <div id="auth-error" class="auth-error" role="alert" hidden></div>
           </div>
@@ -498,15 +527,19 @@ aria-controls="catalog-summary-panel" aria-label="查看购物车中的工具" h
     <div id="cart-panel" class="cart-panel no-print" role="dialog" aria-modal="true" aria-labelledby="cart-title" aria-hidden="true">
     <div class="cart-panel-inner">
       <header class="cart-panel-header">
-        <h2 id="cart-title">我的购物车</h2>
+        <h2 id="cart-title" tabindex="-1">我的购物车</h2>
         <div class="cart-header-actions">
           <button id="cart-clear" class="btn btn-secondary btn-sm" type="button" disabled><span class="cart-action-label">清空</span></button>
           <button id="cart-close" class="btn btn-secondary btn-sm cart-header-action" type="button" aria-label="关闭购物车"><span class="cart-action-icon" aria-hidden="true">×</span></button>
         </div>
       </header>
       <div id="cart-items" class="cart-items"></div>
-      <div id="cart-empty" class="cart-empty" hidden>购物车为空</div>
+      <div id="cart-empty" class="cart-empty" role="status" hidden>购物车为空</div>
       <footer class="cart-panel-footer">
+        <div class="cart-operation-status error cart-refresh-feedback" hidden>
+          <span id="cart-refresh-message" role="status"></span>
+          <button id="cart-retry" class="btn btn-secondary" type="button">重试</button>
+        </div>
         <div class="cart-footer-actions">
           <button id="cart-share-export" class="btn btn-secondary btn-sm btn-block cart-header-action" type="button" aria-haspopup="dialog" disabled><span class="cart-action-icon" aria-hidden="true"><svg viewBox="0 0 24 24" focusable="false"><circle cx="18" cy="5" r="2.25"/><circle cx="6" cy="12" r="2.25"/><circle cx="18" cy="19" r="2.25"/><path d="m7.95 10.95 7.95-4.7M7.95 13.05l7.95 4.7"/></svg></span><span class="cart-action-label">分享或导出</span></button>
         </div>

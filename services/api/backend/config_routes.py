@@ -1,4 +1,4 @@
-from typing import Annotated, Any, Dict, List, Optional
+from typing import Annotated, Any, Dict, List, Literal, Optional
 import hashlib
 import json
 from fastapi.responses import Response
@@ -29,7 +29,7 @@ from .quote_repository import (
     mark_customer_quote_read, customer_quote_is_unread, customer_quote_unread_count, customer_quote_display,
     archive_quote, restore_quote, quote_history, get_quote_revision, staff_quote_revision_for,
     find_active_quote_for_source, quote_source_summaries,
-    quote_save_receipt, canonical_quote_phone,
+    quote_save_receipt, canonical_quote_phone, quote_delivery_review, quote_delivery_receipt,
 )
 from .pdf_service import commerce_bundle_pdf, configuration_bundle_pdf, configuration_pdf, quote_pdf as render_quote_pdf, temporary_configuration_code
 from .audit_repository import write_audit
@@ -57,6 +57,7 @@ from .commerce_repository import (
     share_lookup_status,
 )
 from .customer_payload import without_prices
+from .document_availability import add_cart_availability
 from .user_repository import list_users, get_user_by_id
 from .customer_profile_repository import (
     create_customer_profile, customer_profile_history, get_customer_profile,
@@ -73,6 +74,7 @@ from .inquiry_repository import (
     list_customer_inquiries,
     list_staff_inquiries,
     mark_inquiry_quoted,
+    share_quote_items,
     update_staff_inquiry,
 )
 
@@ -126,6 +128,8 @@ class QuoteDeviceSpecification(BaseModel):
     key: str = Field(default='', max_length=100)
     label: str = Field(default='', max_length=1000)
     value: str = Field(default='', max_length=10000)
+    value_zh: Optional[str] = Field(default=None, max_length=10000)
+    value_en: Optional[str] = Field(default=None, max_length=10000)
 
 
 _quote_specifications = TypeAdapter(Annotated[List[QuoteDeviceSpecification], Field(max_length=1000)])
@@ -163,6 +167,11 @@ class QuoteRequest(CommerceRequest):
         for item in items:
             if set(item) - QUOTE_ITEM_FIELDS:
                 raise ValueError('报价项目包含不支持的字段')
+            if 'catalog_price_snapshot' in item and item['catalog_price_snapshot'] is not True:
+                raise ValueError('目录价格快照标记无效')
+            for field in ("name_zh", "category_name_zh"):
+                if field in item and (not isinstance(item[field], str) or len(item[field]) > 1000):
+                    raise ValueError("目录名称必须为不超过 1000 字符的文本")
             if 'auto_price_group' in item or 'auto_price_role' in item:
                 group = item.get('auto_price_group')
                 if (item.get('kind') != 'option' or not isinstance(group, str)
@@ -186,6 +195,35 @@ class PricePreviewRequest(BaseModel):
     optional_config_ids: List[str] = Field(default_factory=list)
     currency: str = "CNY"
     lang: str = "zh"
+
+
+CatalogId = Annotated[str, Field(min_length=1, max_length=100, pattern=r"\S")]
+
+
+class QuoteCatalogSelection(CommerceRequest):
+    kind: Literal["product", "option", "standalone_kit", "tool", "accessory"]
+    product_id: Optional[CatalogId] = None
+    option_id: Optional[CatalogId] = None
+    device_key: Optional[CatalogId] = None
+    device_sequence: Optional[int] = Field(default=None, ge=1, le=99999, strict=True)
+    color: Optional[CatalogId] = None
+    selections: Dict[CatalogId, CatalogId | List[CatalogId]] = Field(default_factory=dict)
+    quantity: int = Field(default=1, ge=1, le=99999, strict=True)
+    currency: Literal["CNY", "USD"] = "CNY"
+    language: Literal["zh", "en"] = "zh"
+
+    @model_validator(mode="after")
+    def check_identity(self):
+        if self.kind in ("product", "option", "standalone_kit") and not self.product_id:
+            raise ValueError("请选择适用机型")
+        if self.kind in ("product", "option") and (not self.device_key or not self.device_sequence):
+            raise ValueError("请选择所属设备")
+        if self.kind == "product":
+            if not self.color or self.quantity != 1:
+                raise ValueError("每次配置一台设备并选择外观颜色")
+        elif not self.option_id:
+            raise ValueError("请选择目录项目")
+        return self
 
 
 class SaveCatalogCartItemRequest(BaseModel):
@@ -225,6 +263,7 @@ class ShareImportRequest(BaseModel):
 
 
 class QuoteDeliveryRequest(BaseModel):
+    claim_token: Optional[str] = Field(default=None, max_length=120)
     recipient_user_id: Optional[str] = Field(default=None, max_length=100)
     source_share_id: Optional[str] = Field(default=None, max_length=100)
     version: Optional[int] = Field(default=None, ge=1)
@@ -328,8 +367,10 @@ def catalog_reference_prices(catalog_type: str = "optional", lang: str = "zh", u
 @router.get("/catalog/items")
 def public_catalog_items(catalog_type: str = Query("tools", alias="type"), lang: str = "zh"):
     try:
-        from .catalog_cart_repository import list_public_catalog_categories
-        return without_prices({"items": list_public_catalog_items(catalog_type, lang), "categories": list_public_catalog_categories(catalog_type, lang)})
+        from .catalog_cart_repository import list_public_catalog_categories, public_catalog_home_image
+        return without_prices({"items": list_public_catalog_items(catalog_type, lang),
+                               "categories": list_public_catalog_categories(catalog_type, lang),
+                               "home_image_path": public_catalog_home_image(catalog_type)})
     except CatalogValidationError as error:
         raise AccountError(error.code, field=error.field or None, status_code=422, params=error.params)
 
@@ -352,13 +393,14 @@ def _cart_refs(payload: CartBatchRequest) -> List[Dict[str, Any]]:
 
 @router.get("/cart/catalog-items")
 def catalog_cart_items(lang: str = "zh", user=Depends(registered_user)):
-    return without_prices({"items": list_saved_catalog_items(user["id"], "en" if lang == "en" else "zh")})
+    items = list_saved_catalog_items(user["id"], "en" if lang == "en" else "zh")
+    return without_prices({"items": add_cart_availability(items, lambda item: "tool" if item["catalog_type"] == "tools" else "accessory")})
 
 
 @router.get('/cart/kit-items')
 def kit_cart_items(user=Depends(registered_user)):
     from .standalone_kit_repository import list_kit_cart
-    return without_prices({'items': list_kit_cart(user['id'])})
+    return without_prices({"items": add_cart_availability(list_kit_cart(user["id"]), lambda _: "standalone_kit")})
 
 
 @router.post('/cart/kit-items', status_code=status.HTTP_201_CREATED)
@@ -555,8 +597,9 @@ def create_cart_inquiry_request(payload: CartInquiryRequest, request: Request, u
 
 
 @router.get("/customer/me/inquiries")
-def customer_own_inquiries(page: int = 1, page_size: int = 20, query: str = Query(default="", max_length=200), status: str = "", hidden: bool = False, user=Depends(registered_user)):
-    return without_prices(list_customer_inquiries(user["id"], page, page_size, query.strip(), status, hidden))
+def customer_own_inquiries(page: int = 1, page_size: int = 20, query: str = Query(default="", max_length=200), status: str = "", hidden: bool = False, user=Depends(registered_user), lang: str = "zh"):
+    return without_prices(list_customer_inquiries(user["id"], page, page_size, query.strip(), status, hidden,
+                                                 language="en" if lang == "en" else "zh"))
 
 
 @router.get("/customer/me/inquiries/{inquiry_id}")
@@ -619,7 +662,8 @@ def staff_inquiry(inquiry_id: str, lang: str = "zh", user=Depends(staff_user)):
     result = get_staff_inquiry(inquiry_id, user["id"], user["role"], lang)
     if result is None:
         raise AccountError("INQUIRY_NOT_FOUND", status_code=404)
-    summary = quote_source_summaries("inquiry", [inquiry_id], user["id"]).get(inquiry_id, {})
+    summary = quote_source_summaries("inquiry", [inquiry_id], user["id"],
+                                     include_archived_links=result["stage"] == "ended").get(inquiry_id, {})
     if user["role"] != "admin":
         summary["quote_links"] = [link for link in summary.get("quote_links") or [] if link.get("own")]
     result.update(summary)
@@ -648,8 +692,8 @@ def staff_inquiry_pdf(inquiry_id: str, lang: str = "zh", layout: str = Query(def
         "phone": result.get("customer_phone_snapshot") or result.get("customer_phone_current") or "",
     }
     status_labels = {
-        "zh": {"new": "新询价", "assigned": "已分配", "contacted": "已联系", "quoted": "已转报价", "closed": "已完成", "cancelled": "客户已取消"},
-        "en": {"new": "New", "assigned": "Assigned", "contacted": "Contacted", "quoted": "Quoted", "closed": "Closed", "cancelled": "Cancelled"},
+        "zh": {"waiting": "待接单", "working": "跟进中", "delivered": "已报价", "ended": "已结束"},
+        "en": {"waiting": "Awaiting assignment", "working": "In progress", "delivered": "Quote delivered", "ended": "Finished"},
     }
     content = commerce_bundle_pdf(
         entries,
@@ -659,7 +703,7 @@ def staff_inquiry_pdf(inquiry_id: str, lang: str = "zh", layout: str = Query(def
         document_kind="inquiry",
         document_code=pdf_identity("inquiry", result.get("inquiry_number")),
         note=result.get("message") or "",
-        status=status_labels[language].get(result.get("status"), result.get("status") or ""),
+        status=status_labels[language][result["stage"]],
         created_at=result.get("created_at") or "",
         layout=layout,
     )
@@ -707,7 +751,7 @@ def _convert_inquiry_to_quote(inquiry_id, payload, response, user, db):
             raise InquiryError('INQUIRY_TERMINAL')
         if int(inquiry['version']) != payload.version:
             raise InquiryError('INQUIRY_STATUS_CONFLICT')
-        items = inquiry_quote_items(inquiry, payload.currency)
+        items = inquiry_quote_items(inquiry, payload.currency, language)
         title = payload.title.strip() or ("Inquiry {}".format(inquiry["inquiry_number"]) if language == "en" else "询价 {}".format(inquiry["inquiry_number"]))
         source_account = get_user_by_id(inquiry.get("created_by")) if inquiry.get("created_by") else None
         source_recipient_id = source_account["id"] if source_account and source_account.get("role") == "customer" and not source_account.get("deleted_at") else None
@@ -886,7 +930,7 @@ def import_customer_share(code: str, payload: ShareImportRequest, request: Reque
 
 @router.get("/configs")
 def configs(lang: str = "zh", user=Depends(registered_user)):
-    return without_prices({"items": list_saved_configs(user["id"], "en" if lang == "en" else "zh")})
+    return without_prices({"items": list_saved_configs(user["id"], "en" if lang == "en" else "zh", include_availability=True)})
 
 
 @router.post("/configs", status_code=status.HTTP_201_CREATED)
@@ -1049,11 +1093,15 @@ def staff_shares(
 
 
 @router.get("/staff/shares/{code}/preview")
-def preview_share(code: str, lang: str = "zh", user=Depends(staff_user)):
-    result = get_any_share(code, "en" if lang == "en" else "zh", increment_view=False)
+def preview_share(code: str, lang: str = "zh", user=Depends(staff_user),
+                  quote_currency: Annotated[Optional[str], Query(pattern="^(CNY|USD)$")] = None):
+    language = "en" if lang == "en" else "zh"
+    result = get_any_share(code, language, increment_view=False, for_quote=bool(quote_currency))
     if result is None:
         raise HTTPException(status_code=404, detail="Share code not found or expired")
     result.update(quote_source_summaries("share", [result["id"]], user["id"]).get(result["id"], {}))
+    if quote_currency:
+        result["quote_items"] = share_quote_items(result, quote_currency, language)
     return result
 
 @router.get("/quotes")
@@ -1061,31 +1109,45 @@ def quotes(
     status_filter: str = Query("all", alias="status", pattern="^(all|draft|unexported|exported|sent|archived)$"),
     query: str = Query("", max_length=200),
     include_archived: bool = True,
-    due: bool = False,
     page: Optional[int] = Query(default=None, ge=1),
     page_size: int = Query(default=20, ge=1, le=50),
     created_from: str = Query(default="", pattern=r"^(|\d{4}-\d{2}-\d{2})$"),
     created_to: str = Query(default="", pattern=r"^(|\d{4}-\d{2}-\d{2})$"),
     user=Depends(staff_user),
+    *,
+    source_type: Annotated[Optional[str], Query(pattern="^(share|inquiry)$")] = None,
+    source_document_id: Annotated[Optional[str], Query(min_length=1, max_length=100)] = None,
 ):
-    items = list_quotes(
-            None if user["role"] == "admin" else user["id"],
-            status_filter=status_filter,
-            include_archived=include_archived,
-            query=query,
-            due=due,
-            created_from=created_from,
-            created_to=created_to,
+    if bool(source_type) != bool(source_document_id):
+        raise HTTPException(status_code=422, detail="Source type and document ID must be supplied together")
+    own_source = (source_type, source_document_id) if source_type else None
+    result = list_quotes(
+        user["id"] if own_source or user["role"] != "admin" else None,
+        status_filter=status_filter,
+        include_archived=include_archived,
+        query=query,
+        created_from=created_from,
+        created_to=created_to,
+        page=page,
+        page_size=page_size,
+        own_source=own_source,
     )
-    if page is None:
-        return {"items": items}
-    total = len(items)
-    page = min(page, max(1, (total + page_size - 1) // page_size))
-    return {"items": items[(page - 1) * page_size:page * page_size], "total": total, "page": page, "page_size": page_size}
+    return {"items": result} if page is None else result
 
 @router.get("/staff/reference-prices")
 def reference_prices(user=Depends(staff_user)):
     return list_reference_prices()
+
+
+@router.post("/staff/quote-catalog/lines")
+def preview_quote_catalog_lines(payload: QuoteCatalogSelection, user=Depends(staff_user)):
+    from .quote_catalog import catalog_quote_lines
+    try:
+        return {"items": catalog_quote_lines(payload)}
+    except CatalogValidationError as error:
+        raise AccountError(error.code, field=error.field, status_code=422, params=error.params)
+    except ValueError as error:
+        raise AccountError("CONFIG_SELECTION_INVALID", field="selections", status_code=422) from error
 
 
 @router.get("/staff/customers")
@@ -1223,6 +1285,8 @@ def add_quote(payload: QuoteRequest, response: Response, user=Depends(staff_user
             raise AccountError("QUOTE_RECIPIENT_UNAVAILABLE", field="recipient_user_id", status_code=422)
         elif detail == "Quote recipient/profile mismatch":
             raise AccountError("QUOTE_RECIPIENT_PROFILE_MISMATCH", field="recipient_user_id", status_code=422)
+        elif detail == "Quote recipient locked":
+            raise AccountError("QUOTE_RECIPIENT_LOCKED", field="recipient_user_id", status_code=409)
         else:
             status_code = 422
         raise HTTPException(status_code=status_code, detail=detail)
@@ -1247,7 +1311,7 @@ def send_quote_to_customer(quote_id: str, payload: QuoteDeliveryRequest, user=De
         result = deliver_quote(
             quote_id, user["id"], payload.recipient_user_id, payload.source_share_id,
             expected_version=payload.version, idempotency_key=payload.idempotency_key,
-            allow_any_owner=user["role"] == "admin",
+            allow_any_owner=user["role"] == "admin", claim_token=payload.claim_token,
         )
     except ValueError as error:
         if str(error) == "Quote requires a published revision":
@@ -1258,12 +1322,23 @@ def send_quote_to_customer(quote_id: str, payload: QuoteDeliveryRequest, user=De
             "Quote recipient unavailable": "QUOTE_RECIPIENT_UNAVAILABLE",
             "Quote recipient contact mismatch": "QUOTE_RECIPIENT_CONTACT_MISMATCH",
             "Quote recipient/profile mismatch": "QUOTE_RECIPIENT_PROFILE_MISMATCH",
+            "Quote recipient locked": "QUOTE_RECIPIENT_LOCKED",
+            "Quote prices pending": "QUOTE_PRICES_PENDING",
             "Quote archived": "QUOTE_ARCHIVED",
             "Quote version conflict": "QUOTE_VERSION_CONFLICT",
         }.get(str(error), "ACCOUNT_VALIDATION_FAILED")
-        raise AccountError(code, field="recipient_user_id", status_code=404 if code == "QUOTE_NOT_FOUND" else 409 if code in ("QUOTE_ARCHIVED", "QUOTE_VERSION_CONFLICT") else 422)
-    write_audit(user["id"], "quote_deliver", "quote_deliveries", result["id"], {"quote_id": quote_id, "recipient_user_id": result["recipient_user_id"], "source_share_id": result.get("source_share_id") or ""})
+        field = "items" if code == "QUOTE_PRICES_PENDING" else "recipient_user_id"
+        raise AccountError(code, field=field, status_code=404 if code == "QUOTE_NOT_FOUND" else 409 if code in ("QUOTE_ARCHIVED", "QUOTE_VERSION_CONFLICT", "QUOTE_RECIPIENT_LOCKED") else 422)
     return result
+
+
+@router.get("/staff/quotes/{quote_id}/deliveries/requests/{request_key}")
+def get_quote_delivery_request(quote_id: str, request_key: str, user=Depends(staff_user)):
+    if 8 <= len(request_key) <= 80:
+        receipt = quote_delivery_receipt(quote_id, user["id"], request_key, is_admin=user["role"] == "admin")
+        if receipt:
+            return receipt
+    raise AccountError("QUOTE_DELIVERY_REQUEST_NOT_FOUND", status_code=404)
 
 
 @router.post("/staff/quotes/{quote_id}/withdraw")
@@ -1336,9 +1411,12 @@ def staff_quote_revision(quote_id: str, revision_id: str, user=Depends(staff_use
 
 
 @router.get("/quotes/{quote_id}")
-def quote(quote_id: str, user=Depends(staff_user), display_language: Annotated[Optional[str], Query(pattern="^(zh|en)$")] = None):
+def quote(quote_id: str, user=Depends(staff_user), display_language: Annotated[Optional[str], Query(pattern="^(zh|en)$")] = None,
+          for_delivery: bool = False):
     result = get_quote(quote_id, None if user["role"] == "admin" else user["id"], include_summary=True)
     if result is None: raise HTTPException(status_code=404, detail="Quote not found")
+    if for_delivery:
+        result["delivery_review"] = quote_delivery_review(result, user["id"], user["role"] == "admin")
     if display_language:
         from .quote_export_language import localize_quote_export
         return localize_quote_export(result, display_language)

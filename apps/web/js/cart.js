@@ -2,6 +2,10 @@ let serverCart = [];
 let editingConfig = null;
 let cartLoadFailed = false;
 let saveConfigRequestKey = null;
+let cartRefreshTask = null;
+let cartRefreshDeferred = false;
+let cartOwner = "";
+let cartArchivePending = false;
 const pendingInquiryAttempts = new Map();
 
 const cartText = (key, zh, en) => {
@@ -47,11 +51,13 @@ function descriptionText(value) {
 }
 
 function savedConfigToCartItem(saved) {
-  const snapshot = saved.snapshot;
-  const colorName = snapshot.color.label || snapshot.color.code;
+  const snapshot = saved.snapshot || {};
+  const colorName = snapshot.color?.label || snapshot.color?.code || "";
   const groups = [{ id: "color", type: "single", category: cartText("appearance", "外观颜色", "Appearance"), value: colorName }];
-  snapshot.categories.forEach((category) => {
-    const detailItems = category.options.map((option) => {
+  const categories = Array.isArray(snapshot.categories) ? snapshot.categories : [];
+  categories.forEach((category) => {
+    if (!Array.isArray(category?.options)) return;
+    const detailItems = category.options.filter(Boolean).map((option) => {
       const details = [option.description].map(descriptionText).filter(Boolean);
       return {
         code: window.normalizeCatalogCode?.(option.code) || String(option.code || "").trim(),
@@ -67,8 +73,8 @@ function savedConfigToCartItem(saved) {
   return {
     itemType: "device_config",
     id: saved.id, version: Number(saved.version || 1), savedAt: saved.created_at, updatedAt: saved.updated_at,
-    modelName: snapshot.product.name, titleName: saved.name || snapshot.product.title_name,
-    productTitle: snapshot.product.title_name, colorName, snapshot, groups,
+    modelName: snapshot.product?.name || saved.name, titleName: saved.name || snapshot.product?.title_name,
+    productTitle: snapshot.product?.title_name, colorName, snapshot, groups, availability: saved.availability,
   };
 }
 
@@ -89,7 +95,8 @@ function savedCatalogToCartItem(saved) {
     sortOrder: Number.isFinite(Number(saved.catalog_sort_order)) ? Number(saved.catalog_sort_order) : Number.MAX_SAFE_INTEGER,
     savedAt: saved.created_at,
     updatedAt: saved.updated_at,
-    snapshot: saved.snapshot || {}
+    snapshot: saved.snapshot || {},
+    availability: saved.availability,
   };
 }
 
@@ -101,7 +108,7 @@ function savedKitToCartItem(saved) {
     modelName: snapshot.product_model || '', categoryName: snapshot[`category_name_${suffix}`] || snapshot.category_name || '',
     code: snapshot.code || '', name: snapshot[`name_${suffix}`] || snapshot.name || '', quantity: Number(saved.quantity || 1),
     categorySortOrder: Number(snapshot.category_sort_order ?? Number.MAX_SAFE_INTEGER),
-    sortOrder: Number(snapshot.sort_order ?? Number.MAX_SAFE_INTEGER), snapshot};
+    sortOrder: Number(snapshot.sort_order ?? Number.MAX_SAFE_INTEGER), snapshot, availability: saved.availability};
 }
 
 function compareCartChronology(left, right) {
@@ -137,45 +144,103 @@ function notifyCatalogCartUpdated() {
   window.dispatchEvent(new CustomEvent("boten:cart-updated"));
 }
 
-async function refreshServerCart() {
-  if (!isAuthenticated()) {
-    serverCart = []; renderCartCount(); renderCartPanel(); notifyCatalogCartUpdated(); return;
-  }
-  try {
-    const [configs, catalogItems, kitItems] = await Promise.all([
-      authRequest(`/configs?lang=${cartLanguage()}`),
-      authRequest(`/cart/catalog-items?lang=${cartLanguage()}`),
-      authRequest('/cart/kit-items')
-    ]);
-    serverCart = orderCartItems([
-      ...configs.items.map(savedConfigToCartItem),
-      ...kitItems.items.map(savedKitToCartItem),
-      ...catalogItems.items.map(savedCatalogToCartItem)
-    ]);
-    cartLoadFailed = false;
-  } catch (error) {
-    console.error("Failed to load cart", error);
-    cartLoadFailed = true;
-    if (serverCart.length) {
-      setCartStatus(cartText("loadFailedPartial", "购物车刷新失败，显示的是上次加载的内容。", "Cart refresh failed; showing the last loaded items."), "error");
-    }
-  }
+function currentCartOwner() {
+  return isAuthenticated() ? currentUser.id + ":" + sessionStorage.getItem(USER_TOKEN_KEY) : "";
+}
+
+function renderCart() {
   renderCartCount(); renderCartPanel(); notifyCatalogCartUpdated();
-  return !cartLoadFailed;
+}
+
+function refreshServerCart({ force = true, catalogOnly = false } = {}) {
+  const owner = currentCartOwner();
+  const language = cartLanguage();
+  if (owner !== cartOwner || !owner) {
+    cartOwner = owner;
+    cartRefreshTask = null;
+    cartRefreshDeferred = false;
+    serverCart = [];
+    cartLoadFailed = false;
+    cartPdfAttempt = null;
+    saveConfigRequestKey = null;
+    editingConfig = null;
+    updateEditStatus();
+    setCartStatus();
+    if (!owner) {
+      renderCart();
+      return Promise.resolve(false);
+    }
+    catalogOnly = false;
+    renderCart();
+  }
+  if (!force && cartRefreshTask?.language === language && !cartRefreshTask.catalogOnly) {
+    cartRefreshDeferred = false;
+    return cartRefreshTask.promise;
+  }
+  catalogOnly = catalogOnly && !cartLoadFailed && !cartRefreshTask && !cartRefreshDeferred;
+  if (!catalogOnly) cartRefreshDeferred = false;
+  const task = { language, catalogOnly };
+  const focus = cartFocusAnchor();
+  const retryHadFocus = document.activeElement?.id === "cart-retry";
+  cartRefreshTask = task;
+  const stillCurrent = () => cartRefreshTask === task && currentCartOwner() === owner && cartLanguage() === language;
+  renderCartActions();
+  task.promise = (async () => {
+    try {
+      const configs = catalogOnly ? null : authRequest(`/configs?lang=${language}`);
+      const catalog = authRequest(`/cart/catalog-items?lang=${language}`);
+      const kits = catalogOnly ? null : authRequest("/cart/kit-items");
+      const [deviceItems, catalogItems, kitItems] = await Promise.all([configs, catalog, kits]);
+      if (!stillCurrent()) return false;
+      const devicesAndKits = catalogOnly
+        ? serverCart.filter(item => ["device_config", "standalone_kit"].includes(item.itemType))
+        : [...deviceItems.items.map(savedConfigToCartItem), ...kitItems.items.map(savedKitToCartItem)];
+      serverCart = orderCartItems([...devicesAndKits, ...catalogItems.items.map(savedCatalogToCartItem)]);
+      cartLoadFailed = false;
+      return true;
+    } catch (error) {
+      if (stillCurrent()) {
+        console.error("Failed to load cart", error);
+        cartLoadFailed = true;
+      }
+      return false;
+    } finally {
+      if (cartRefreshTask === task) {
+        cartRefreshTask = null;
+        if (currentCartOwner() === owner && cartLanguage() === language) {
+          renderCart();
+          if (document.activeElement === document.body && (focus || retryHadFocus)) {
+            if (retryHadFocus && cartLoadFailed) document.getElementById("cart-retry")?.focus({ preventScroll: true });
+            else restoreCartFocus(focus);
+          }
+        }
+      }
+    }
+  })();
+  return task.promise;
 }
 
 window.refreshCatalogCartOnly = async function refreshCatalogCartOnly() {
-  if (!isAuthenticated()) return refreshServerCart();
-  const catalogItems = await authRequest(`/cart/catalog-items?lang=${cartLanguage()}`);
-  const deviceItems = serverCart.filter((item) => ['device_config', 'standalone_kit'].includes(item.itemType));
-  serverCart = orderCartItems([
-    ...deviceItems,
-    ...catalogItems.items.map(savedCatalogToCartItem)
-  ]);
-  renderCartCount();
-  renderCartPanel();
-  notifyCatalogCartUpdated();
+  if (!await refreshServerCart({ catalogOnly: true })) throw new Error("Cart refresh failed");
 };
+
+function cartRefreshAllowed() {
+  return !editingConfig && !currentConfigSaving && !cartArchivePending && !cartShareExportPending && !document.querySelector("dialog[open]");
+}
+
+function runScheduledCartRefresh() {
+  if (cartRefreshDeferred && cartRefreshAllowed()) void refreshServerCart({ force: false });
+}
+
+function scheduleCartRefresh() {
+  cartRefreshDeferred = true;
+  if (cartRefreshAllowed()) runScheduledCartRefresh();
+  else renderCartActions();
+}
+
+function cartOperationsBlocked() {
+  return Boolean(cartLoadFailed || cartRefreshTask || cartRefreshDeferred);
+}
 
 function renderCartCount() {
   const badge = document.getElementById("cart-count");
@@ -187,7 +252,8 @@ function renderCartCount() {
 }
 
 function renderCartActions() {
-  const hasItems = serverCart.length > 0 && isAuthenticated();
+  const blocked = cartOperationsBlocked();
+  const hasItems = serverCart.length > 0 && isAuthenticated() && !blocked && !cartArchivePending;
   const headerActions = [
     ["cart-share-export", "cartShareExport", "分享或导出", "Share or Export"],
     ["cart-close", "closeCart", "关闭", "Close"],
@@ -197,18 +263,72 @@ function renderCartActions() {
     const button = document.getElementById(id);
     if (!button) return;
     const label = cartText(key, zh, en);
-    button.setAttribute("aria-label", label);
-    const text = button.querySelector(".cart-action-label");
-    if (text) text.textContent = label;
+    if (button.getAttribute("aria-busy") !== "true") {
+      button.setAttribute("aria-label", label);
+      const text = button.querySelector(".cart-action-label");
+      if (text) text.textContent = label;
+    }
     if (id !== "cart-close") button.disabled = !hasItems || (id === "cart-share-export" && cartShareExportPending) || (id === "cart-clear" && cartClearPending);
   });
   const inquiry = document.getElementById("cart-inquiry");
   if (inquiry) {
-    inquiry.disabled = serverCart.length === 0;
+    inquiry.disabled = !hasItems;
     inquiry.textContent = isAuthenticated()
       ? cartText("cartContactSales", "联系销售获取报价", "Contact Sales for a Quote")
       : cartText("loginToContactSales", "登录后联系销售", "Sign in to Contact Sales");
   }
+  document.querySelectorAll("#cart-items [data-cart-mutation]").forEach(button => {
+    button.disabled = !hasItems;
+  });
+  const retry = document.getElementById("cart-retry");
+  const refreshStatus = document.getElementById("cart-refresh-message");
+  if (retry && refreshStatus) {
+    retry.parentElement.hidden = !cartLoadFailed;
+    retry.disabled = Boolean(cartRefreshTask);
+    retry.textContent = cartText("retry", "重试", "Retry");
+    refreshStatus.textContent = cartLoadFailed
+      ? (serverCart.length
+          ? cartText("loadFailedPartial", "购物车刷新失败，显示的是上次加载的内容。", "Cart refresh failed; showing the last loaded items.")
+          : cartText("loadFailed", "购物车加载失败。", "Unable to load cart."))
+      : "";
+  }
+}
+
+function cartAvailabilityLabel(status) {
+  const label = {
+    inactive: () => cartText("cartItemInactive", "已停用", "Inactive"),
+    missing: () => cartText("cartItemMissing", "商品已移除", "Item removed"),
+    snapshot_only: () => cartText("cartItemSnapshotOnly", "仅有历史配置", "Saved snapshot only"),
+  }[status];
+  return typeof label === "function" ? `<small class="cart-item-availability">${escapeCartHtml(label())}</small>` : "";
+}
+
+function cartFocusAnchor(button = document.activeElement) {
+  const list = document.getElementById("cart-items");
+  const unit = list?.contains(button) ? button.closest("[data-cart-unit]") : null;
+  if (!unit) return null;
+  const units = [...list.querySelectorAll("[data-cart-unit]")];
+  const index = units.indexOf(unit);
+  return {
+    unit: unit.dataset.cartUnit,
+    control: button.dataset.cartControl,
+    neighbors: [...units.slice(index + 1), ...units.slice(0, index).reverse()].map(item => item.dataset.cartUnit),
+  };
+}
+
+function restoreCartFocus(anchor, useTitle = false) {
+  const panel = document.getElementById("cart-panel");
+  if (!panel?.classList.contains("open") || document.querySelector("dialog[open]")) return;
+  if (!useTitle && anchor) {
+    for (const key of [anchor.unit, ...anchor.neighbors]) {
+      const unit = panel.querySelector(`[data-cart-unit="${CSS.escape(key)}"]`);
+      if (!unit) continue;
+      const control = unit.querySelector(`[data-cart-control="${CSS.escape(anchor.control || "")}"]:not([disabled])`)
+        || unit.querySelector("button:not([disabled])");
+      if (control) { control.focus({ preventScroll: true }); return; }
+    }
+  }
+  document.getElementById("cart-title")?.focus({ preventScroll: true });
 }
 
 function renderDeviceCartCard(item, deviceIndex) {
@@ -216,14 +336,14 @@ function renderDeviceCartCard(item, deviceIndex) {
     `<div class="cart-item-core-row"><span>${escapeCartHtml(group.category)}</span><strong>${escapeCartHtml(Array.isArray(group.value) ? group.value.join("、") : group.value)}</strong></div>`).join("");
   const summaryHtml = item.groups.filter((group) => !["color", "motor", "voltage", "channel"].includes(group.id)).map((group) => {
     const optionCount = group.count || (Array.isArray(group.value) ? group.value.length : 1);
-    return `<button type="button" class="cart-item-summary-row cart-category-preview" data-cart-category="${escapeCartHtml(group.id)}" data-id="${escapeCartHtml(item.id)}"><span>${escapeCartHtml(group.category)}</span><strong>${optionCount}</strong></button>`;
+    return `<button type="button" class="cart-item-summary-row cart-category-preview" data-cart-control="category-${escapeCartHtml(group.id)}" data-cart-category="${escapeCartHtml(group.id)}" data-id="${escapeCartHtml(item.id)}"><span>${escapeCartHtml(group.category)}</span><strong>${optionCount}</strong></button>`;
   }).join("");
-  return `<article class="cart-item">
+  return `<article class="cart-item" data-cart-unit="device-${escapeCartHtml(item.id)}">
     <header class="cart-item-toolbar">
       <div class="cart-item-toolbar-label"><span class="cart-item-kind-title">${cartText("deviceSequence", "设备 {number}", "Device {number}").replace("{number}", deviceIndex)}</span></div>
-      <div class="cart-item-actions"><button class="btn btn-secondary btn-sm cart-item-details" type="button" data-id="${escapeCartHtml(item.id)}">${cartText("cartView", "详情", "View")}</button><button class="btn btn-secondary btn-sm cart-item-edit" type="button" data-id="${escapeCartHtml(item.id)}">${cartText("editAction", "修改", "Edit")}</button><button class="btn btn-danger btn-sm cart-item-delete" type="button" data-id="${escapeCartHtml(item.id)}">${cartText("deleteAction", "删除", "Delete")}</button></div>
+      <div class="cart-item-actions"><button class="btn btn-secondary btn-sm cart-item-details" type="button" data-cart-control="view" data-id="${escapeCartHtml(item.id)}">${cartText("cartView", "详情", "View")}</button><button class="btn btn-secondary btn-sm cart-item-edit" type="button" data-cart-control="edit" data-cart-mutation data-id="${escapeCartHtml(item.id)}">${cartText("editAction", "修改", "Edit")}</button><button class="btn btn-danger btn-sm cart-item-delete" type="button" data-cart-control="delete" data-cart-mutation data-id="${escapeCartHtml(item.id)}">${cartText("deleteAction", "删除", "Delete")}</button></div>
     </header>
-    <div class="cart-item-heading"><div class="cart-item-model">${escapeCartHtml(item.modelName)}</div><div class="cart-item-title">${escapeCartHtml(item.productTitle || item.titleName)}</div></div>
+    <div class="cart-item-heading"><div class="cart-item-model">${escapeCartHtml(item.modelName)}</div><div class="cart-item-title">${escapeCartHtml(item.productTitle || item.titleName)}</div>${cartAvailabilityLabel(item.availability)}</div>
     <div class="cart-item-core">${coreHtml}</div>${summaryHtml ? `<div class="cart-item-summary">${summaryHtml}</div>` : ""}
   </article>`;
 }
@@ -268,11 +388,11 @@ function renderCatalogCartGroup(type, items, productId = "") {
   const key = escapeCartHtml(productId);
   const totalQuantity = items.reduce((total, item) => total + Number(item.quantity || 1), 0);
   const rows = renderCartGroupRows(type, items, item => `<div class="cart-catalog-group-row">
-    <span><small>${escapeCartHtml(window.normalizeCatalogCode(item.code) || "--")}</small><strong>${escapeCartHtml(window.catalogDisplayName(item.name, item.code) || "--")}</strong></span><b>× ${item.quantity}</b></div>`);
-  return `<article class="cart-item cart-catalog-group-card" data-catalog-cart-group="${type}" data-kit-model="${key}">
+    <span><small>${escapeCartHtml(window.normalizeCatalogCode(item.code) || "--")}</small><strong>${escapeCartHtml(window.catalogDisplayName(item.name, item.code) || "--")}</strong>${cartAvailabilityLabel(item.availability)}</span><b>× ${item.quantity}</b></div>`);
+  return `<article class="cart-item cart-catalog-group-card" data-cart-unit="${type}-${key}" data-catalog-cart-group="${type}" data-kit-model="${key}">
     <header class="cart-item-toolbar">
       <div class="cart-item-toolbar-label"><span class="cart-item-kind-title">${escapeCartHtml(title)}</span></div>
-      <div class="cart-item-actions"><button class="btn btn-secondary btn-sm" type="button" data-edit-catalog-group="${type}">${cartText("editAction", "修改", "Edit")}</button><button class="btn btn-danger btn-sm" type="button" data-delete-catalog-group="${type}">${cartText("deleteAction", "删除", "Delete")}</button></div>
+      <div class="cart-item-actions"><button class="btn btn-secondary btn-sm" type="button" data-cart-control="edit" data-cart-mutation data-edit-catalog-group="${type}">${cartText("editAction", "修改", "Edit")}</button><button class="btn btn-danger btn-sm" type="button" data-cart-control="delete" data-cart-mutation data-delete-catalog-group="${type}">${cartText("deleteAction", "删除", "Delete")}</button></div>
     </header>
     <div class="cart-catalog-group-list">${rows}</div>
     <footer class="cart-catalog-group-total"><span>${cartText("totalQuantity", "总数", "Total")}</span><strong>${totalQuantity} ${cartText("quantityUnit", "件", "items")}</strong></footer>
@@ -283,6 +403,8 @@ function renderCartPanel() {
   const itemsEl = document.getElementById("cart-items");
   const emptyEl = document.getElementById("cart-empty");
   if (!itemsEl || !emptyEl) return;
+  const scrollTop = itemsEl.scrollTop;
+  const focus = cartFocusAnchor();
   itemsEl.hidden = !isAuthenticated() || serverCart.length === 0;
   if (!isAuthenticated()) {
     itemsEl.innerHTML = ""; emptyEl.hidden = false;
@@ -291,15 +413,10 @@ function renderCartPanel() {
   }
   if (serverCart.length === 0) {
     itemsEl.innerHTML = "";
-    emptyEl.hidden = false;
-    if (cartLoadFailed) {
-      emptyEl.innerHTML = `${escapeCartHtml(cartText("loadFailed", "购物车加载失败", "Unable to load cart"))} <button type="button" id="cart-retry" class="btn btn-secondary btn-sm">${escapeCartHtml(cartText("retry", "重试", "Retry"))}</button>`;
-      const retry = document.getElementById("cart-retry");
-      if (retry) retry.addEventListener("click", () => refreshServerCart());
-    } else {
-      emptyEl.textContent = cartText("noSaved", "暂无已保存配置", "No saved configurations");
-    }
+    emptyEl.hidden = cartLoadFailed;
+    emptyEl.textContent = cartText("noSaved", "暂无已保存配置", "No saved configurations");
     renderCartActions();
+    if (focus) restoreCartFocus(focus, true);
     return;
   }
   emptyEl.hidden = true;
@@ -326,11 +443,14 @@ function renderCartPanel() {
   itemsEl.querySelectorAll("[data-edit-catalog-group]").forEach((button) => button.addEventListener("click", () => showCatalogGroupDialog(button.dataset.editCatalogGroup, button.closest("[data-kit-model]").dataset.kitModel)));
   itemsEl.querySelectorAll("[data-delete-catalog-group]").forEach((button) => button.addEventListener("click", () => removeCatalogCartGroup(button.dataset.deleteCatalogGroup, button, button.closest("[data-kit-model]").dataset.kitModel)));
   renderCartActions();
+  itemsEl.scrollTop = scrollTop;
+  if (focus) restoreCartFocus(focus);
 }
 
 function showCatalogGroupDialog(type, productId) {
   const items = cartGroupItems(type, productId);
-  if (!items.length || document.querySelector(".catalog-group-dialog[open]")) return;
+  if (!items.length || cartOperationsBlocked() || document.querySelector(".catalog-group-dialog[open]")) return;
+  const owner = currentCartOwner();
   const typeLabel = cartGroupTitle(type, items);
   const title = cartText("editCatalogGroup", "修改{type}", "Edit {type}").replace("{type}", typeLabel);
   const dialog = document.createElement("dialog");
@@ -349,6 +469,7 @@ function showCatalogGroupDialog(type, productId) {
   </form>`;
   document.body.appendChild(dialog);
   const returnFocus = document.activeElement;
+  const focusAnchor = cartFocusAnchor(returnFocus);
 
   dialog.querySelectorAll("[data-catalog-quantity-step]").forEach((button) => button.addEventListener("click", () => {
     const input = button.closest(".catalog-dialog-stepper")?.querySelector("input");
@@ -373,7 +494,7 @@ function showCatalogGroupDialog(type, productId) {
       return;
     }
     event.preventDefault();
-    if (saving) return;
+    if (saving || currentCartOwner() !== owner) return;
     const rows = [...dialog.querySelectorAll("[data-catalog-dialog-item]")];
     const refs = new Map(items.map(item => [item.id, item]));
     const changes = rows.map(row => ({
@@ -393,6 +514,7 @@ function showCatalogGroupDialog(type, productId) {
     let applied = 0;
     try {
       for (const {item, quantity} of changes.filter(entry => !entry.remove)) {
+        if (currentCartOwner() !== owner) { dialog.close(); return; }
         const kit = item.itemType === "standalone_kit";
         const payload = {version: item.version, quantity};
         if (!kit) payload.lang = cartLanguage();
@@ -403,16 +525,19 @@ function showCatalogGroupDialog(type, productId) {
       }
       const removed = changes.filter(entry => entry.remove);
       if (removed.length) {
+        if (currentCartOwner() !== owner) { dialog.close(); return; }
         await authRequest("/cart/batch-archive", {
           method: "POST",
           body: JSON.stringify({ items: removed.map(({item}) => ({item_type:item.itemType, id:item.id, version:item.version})), lang:cartLanguage() }),
         });
         applied += removed.length;
       }
+      if (currentCartOwner() !== owner) { dialog.close(); return; }
       const refreshed = await refreshServerCart();
       dialog.close();
       if (!refreshed) setCartStatus(cartText("savedRefreshFailed", "修改已保存，购物车刷新失败。请重新加载后核对。", "Changes saved, but the cart could not be refreshed. Reload to review."), "error");
     } catch (error) {
+      if (currentCartOwner() !== owner) { dialog.close(); return; }
       const refreshed = await refreshServerCart();
       dialog.close();
       const result = cartText("groupCartPartial", "已完成 {done}/{total} 项修改。", "Applied {done} of {total} changes.")
@@ -428,10 +553,8 @@ function showCatalogGroupDialog(type, productId) {
   });
   dialog.addEventListener("close", () => {
     dialog.remove();
-    const target = returnFocus?.isConnected ? returnFocus
-      : document.querySelector(`[data-catalog-cart-group="${CSS.escape(type)}"][data-kit-model="${CSS.escape(productId || "")}"] [data-edit-catalog-group]`)
-        || document.getElementById("cart-close");
-    target?.focus({preventScroll:true});
+    if (returnFocus?.isConnected && !returnFocus.disabled) returnFocus.focus({ preventScroll: true });
+    else restoreCartFocus(focusAnchor);
   }, { once: true });
   dialog.showModal();
 }
@@ -477,29 +600,6 @@ function showCartDetails(id, categoryId = null) {
   dialog.showModal();
 }
 
-async function updateCatalogCartQuantity(id, button) {
-  const item = serverCart.find((candidate) => candidate.id === id && candidate.itemType !== "device_config");
-  const input = document.querySelector(`[data-catalog-cart-quantity="${CSS.escape(id)}"]`);
-  if (!item || !input) return;
-  const quantity = Math.max(1, Math.min(999, Number(input.value || 1)));
-  const original = button.textContent;
-  button.disabled = true;
-  button.textContent = cartText("saving", "保存中…", "Saving…");
-  try {
-    setCartStatus();
-    await authRequest(`/cart/catalog-items/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ version: item.version, quantity, lang: cartLanguage() })
-    });
-    await refreshServerCart();
-  } catch (error) {
-    setCartStatus(`${cartText("saveFailed", "保存失败", "Save failed")}：${error.message}`, "error");
-  } finally {
-    button.disabled = false;
-    button.textContent = original;
-  }
-}
-
 let currentConfigSaving = false;
 
 function currentConfigurationIssue() {
@@ -542,7 +642,16 @@ function chooseDuplicateConfiguration(matches) {
       <label>${cartText("duplicateConfigTarget", "需要覆盖的配置", "Configuration to replace")}
         <select id="duplicate-config-target" style="width:100%;min-height:44px">
           ${matches.length > 1 ? `<option value="">${cartText("chooseConfig", "请选择配置", "Choose a configuration")}</option>` : ""}
-          ${matches.map((item, index) => `<option value="${escapeCartHtml(item.id)}">${escapeCartHtml(`${index + 1}. ${item.name || item.snapshot.product.name} · ${item.snapshot.color?.label || item.snapshot.color?.code || ""} · ${item.id}`)}</option>`).join("")}
+          ${matches.map((item, index) => {
+            const config = savedConfigToCartItem(item);
+            const selections = config.groups.filter(group => group.id !== "color").map(group => {
+              const values = Array.isArray(group.value) ? group.value.join(", ") : group.value;
+              return `${group.category}: ${values}`;
+            });
+            const label = [`${index + 1}. ${config.modelName || config.titleName || ""}`,
+              config.colorName, ...selections].filter(Boolean).join(" · ");
+            return `<option value="${escapeCartHtml(item.id)}">${escapeCartHtml(label)}</option>`;
+          }).join("")}
         </select>
       </label>
       <div class="cart-confirm-actions">
@@ -565,6 +674,7 @@ function chooseDuplicateConfiguration(matches) {
 
 async function saveCurrentConfigToServer() {
   if (currentConfigSaving) return;
+  const owner = currentCartOwner();
   currentConfigSaving = true;
   const button = document.getElementById("save-cart");
   if (button) { button.disabled = true; button.textContent = cartText("saving", "保存中…", "Saving…"); }
@@ -577,9 +687,11 @@ async function saveCurrentConfigToServer() {
     } else {
       // Fetch fresh saved configurations; a failed lookup must not silently create duplicates.
       const saved = await authRequest(`/configs?lang=${cartLanguage()}`);
+      if (currentCartOwner() !== owner) return;
       const matches = saved.items.filter(item => item.snapshot?.product?.id === payload.product_id);
       const choice = matches.length ? await chooseDuplicateConfiguration(matches) : "new";
       if (!choice) { saveConfigRequestKey = null; return; }
+      if (currentCartOwner() !== owner) return;
       if (choice === "new") {
         saveConfigRequestKey ||= `config-${createPdfRequestKey()}`;
         await authRequest("/configs", { method: "POST", body: JSON.stringify({ ...payload, idempotency_key: saveConfigRequestKey }) });
@@ -589,8 +701,12 @@ async function saveCurrentConfigToServer() {
         await authRequest(`/configs/${encodeURIComponent(choice.id)}`, { method: "PUT", body: JSON.stringify({ ...payload, version: choice.version }) });
       }
     }
-    await refreshServerCart(); openCartPanel();
+    if (currentCartOwner() === owner) {
+      await refreshServerCart();
+      if (currentCartOwner() === owner) openCartPanel({ refresh: false });
+    }
   } catch (error) {
+    if (currentCartOwner() !== owner) return;
     if (error.status === 409 || error.code === "CATALOG_CART_VERSION_CONFLICT") {
       saveConfigRequestKey = null;
       setConfigSaveStatus(cartText("saveConflict", "与上次保存冲突，请重新保存", "Save conflicted with a previous attempt; please save again"), "error");
@@ -601,6 +717,7 @@ async function saveCurrentConfigToServer() {
     currentConfigSaving = false;
     updateCurrentConfigurationAvailability();
     updateEditStatus();
+    runScheduledCartRefresh();
   }
 }
 
@@ -654,6 +771,8 @@ function addCurrentConfigToCart() {
 }
 
 async function beginConfigEdit(id) {
+  if (cartOperationsBlocked()) return;
+  const owner = currentCartOwner();
   const item = serverCart.find((candidate) => candidate.id === id);
   if (!item) {
     setCartStatus(cartText("configUnavailable", "该配置无法载入，请刷新后重试", "This configuration could not be loaded. Refresh and try again"), "error");
@@ -670,7 +789,7 @@ async function beginConfigEdit(id) {
         danger: false,
       },
     );
-    if (!confirmed) return;
+    if (!confirmed || currentCartOwner() !== owner) return;
     state.loadSnapshot(item.snapshot, true);
   } else if (!loadResult.loaded) {
     setCartStatus(cartText("configUnavailable", "该配置无法载入，请刷新后重试", "This configuration could not be loaded. Refresh and try again"), "error");
@@ -695,6 +814,7 @@ function cancelConfigEdit(reset = true) {
   editingConfig = null;
   if (reset && state?.reset) state.reset();
   updateEditStatus();
+  runScheduledCartRefresh();
 }
 
 function updateEditStatus() {
@@ -803,8 +923,8 @@ function requestCartShareExport(initialNote = "") {
 let cartShareExportPending = false;
 async function openCartShareExport() {
   const items = allCartItems();
-  if (!items.length || cartShareExportPending) return;
-  const owner = currentUser?.id;
+  if (!items.length || cartShareExportPending || cartOperationsBlocked()) return;
+  const owner = currentCartOwner();
   const button = document.getElementById("cart-share-export");
   cartShareExportPending = true;
   renderCartActions();
@@ -812,7 +932,7 @@ async function openCartShareExport() {
     const previous = cartPdfAttempt?.owner === owner ? cartPdfAttempt : null;
     const selection = await requestCartShareExport(previous?.body.note);
     if (!selection) return;
-    if (currentUser?.id !== owner) {
+    if (currentCartOwner() !== owner) {
       setCartStatus(cartText("cartAccountChanged", "账号已变更，请重新打开购物车。", "Your account changed. Reopen the cart."), "error");
       return;
     }
@@ -827,6 +947,7 @@ async function openCartShareExport() {
     button.removeAttribute("aria-busy");
     renderCartActions();
     if (document.getElementById("cart-panel")?.classList.contains("open")) button.focus({ preventScroll: true });
+    runScheduledCartRefresh();
   }
 }
 
@@ -837,10 +958,12 @@ async function offerShareManagement() {
 }
 
 async function shareCart(items, note) {
+  const owner = currentCartOwner();
   try {
     const share = await authRequest("/cart/share", { method: "POST", body: JSON.stringify({ items, lang: cartLanguage(), note, reuse_existing: true }) });
-    showShareResult(share);
+    if (currentCartOwner() === owner) showShareResult(share);
   } catch (error) {
+    if (currentCartOwner() !== owner) return;
     if (error.code === "SHARE_QUOTA_EXCEEDED") await offerShareManagement();
     else setCartStatus(`${cartText("shareFailed", "分享失败", "Share failed")}: ${error.message}`, "error");
   }
@@ -858,33 +981,44 @@ function createPdfRequestKey() {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 async function exportCartPdf(items, note) {
-  const owner = currentUser?.id;
+  const owner = currentCartOwner();
   const payload = { items, lang: cartLanguage(), note };
   const signature = JSON.stringify(payload);
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 60000);
   try {
     if (cartPdfAttempt?.owner !== owner || cartPdfAttempt?.signature !== signature) {
       cartPdfAttempt = { owner, signature, body: { ...payload, idempotency_key: createPdfRequestKey() } };
     }
     const response = await fetch(`${CATALOG_API_BASE}/api/v1/cart/export/pdf`, {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${sessionStorage.getItem(USER_TOKEN_KEY)}` },
+      headers: { "Content-Type": "application/json", ...window.botenBrowserSession.headers(CATALOG_API_BASE, sessionStorage.getItem(USER_TOKEN_KEY), currentUser?.id) },
       body: JSON.stringify(cartPdfAttempt.body),
+      signal: controller.signal,
     });
     if (!response.ok) { const body = await response.json().catch(() => ({})); throw new Error(body.detail || `PDF (${response.status})`); }
-    const blob = await response.blob(); const url = URL.createObjectURL(blob); const link = document.createElement("a");
+    const blob = await response.blob();
+    if (currentCartOwner() !== owner) return;
+    const url = URL.createObjectURL(blob); const link = document.createElement("a");
     link.href = url; link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || "BOTEN-configurations.pdf"; document.body.appendChild(link); link.click(); link.remove();
     setCartStatus(cartText("pdfExported", "配置单已导出", "Configuration exported"));
     cartPdfAttempt = null;
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   } catch (error) {
-    setCartStatus(`${cartText("cartPdfExportFailed", "PDF 导出失败，请重试", "PDF export failed. Please try again")}: ${error.message}`, "error");
+    if (currentCartOwner() !== owner) return;
+    const message = controller.signal.aborted
+      ? cartText("cartPdfTimeout", "PDF 导出超时，请重试。", "PDF export timed out. Please try again.")
+      : `${cartText("cartPdfExportFailed", "PDF 导出失败，请重试", "PDF export failed. Please try again")}: ${error.message}`;
+    setCartStatus(message, "error");
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
 let cartClearPending = false;
 
 async function clearCurrentCart() {
-  if (cartClearPending || !isAuthenticated() || !serverCart.length) return;
+  if (cartClearPending || cartOperationsBlocked() || !isAuthenticated() || !serverCart.length) return;
   const items = serverCart.map(item => ({ item_type: item.itemType, id: item.id, version: item.version }));
   cartClearPending = true;
   renderCartActions();
@@ -896,22 +1030,36 @@ async function clearCurrentCart() {
 }
 
 async function archiveCartItems(items, button, message, title) {
-  if (!items.length) return;
-  const confirmed = await confirmCartRemoval(message, title);
-  if (!confirmed) return;
+  if (!items.length || cartArchivePending || cartOperationsBlocked()) return;
+  const owner = currentCartOwner();
+  const anchor = cartFocusAnchor(button);
   const original = button.textContent;
-  button.disabled = true; button.textContent = cartText("removing", "删除中…", "Removing…");
+  cartArchivePending = true;
+  let removed = false;
   try {
+    const confirmed = await confirmCartRemoval(message, title);
+    if (!confirmed || currentCartOwner() !== owner) return;
+    renderCartActions();
+    button.textContent = cartText("removing", "删除中…", "Removing…");
     setCartStatus();
     await authRequest("/cart/batch-archive", { method: "POST", body: JSON.stringify({ items, lang: cartLanguage() }) });
+    if (currentCartOwner() !== owner) return;
+    removed = true;
     await refreshServerCart();
   } catch (error) {
+    if (currentCartOwner() !== owner) return;
     if (error.code === "CART_ARCHIVE_VERSION_CONFLICT" || error.code === "CART_ARCHIVE_VERSION_REQUIRED") {
       try { await refreshServerCart(); } catch (_) { /* Keep the original rejection visible. */ }
     }
     setCartStatus(`${cartText("removeFailed", "删除失败", "Remove failed")}: ${error.message}`, "error");
   }
-  finally { button.disabled = false; button.textContent = original; renderCartActions(); }
+  finally {
+    cartArchivePending = false;
+    button.textContent = original;
+    renderCartActions();
+    if (removed && currentCartOwner() === owner) restoreCartFocus(anchor, button.id === "cart-clear");
+    runScheduledCartRefresh();
+  }
 }
 
 function removeDeviceCartItem(id, button) {
@@ -980,18 +1128,20 @@ function initInquiryCountries(form, initialCountry) {
     try {
       const countries = await requestPhoneCountries(cartLanguage());
       for (const { name, code, calling_code } of countries) {
-        const option = new Option(name, code);
+        const option = new Option(`${name} (${calling_code})`, code);
         option.dataset.callingCode = calling_code;
         country.add(option);
       }
       country.value = initialCountry || "";
       updateCode();
       country.disabled = false;
+      window.botenCountryPicker?.mount(country, countries, cartLanguage());
       submit.disabled = false;
       message.textContent = "";
       feedback.hidden = true;
       if (retryHadFocus && document.activeElement === document.body && form.closest("dialog").open) {
-        (country.matches(":disabled") ? submit : country).focus();
+        const target = country.matches(":disabled") ? submit : country;
+        (window.botenCountryPicker?.control(target) ?? target).focus();
       }
     } catch (_) {
       message.textContent = cartText("inquiryCountriesFailed", "国家列表加载失败。", "The country list could not be loaded.");
@@ -1044,7 +1194,7 @@ function openInquiryDialog(sourceType) {
         <fieldset class="inquiry-contact-fields">
           <legend class="sr-only">${cartText("inquiryContactDetails", "联系方式", "Contact details")}</legend>
           <label class="inquiry-contact-full"><span>${cartText("inquiryName", "姓名", "Name")} ${requiredMark}</span><input name="display_name" autocomplete="name" maxlength="100" required></label>
-          <label><span>${cartText("inquiryCountry", "国家", "Country")} ${requiredMark}</span><select id="inquiry-country" name="phone_country" class="device-select" autocomplete="country" aria-describedby="inquiry-country-status" required><option value="">${cartText("inquirySelectCountry", "请选择国家", "Select country")}</option></select></label>
+          <label><span>${cartText("inquiryCountry", "国家／地区", "Country / region")} ${requiredMark}</span><select id="inquiry-country" name="phone_country" class="device-select" autocomplete="country" aria-describedby="inquiry-country-status" required><option value="">${cartText("inquirySelectCountry", "请选择国家／地区", "Select country or region")}</option></select></label>
           <div class="inquiry-contact-field"><label for="inquiry-phone">${cartText("inquiryPhone", "电话", "Phone")} ${requiredMark}</label><span class="inquiry-phone-input"><span id="inquiry-calling-code"></span><input id="inquiry-phone" name="phone" type="tel" autocomplete="tel-national" aria-describedby="inquiry-calling-code" maxlength="40" required></span></div>
           <label class="inquiry-contact-full"><span>${cartText("inquiryEmail", "邮箱", "Email")} ${optionalLabel}</span><input name="email" type="email" autocomplete="email" maxlength="320"></label>
         </fieldset>
@@ -1116,7 +1266,8 @@ function openInquiryDialog(sourceType) {
       status.classList.add("error");
       status.hidden = false;
       const field = error.field && form.elements.namedItem(error.field);
-      (field && !field.matches(":disabled") ? field : status).focus();
+      const target = field && !field.matches(":disabled") ? field : status;
+      (window.botenCountryPicker?.control(target) ?? target).focus();
       submit.disabled = false;
       submit.textContent = original;
     }
@@ -1132,6 +1283,7 @@ function requestCurrentInquiry() {
 }
 
 function requestCartInquiry() {
+  if (cartOperationsBlocked()) return;
   requireLogin(() => openInquiryDialog("cart"));
 }
 
@@ -1172,14 +1324,15 @@ function confirmCartRemoval(
 
 window.confirmCartRemoval = confirmCartRemoval;
 
-function openCartPanel() {
+function openCartPanel({ refresh = true } = {}) {
   const panel = document.getElementById("cart-panel"); const backdrop = document.getElementById("cart-backdrop");
   if (!panel || !backdrop) return;
-  panel._returnFocus = document.activeElement;
+  if (!panel.classList.contains("open")) panel._returnFocus = document.activeElement;
   panel.classList.add("open"); backdrop.classList.add("open"); panel.setAttribute("aria-hidden", "false"); backdrop.setAttribute("aria-hidden", "false");
   [document.querySelector(".site-header"), document.querySelector(".main"), document.querySelector(".site-footer")].filter(Boolean).forEach((region) => { region.inert = true; });
   document.body.style.overflow = "hidden";
   requestAnimationFrame(() => document.getElementById("cart-close")?.focus());
+  if (refresh) scheduleCartRefresh();
 }
 
 function closeCartPanel() {
@@ -1203,8 +1356,10 @@ function trapCartFocus(event) {
 
 function initCart() {
   renderCartCount(); renderCartPanel(); updateEditStatus();
-  subscribeAuth(() => refreshServerCart());
-  if (isAuthenticated()) refreshServerCart();
+  subscribeAuth(() => {
+    if (currentCartOwner() !== cartOwner) void refreshServerCart();
+  });
+  if (isAuthenticated()) void refreshServerCart();
   document.getElementById("save-cart")?.addEventListener("click", addCurrentConfigToCart);
   document.getElementById("cancel-config-edit")?.addEventListener("click", () => cancelConfigEdit(true));
   document.getElementById("share-close")?.addEventListener("click", () => document.getElementById("share-dialog").close());
@@ -1213,9 +1368,14 @@ function initCart() {
   document.getElementById("cart-toggle")?.addEventListener("click", () => isAuthenticated() ? openCartPanel() : requireLogin(openCartPanel));
   document.getElementById("cart-close")?.addEventListener("click", closeCartPanel);
   document.getElementById("cart-clear")?.addEventListener("click", clearCurrentCart);
+  document.getElementById("cart-retry")?.addEventListener("click", scheduleCartRefresh);
   document.getElementById("cart-backdrop")?.addEventListener("click", closeCartPanel);
   document.getElementById("cart-share-export")?.addEventListener("click", () => requireLogin(openCartShareExport));
   document.getElementById("cart-inquiry")?.addEventListener("click", requestCartInquiry);
+  document.addEventListener("visibilitychange", () => {
+    if (!document.hidden && document.getElementById("cart-panel")?.classList.contains("open")) scheduleCartRefresh();
+  });
+  document.addEventListener("close", () => queueMicrotask(runScheduledCartRefresh), true);
   window.addEventListener("beforeunload", (event) => { if (editingConfig) { event.preventDefault(); event.returnValue = ""; } });
   document.addEventListener("keydown", (event) => {
     const panel = document.getElementById("cart-panel");

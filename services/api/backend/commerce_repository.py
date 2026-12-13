@@ -13,6 +13,7 @@ from .config_repository import _new_config_document_code, build_snapshot, get_sa
 from .repository import get_public_product_snapshot
 from .database import get_connection
 from .security import to_iso, utc_now
+from .quote_lines import share_quote_quantity
 
 
 ITEM_TYPES = ("device_config", "standalone_kit", "tool", "accessory")
@@ -670,18 +671,46 @@ def get_commerce_share(code: str, lang: str = "zh", increment_view: bool = True)
     return result
 
 
-def get_any_share(code: str, lang: str = "zh", increment_view: bool = True) -> Optional[Dict[str, Any]]:
+def get_any_share(code: str, lang: str = "zh", increment_view: bool = True, *, for_quote=False) -> Optional[Dict[str, Any]]:
     commerce = get_commerce_share(code, lang, increment_view)
     if commerce is not None:
         return commerce
-    legacy = get_legacy_share(code, lang, increment_view)
+    legacy = get_legacy_share(code, lang, increment_view, for_quote=for_quote)
     if legacy is not None:
         legacy["document_version"] = 1
         for item in legacy.get("items") or []:
             item.setdefault("item_type", "device_config")
             item.setdefault("source_id", item.get("config_id"))
-            item.setdefault("quantity", 1)
+            item.setdefault("quantity", (item.get("snapshot") or {}).get("quantity", 1) if for_quote else 1)
     return legacy
+
+
+def stored_share_is_empty(db, share_id: str) -> bool:
+    """Check the stored source under the quote write lock, including closed shares."""
+    rows = db.execute("""
+        SELECT 2 AS version, i.item_type, i.quantity, i.snapshot_json
+        FROM commerce_shares s LEFT JOIN commerce_share_items i ON i.share_id=s.id WHERE s.id=?
+        UNION ALL
+        SELECT 1, 'device_config', NULL, i.snapshot_json
+        FROM config_shares s LEFT JOIN config_share_items i ON i.share_id=s.id WHERE s.id=?
+    """, (share_id, share_id))
+    found = False
+    for row in rows:
+        found = True
+        try:
+            payload = json.loads(row["snapshot_json"])
+        except (TypeError, ValueError):
+            continue
+        if not isinstance(payload, dict):
+            continue
+        localized = row["version"] == 2 or "zh" in payload or "en" in payload
+        snapshots = (payload.get("zh"), payload.get("en")) if localized else (payload,)
+        for snapshot in snapshots:
+            if isinstance(snapshot, dict):
+                quantity = row["quantity"] if row["version"] == 2 else snapshot.get("quantity", 1)
+                if share_quote_quantity(row["item_type"], snapshot, quantity):
+                    return False
+    return found
 
 
 def list_customer_shares(user_id: str, page: int = 1, page_size: int = 20, query: str = "", status: str = "", hidden: bool = False) -> Dict[str, Any]:

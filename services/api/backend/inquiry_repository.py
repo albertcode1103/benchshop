@@ -15,15 +15,17 @@ from .catalog_refactor_repository import CatalogValidationError
 from .commerce_repository import VISIBLE_ITEM_QUANTITY_SQL, _canonical_cart_order, _load_share_item, _normalize_refs
 from .config_repository import build_snapshot
 from .database import get_connection
-from .dashboard_rules import INQUIRY_BUSINESS_SQL, beijing_day, inquiry_queue_clause, utc_now
+from .dashboard_rules import INQUIRY_BUSINESS_SQL, INQUIRY_STAGE_SQL, INQUIRY_STAGES, beijing_day, inquiry_queue_clause, utc_now
+from .document_availability import DocumentAvailability
 from .phone_countries import get_country
+from .quote_lines import positive_integer, share_quote_quantity
 
 
 INQUIRY_STATES = {"new", "assigned", "contacted", "quoted", "closed", "cancelled"}
 INQUIRY_STAFF_TRANSITIONS = {
-    "new": {"new", "assigned", "contacted", "quoted", "closed"},
-    "assigned": {"assigned", "contacted", "quoted", "closed"},
-    "contacted": {"contacted", "quoted", "closed"},
+    "new": {"new", "assigned", "contacted", "closed"},
+    "assigned": {"assigned", "contacted", "closed"},
+    "contacted": {"contacted", "closed"},
     "quoted": {"quoted", "closed"},
     "closed": {"closed"},
     "cancelled": {"cancelled"},
@@ -59,97 +61,19 @@ def _allocate_inquiry_number(db) -> str:
 
 def _document_availability(item_type: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     snapshot = payload.get("zh") or payload.get("en") or {}
-    if not isinstance(snapshot, dict) or not snapshot:
-        return {"status": "snapshot_only", "details": ["SNAPSHOT_EMPTY"]}
-    with get_connection() as db:
-        if item_type == 'standalone_kit':
-            product_id = str(snapshot.get('product_id') or '')
-            option_id = str(snapshot.get('option_id') or '')
-            row = db.execute('''SELECT p.enabled AS product_enabled, o.enabled AS option_enabled,
-                o.deleted_at, c.enabled AS category_enabled, c.catalog_type, po.enabled AS mapping_enabled
-                FROM products p LEFT JOIN product_options po ON po.product_id=p.id AND po.option_id=?
-                LEFT JOIN options o ON o.id=? LEFT JOIN categories c ON c.id=o.category_id WHERE p.id=?''',
-                (option_id, option_id, product_id)).fetchone()
-            if row is None or row['deleted_at'] or row['catalog_type'] != 'optional':
-                return {'status': 'missing', 'details': [product_id, option_id]}
-            if not all(row[key] for key in ('product_enabled', 'option_enabled', 'category_enabled', 'mapping_enabled')):
-                return {'status': 'inactive', 'details': [product_id, option_id]}
-            return {'status': 'active', 'details': []}
-        if item_type == "device_config":
-            product = snapshot.get("product") or {}
-            product_id = str(product.get("id") or "").strip()
-            if not product_id:
-                return {"status": "snapshot_only", "details": ["PRODUCT_REFERENCE_MISSING"]}
-            product_row = db.execute("SELECT enabled FROM products WHERE id = ?", (product_id,)).fetchone()
-            if product_row is None:
-                return {"status": "missing", "details": [product_id]}
-            if not product_row["enabled"]:
-                return {"status": "inactive", "details": [product_id]}
-            option_ids = [
-                str(option.get("id"))
-                for category in snapshot.get("categories") or []
-                for option in category.get("options") or []
-                if option.get("id")
-            ]
-            if option_ids:
-                placeholders = ",".join("?" for _ in option_ids)
-                option_rows = db.execute(
-                    """
-                    SELECT o.id, o.enabled, o.deleted_at, c.enabled AS category_enabled
-                    FROM options o LEFT JOIN categories c ON c.id = o.category_id
-                    WHERE o.id IN ({})
-                    """.format(placeholders),
-                    option_ids,
-                ).fetchall()
-                base_rows = db.execute(
-                    """
-                    SELECT o.id, o.enabled, NULL AS deleted_at, g.enabled AS category_enabled
-                    FROM product_base_options o
-                    JOIN product_base_option_groups g ON g.id = o.group_id
-                    WHERE g.product_id = ? AND o.id IN ({})
-                    """.format(placeholders),
-                    (product_id, *option_ids),
-                ).fetchall()
-                found = {str(row["id"]): row for row in [*option_rows, *base_rows]}
-                missing = [option_id for option_id in option_ids if option_id not in found or found[option_id]["deleted_at"]]
-                if missing:
-                    return {"status": "missing", "details": missing}
-                inactive = [option_id for option_id in option_ids if not found[option_id]["enabled"] or not found[option_id]["category_enabled"]]
-                if inactive:
-                    return {"status": "inactive", "details": inactive}
-            color_code = str((snapshot.get("color") or {}).get("code") or "").strip()
-            if not color_code:
-                return {"status": "snapshot_only", "details": ["COLOR_REFERENCE_MISSING"]}
-            selections = {}
-            for category in snapshot.get("categories") or []:
-                selected = [option.get("id") for option in category.get("options") or [] if option.get("id")]
-                if selected:
-                    selections[category.get("id")] = selected if category.get("multiple") else selected[0]
-            try:
-                build_snapshot(product_id, color_code, selections, "zh")
-            except (ValueError, TypeError, KeyError):
-                return {"status": "snapshot_only", "details": ["SELECTION_RULES_CHANGED"]}
-            return {"status": "active", "details": []}
-
-        option_id = str(snapshot.get("option_id") or "").strip()
-        if not option_id:
-            return {"status": "snapshot_only", "details": ["CATALOG_REFERENCE_MISSING"]}
-        row = db.execute(
-            """
-            SELECT o.enabled, o.deleted_at, c.enabled AS category_enabled, c.catalog_type
-            FROM options o LEFT JOIN categories c ON c.id = o.category_id
-            WHERE o.id = ?
-            """,
-            (option_id,),
-        ).fetchone()
-        if row is None or row["deleted_at"]:
-            return {"status": "missing", "details": [option_id]}
-        expected_type = "tools" if item_type == "tool" else "accessories"
-        if row["catalog_type"] != expected_type:
-            return {"status": "missing", "details": [option_id]}
-        if not row["enabled"] or not row["category_enabled"]:
-            return {"status": "inactive", "details": [option_id]}
-    return {"status": "active", "details": []}
+    assessment = DocumentAvailability([(item_type, snapshot)]).check(item_type, snapshot)
+    if item_type != "device_config" or assessment["status"] != "active":
+        return assessment
+    try:
+        selections = {}
+        for category in snapshot.get("categories") or []:
+            selected = [option.get("id") for option in category.get("options") or [] if option.get("id")]
+            if selected:
+                selections[category.get("id")] = selected if category.get("multiple") else selected[0]
+        build_snapshot(str(snapshot["product"]["id"]), str(snapshot["color"]["code"]), selections, "zh")
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return {"status": "snapshot_only", "details": ["SELECTION_RULES_CHANGED"]}
+    return assessment
 
 
 def _bounded_provenance(item: Dict[str, Any]) -> Dict[str, Any]:
@@ -218,8 +142,8 @@ def _load_inquiry(inquiry_id: str, language: str = "zh", *, for_quote: bool = Fa
     selected_language = "en" if language == "en" else "zh"
     with (nullcontext(_db) if _db is not None else get_connection()) as db:
         row = db.execute(
-            """
-            SELECT i.*, creator.display_name AS customer_display_name,
+            f"""
+            SELECT i.*, {INQUIRY_STAGE_SQL} AS stage, creator.display_name AS customer_display_name,
                    creator.email AS customer_email_current, creator.phone AS customer_phone_current,
                    creator.address AS customer_address_current,
                    assignee.display_name AS assignee_name
@@ -489,22 +413,60 @@ def create_cart_inquiry(user_id: str, language: str, message: str, idempotency_k
     return _insert_inquiry(user_id, "cart", loaded, language, message, idempotency_key, digest, contact_snapshot)
 
 
-def list_customer_inquiries(user_id: str, page: int = 1, page_size: int = 20, query: str = "", status: str = "", hidden: bool = False) -> Dict[str, Any]:
+def _inquiry_snapshot_fields(raw: str, item_type: str, language: str) -> Tuple[str, Optional[dict]]:
+    try:
+        stored = json.loads(raw)
+    except (TypeError, ValueError):
+        return "", None
+    if not isinstance(stored, dict):
+        return "", None
+    provenance = stored.get("provenance")
+    provenance = provenance if isinstance(provenance, dict) else None
+    for snapshot in (stored.get(language), stored.get("zh"), stored.get("en"), stored):
+        if not isinstance(snapshot, dict):
+            continue
+        model = None
+        if item_type == "device_config" and isinstance(snapshot.get("product"), dict):
+            model = snapshot["product"].get("name")
+        elif item_type == "standalone_kit":
+            model = snapshot.get("product_model")
+        if isinstance(model, str) and model.strip():
+            return model.strip(), provenance
+    return "", provenance
+
+
+def list_customer_inquiries(user_id: str, page: int = 1, page_size: int = 20, query: str = "", status: str = "", hidden: bool = False, *, language: str = "zh") -> Dict[str, Any]:
     safe_page = max(int(page), 1)
     safe_size = min(max(int(page_size), 1), 50)
     with get_connection() as db:
-        where = """created_by=? AND COALESCE((SELECT hidden FROM personal_business_visibility v WHERE v.user_id=? AND v.resource_type='inquiries' AND v.resource_id=i.id),0)=?
-            AND (?='' OR instr(lower(inquiry_number),lower(?))>0) AND (?='' OR status=?)"""
+        status_sql = INQUIRY_STAGE_SQL if status in INQUIRY_STAGES else "i.status"
+        where = f"""created_by=? AND COALESCE((SELECT hidden FROM personal_business_visibility v WHERE v.user_id=? AND v.resource_type='inquiries' AND v.resource_id=i.id),0)=?
+            AND (?='' OR instr(lower(inquiry_number),lower(?))>0) AND (?='' OR ({status_sql})=?)"""
         params = (user_id, user_id, int(hidden), query, query, status, status)
         total = int(db.execute(f"SELECT COUNT(*) FROM customer_inquiries i WHERE {where}", params).fetchone()[0])
         safe_page = min(safe_page, max(1, (total + safe_size - 1) // safe_size))
         rows = db.execute(
-            f"SELECT i.* FROM customer_inquiries i WHERE {where} ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
+            f"SELECT i.*, {INQUIRY_STAGE_SQL} AS stage FROM customer_inquiries i WHERE {where} ORDER BY created_at DESC,id LIMIT ? OFFSET ?",
             (*params, safe_size, (safe_page - 1) * safe_size),
         ).fetchall()
+        models: Dict[str, Dict[str, None]] = {row["id"]: {} for row in rows}
+        if models:
+            placeholders = ",".join("?" for _ in models)
+            model_rows = db.execute(
+                f"""SELECT inquiry_id, item_type, snapshot_json FROM customer_inquiry_items
+                    WHERE inquiry_id IN ({placeholders}) AND {VISIBLE_ITEM_QUANTITY_SQL}
+                      AND item_type IN ('device_config','standalone_kit')
+                    ORDER BY sort_order, created_at, id""",
+                tuple(models),
+            ).fetchall()
+            for row in model_rows:
+                model, _ = _inquiry_snapshot_fields(row["snapshot_json"], row["item_type"], language)
+                if model:
+                    models[row["inquiry_id"]][model] = None
     items = [dict(row, hidden=hidden) for row in rows]
     for item in items:
         item.pop("request_sha256", None)
+        item["product_models"] = list(models[item["id"]])
     return {"items": items, "total": total, "page": safe_page, "page_size": safe_size}
 
 
@@ -564,10 +526,14 @@ def list_staff_inquiries(
     selected_language = "en" if language == "en" else "zh"
     selected_status = str(status or "all")
     business_states = {"new", "assigned", "contacted", "pending", "sent", "archived", "closed", "cancelled"}
-    is_business = selected_status.startswith("business_")
-    if selected_status != "all" and selected_status not in INQUIRY_STATES and not (is_business and selected_status[9:] in business_states):
+    if selected_status in INQUIRY_STAGES:
+        status_sql, status_value = INQUIRY_STAGE_SQL, selected_status
+    elif selected_status.removeprefix("business_") in business_states and selected_status.startswith("business_"):
+        status_sql, status_value = INQUIRY_BUSINESS_SQL, selected_status[9:]
+    elif selected_status == "all" or selected_status in INQUIRY_STATES:
+        status_sql, status_value = "i.status", selected_status
+    else:
         raise InquiryError("INQUIRY_STATUS_CONFLICT")
-    business_sql = INQUIRY_BUSINESS_SQL
     search = str(query or "").strip()
     like = f"%{search}%"
     phone = re.sub(r"[\s().-]+", "", search)
@@ -581,7 +547,7 @@ def list_staff_inquiries(
         JOIN users creator ON creator.id = i.created_by
         LEFT JOIN users assignee ON assignee.id = i.assigned_to
         WHERE 1 = 1 {}
-          AND (? = 'all' OR i.status = ?)
+          AND (? = 'all' OR ({}) = ?)
           AND (? = '%' OR i.inquiry_number LIKE ? OR creator.display_name LIKE ?
                OR creator.email LIKE ? OR creator.phone LIKE ? OR i.customer_name_snapshot LIKE ?
                OR i.customer_email_snapshot LIKE ? OR i.customer_phone_snapshot LIKE ?
@@ -589,11 +555,9 @@ def list_staff_inquiries(
                    SELECT 1 FROM customer_inquiry_sources cis
                    WHERE cis.inquiry_id = i.id AND cis.source_share_code LIKE ?
                ))
-    """.format(scope_clause)
-    if is_business:
-        filters = filters.replace("i.status = ?", "(" + business_sql + ") = ?")
+    """.format(scope_clause, status_sql)
     search_params = (like, like, like, like, like, like, like, phone_like, like)
-    params = (*scope_params, selected_status, selected_status[9:] if is_business else selected_status, *search_params)
+    params = (*scope_params, selected_status, status_value, *search_params)
     queue_clause, queue_params = inquiry_queue_clause(actor_id, actor_role, queue, utc_now())
     filters += queue_clause
     params = (*params, *queue_params)
@@ -605,12 +569,12 @@ def list_staff_inquiries(
     with get_connection() as db:
         total = int(db.execute("SELECT COUNT(*) " + filters, params).fetchone()[0])
         rows = db.execute(
-            """
-            SELECT i.*, creator.display_name AS customer_display_name,
+            f"""
+            SELECT i.*, {INQUIRY_STAGE_SQL} AS stage, creator.display_name AS customer_display_name,
                    creator.email AS customer_email_current, creator.phone AS customer_phone_current,
                    assignee.display_name AS assignee_name,
                    (SELECT owner_id FROM customer_claims WHERE customer_user_id=i.created_by) AS customer_owner_id,
-            """ + business_sql + " AS business_status " + filters + " ORDER BY " + order + " LIMIT ? OFFSET ?",
+            """ + INQUIRY_BUSINESS_SQL + " AS business_status " + filters + " ORDER BY " + order + " LIMIT ? OFFSET ?",
             (*params, safe_size, (safe_page - 1) * safe_size),
         ).fetchall()
         inquiry_ids = [row["id"] for row in rows]
@@ -637,21 +601,15 @@ def list_staff_inquiries(
                 inquiry_ids,
             ).fetchall()
             for provenance_row in provenance_rows:
+                model, provenance = _inquiry_snapshot_fields(
+                    provenance_row["snapshot_json"], provenance_row["item_type"], selected_language)
+                if model:
+                    models[provenance_row["inquiry_id"]][model] = None
                 try:
-                    stored = json.loads(provenance_row["snapshot_json"]) or {}
-                    provenance = stored.get("provenance")
-                    snapshot = stored.get(selected_language) or stored.get("zh") or stored
-                    if provenance_row["item_type"] == "device_config":
-                        model = (snapshot.get("product") or {}).get("name")
-                    elif provenance_row["item_type"] == "standalone_kit":
-                        model = snapshot.get("product_model")
-                    else:
-                        model = None
-                    if isinstance(model, str) and model.strip():
-                        models[provenance_row["inquiry_id"]][model.strip()] = None
-                except (TypeError, ValueError, json.JSONDecodeError):
-                    provenance = None
-                if provenance is None or int(provenance.get("manual_quantity") or 0) > 0:
+                    is_manual = provenance is None or int(provenance.get("manual_quantity") or 0) > 0
+                except (TypeError, ValueError):
+                    is_manual = True
+                if is_manual:
                     manual_counts[provenance_row["inquiry_id"]] += 1
         results = []
         for row in rows:
@@ -741,25 +699,39 @@ def update_staff_inquiry(
     return _load_inquiry(inquiry_id, "zh")
 
 
-def inquiry_quote_items(inquiry: Dict[str, Any], currency: str = "CNY") -> List[Dict[str, Any]]:
-    """Flatten an immutable inquiry snapshot into price-editable quote rows.
+def inquiry_quote_items(inquiry: Dict[str, Any], currency: str = "CNY", language: str = "zh") -> List[Dict[str, Any]]:
+    rows = _source_quote_items(inquiry.get("items") or [], currency, language, from_share=False)
+    if not rows:
+        raise InquiryError("INQUIRY_SNAPSHOT_INVALID")
+    return rows
 
-    Device base prices and catalog reference prices come from the immutable
-    inquiry snapshot.  Motor and channel choices describe the device base line,
-    while power remains a locked surcharge line.  Sales can still override the
-    resulting commercial price without mutating the inquiry snapshot.
-    """
+
+def share_quote_items(share: Dict[str, Any], currency: str, language: str) -> List[Dict[str, Any]]:
+    entries = share.get("items") or []
+    if not entries and share.get("document_version") == 1:
+        entries = [{"item_type": "device_config", "snapshot": share.get("snapshot") or {}}]
+    return _source_quote_items(entries, currency, language, from_share=True)
+
+
+def _source_quote_items(entries, currency, language, *, from_share):
+    """Use captured amounts. Inquiry tools and accessories await a staff-entered price."""
     rows: List[Dict[str, Any]] = []
     selected_currency = "USD" if str(currency).upper() == "USD" else "CNY"
     device_index = 0
-    for entry in inquiry.get("items") or []:
+    for entry in entries:
         snapshot = entry.get("snapshot") or {}
+        if not isinstance(snapshot, dict):
+            continue
         item_type = str(entry.get("item_type") or "device_config")
-        availability = str(entry.get("availability") or "snapshot_only")
-        quantity = max(1, int(entry.get("quantity") or 1))
+        availability = str(entry.get("availability") or ("active" if from_share else "snapshot_only"))
+        raw_quantity = entry.get("quantity", snapshot.get("quantity", 1))
+        quantity = share_quote_quantity(item_type, snapshot, raw_quantity) if from_share else positive_integer(raw_quantity)
+        if not quantity:
+            continue
+        reference = entry.get("reference_price") or {}
         if item_type == 'standalone_kit':
-            price_cny = snapshot.get('price_cny') or 0
-            price_usd = snapshot.get('price_usd') or 0
+            price_cny = reference.get("CNY", snapshot.get('price_cny')) or 0
+            price_usd = reference.get("USD", snapshot.get('price_usd')) or 0
             selected_price = price_usd if selected_currency == 'USD' else price_cny
             rows.append({'kind': 'standalone_kit', 'source_id': snapshot.get('option_id'),
                 'device_key': snapshot.get('product_id'), 'device_label': snapshot.get('product_model') or '',
@@ -768,56 +740,62 @@ def inquiry_quote_items(inquiry: Dict[str, Any], currency: str = "CNY") -> List[
                 'category_name_en': snapshot.get('category_name_en') or '', 'category_sort_order': snapshot.get('category_sort_order', 2147483647),
                 'sort_order': snapshot.get('sort_order', 2147483647), 'image_path': snapshot.get('image_path') or '',
                 'quantity': quantity, 'price': selected_price, 'price_cny': price_cny, 'price_usd': price_usd,
-                'price_pending': not bool(((snapshot.get('prices') or {}).get(selected_currency) or {}).get('price_confirmed')),
+                'price_pending': not float(selected_price),
                 'reference_price': selected_price, 'availability': availability,
                 'captured_availability': entry.get('captured_availability') or availability,
                 'availability_details': entry.get('availability_details') or []})
             continue
         if item_type != "device_config":
             try:
-                price_cny = format(float(snapshot.get("price_cny") or 0), ".2f")
-                price_usd = format(float(snapshot.get("price_usd") or 0), ".2f")
+                price_cny = format(float(reference.get("CNY", snapshot.get("price_cny")) or 0), ".2f")
+                price_usd = format(float(reference.get("USD", snapshot.get("price_usd")) or 0), ".2f")
             except (TypeError, ValueError, OverflowError):
                 price_cny = price_usd = "0.00"
             selected_price = price_usd if selected_currency == "USD" else price_cny
-            price_confirmed = float(selected_price) > 0
+            quoted_price = float(selected_price) if from_share else 0
             rows.append({
                 "kind": item_type,
                 "source_id": snapshot.get("option_id") or entry.get("source_id"),
                 "name": snapshot.get("name") or entry.get("display_name") or "Untitled item",
-                "device_label": "Service Tools" if item_type == "tool" else "Accessories",
+                "device_label": ("Service Tools" if item_type == "tool" else "Accessories") if language == "en"
+                                else ("维修工具" if item_type == "tool" else "设备附件"),
                 "code": snapshot.get("code") or "",
                 "sort_name": snapshot.get("sort_name") or "",
+                "category_id": snapshot.get("category_id") or "",
+                "category_name": snapshot.get("category_name") or "",
+                "category_name_en": snapshot.get("category_name_en") or "",
                 "category_sort_order": snapshot.get("category_sort_order"),
                 "sort_order": snapshot.get("sort_order"),
                 "image_path": snapshot.get("image_path") or "",
                 "quantity": quantity,
-                "price": 0,
+                "price": quoted_price,
                 "price_cny": price_cny,
                 "price_usd": price_usd,
                 "reference_price": selected_price,
-                "price_pending": not price_confirmed,
+                "price_pending": quoted_price == 0,
                 "availability": availability,
                 "captured_availability": entry.get("captured_availability") or availability,
                 "availability_details": entry.get("availability_details") or [],
             })
             continue
-        device_index += 1
         product = snapshot.get("product") or {}
-        label = "Device {} · {}".format(device_index, product.get("name") or product.get("id") or "—")
+        device_index += 1
+        label = "{} {} · {}".format("Device" if language == "en" else "设备", device_index,
+                                    product.get("name") or product.get("id") or product.get("title_name") or "—")
         specifications = []
         color = snapshot.get("color") or {}
         if color.get("label") or color.get("code"):
             specifications.append({
                 "key": "color",
-                "label": "Appearance" if selected_currency == "USD" else "外观颜色",
+                "label": "Appearance" if language == "en" else "外观颜色",
                 "value": color.get("label") or color.get("code"),
             })
         for category in snapshot.get("categories") or []:
             category_id = str(category.get("id") or "").strip().lower()
             if category_id not in {"motor", "channel", "voltage", "power"}:
                 continue
-            names = [str(option.get("name") or option.get("code") or "").strip() for option in category.get("options") or []]
+            names = [str(option.get("name") or option.get("code") or "").strip() for option in category.get("options") or []
+                     if positive_integer(option.get("quantity", 1))]
             names = [name for name in names if name]
             if names:
                 specifications.append({
@@ -825,15 +803,20 @@ def inquiry_quote_items(inquiry: Dict[str, Any], currency: str = "CNY") -> List[
                     "label": category.get("name") or category_id,
                     "value": " / ".join(names),
                 })
-        base_cny = product.get("base_price") or 0
-        base_usd = product.get("price_usd") or 0
+        pricing = entry.get("pricing_by_currency") or {}
+        cny = pricing.get("CNY") or {}
+        usd = pricing.get("USD") or {}
+        base_cny = cny.get("base_price", product.get("base_price")) or 0
+        base_usd = usd.get("base_price", product.get("price_usd")) or 0
+        cny_lines = {line.get("source_id"): line["amount"] for line in cny.get("lines") or [] if line.get("amount") is not None}
+        usd_lines = {line.get("source_id"): line["amount"] for line in usd.get("lines") or [] if line.get("amount") is not None}
         base_price = base_usd if selected_currency == "USD" else base_cny
         rows.append({
             "kind": "product", "source_id": product.get("id"), "color_code": color.get("code") or "",
             "name": product.get("title_name") or product.get("name") or "Device",
             "device_label": label, "code": product.get("name") or product.get("id") or "",
-            "image_path": product.get("image_path") or color.get("image_path") or "",
-            "quantity": 1, "price": base_price, "price_cny": base_cny, "price_usd": base_usd,
+            "image_path": color.get("image_path") or product.get("image_path") or "",
+            "quantity": quantity, "price": base_price, "price_cny": base_cny, "price_usd": base_usd,
             "reference_price": base_price, "locked": True,
             "configuration_role": "base_device", "device_specifications": specifications,
             "availability": availability,
@@ -843,19 +826,22 @@ def inquiry_quote_items(inquiry: Dict[str, Any], currency: str = "CNY") -> List[
         for category_index, category in enumerate(snapshot.get("categories") or []):
             category_id = str(category.get("id") or "").strip().lower()
             for option_index, option in enumerate(category.get("options") or []):
+                option_quantity = positive_integer(option.get("quantity", 1))
+                if not option_quantity:
+                    continue
                 base_option_type = str(option.get("base_option_type") or "").strip().lower()
                 if category_id in {"motor", "channel"} or base_option_type in {"motor", "channel"}:
                     continue
-                price_cny = option.get("price_cny")
+                price_cny = cny_lines.get(option.get("id"), option.get("price_cny"))
                 if price_cny is None or price_cny == "":
                     price_cny = option.get("price") or 0
-                price_usd = option.get("price_usd") or 0
+                price_usd = usd_lines.get(option.get("id"), option.get("price_usd")) or 0
                 selected_price = price_usd if selected_currency == "USD" else price_cny
                 is_power = category_id in {"voltage", "power"} or base_option_type == "power"
                 rows.append({
                     "kind": "surcharge" if is_power else "option",
                     "source_id": option.get("id"), "name": option.get("name") or "Option",
-                    "device_label": label, "code": option.get("code") or "", "quantity": 1,
+                    "device_label": label, "code": option.get("code") or "", "quantity": option_quantity,
                     "image_path": option.get("image_path") or "",
                     "price": selected_price, "price_cny": price_cny, "price_usd": price_usd,
                     "reference_price": selected_price, "category_id": category_id,
@@ -868,8 +854,6 @@ def inquiry_quote_items(inquiry: Dict[str, Any], currency: str = "CNY") -> List[
                     "captured_availability": entry.get("captured_availability") or availability,
                     "availability_details": entry.get("availability_details") or [],
                 })
-    if not rows:
-        raise InquiryError("INQUIRY_SNAPSHOT_INVALID")
     return rows
 
 
@@ -888,34 +872,20 @@ def mark_inquiry_quoted(inquiry_id: str, actor_id: str, actor_role: str, quote_i
     if int(inquiry.get("version") or 0) != int(version) and not already_quoted:
         raise InquiryError("INQUIRY_STATUS_CONFLICT")
     with (nullcontext(_db) if _db is not None else get_connection()) as db:
-        if already_quoted:
-            cursor = db.execute(
-                """
-                UPDATE customer_inquiries
-                SET status = 'quoted', quoted_at = COALESCE(quoted_at, CURRENT_TIMESTAMP),
-                    assigned_to = COALESCE(assigned_to, ?),
-                    assigned_at = COALESCE(assigned_at, CURRENT_TIMESTAMP),
-                    latest_quoted_at = CURRENT_TIMESTAMP,
-                    version = version + 1, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ?
-                """,
-                (actor_id, inquiry_id),
-            )
-        else:
-            cursor = db.execute(
-                """
-                UPDATE customer_inquiries
-                SET converted_quote_id = ?, status = 'quoted',
-                    assigned_to = COALESCE(assigned_to, ?),
-                    assigned_at = COALESCE(assigned_at, CURRENT_TIMESTAMP),
-                    quoted_at = COALESCE(quoted_at, CURRENT_TIMESTAMP),
-                    first_quoted_at = COALESCE(first_quoted_at, CURRENT_TIMESTAMP),
-                    latest_quoted_at = CURRENT_TIMESTAMP,
-                    version = version + 1, updated_at = CURRENT_TIMESTAMP
-                WHERE id = ? AND version = ? AND converted_quote_id IS NULL
-                """,
-                (quote_id, actor_id, inquiry_id, version),
-            )
+        cursor = db.execute(
+            """
+            UPDATE customer_inquiries
+            SET converted_quote_id = COALESCE(converted_quote_id, ?), status = 'quoted',
+                assigned_to = COALESCE(assigned_to, ?),
+                assigned_at = COALESCE(assigned_at, CURRENT_TIMESTAMP),
+                quoted_at = COALESCE(quoted_at, CURRENT_TIMESTAMP),
+                first_quoted_at = COALESCE(first_quoted_at, quoted_at, CURRENT_TIMESTAMP),
+                latest_quoted_at = CURRENT_TIMESTAMP,
+                version = version + 1, updated_at = CURRENT_TIMESTAMP
+            WHERE id = ? AND version = ? AND status NOT IN ('closed','cancelled')
+            """,
+            (quote_id, actor_id, inquiry_id, inquiry["version"]),
+        )
     if not cursor.rowcount:
         raise InquiryError("INQUIRY_STATUS_CONFLICT")
     result = _load_inquiry(inquiry_id, "zh", _db=_db)

@@ -3,6 +3,8 @@
 The calling code is application-owned; clients never submit it directly.
 """
 
+from .phone_regions_data import ADDITIONAL_PHONE_REGIONS
+
 COUNTRIES = (
     # Keep compatibility with the existing 10-digit example used by BOTEN,
     # while accepting the standard 11-digit mainland mobile number.
@@ -34,7 +36,7 @@ COUNTRIES = (
     ("MX", "墨西哥", "Mexico", "+52", 10, 10),
     ("ZA", "南非", "South Africa", "+27", 9, 15),
     ("TR", "土耳其", "Turkey", "+90", 10, 10),
-)
+) + ADDITIONAL_PHONE_REGIONS
 
 BY_ISO = {item[0]: item for item in COUNTRIES}
 

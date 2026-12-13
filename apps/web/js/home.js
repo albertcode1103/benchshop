@@ -78,7 +78,7 @@
     retry.hidden = true;
     try {
       const result = await catalogRequest(`/api/v1/catalog/items?type=${type}&lang=${en ? "en" : "zh"}`);
-      const source = window.botenAssetUrl(result.items?.[0]?.image_path) || placeholder;
+      const source = window.botenAssetUrl(result.home_image_path || result.items?.[0]?.image_path) || placeholder;
       if (window.BenchShopImages) window.BenchShopImages.set(card.querySelector("img"), source, 144); else card.querySelector("img").src = source;
       status.textContent = result.items?.length ? "" : copy.empty;
     } catch (_) {

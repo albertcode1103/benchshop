@@ -82,7 +82,7 @@ def verify_user_password(user_id: str, password: str) -> bool:
 
 
 def create_session(user: Dict[str, Any], *, provider: str = "password", db=None) -> Dict[str, str]:
-    raw_token, token_hash_value, expires_at = issue_token(user["role"] == "guest")
+    raw_token, token_hash_value, expires_at = issue_token()
     session_id = uuid.uuid4().hex
     with (get_connection() if db is None else nullcontext(db)) as connection:
         connection.execute(
@@ -96,6 +96,10 @@ def create_session(user: Dict[str, Any], *, provider: str = "password", db=None)
 
 
 def get_user_by_token(raw_token: str) -> Optional[Dict[str, Any]]:
+    return lookup_session(raw_token)[0]
+
+
+def lookup_session(raw_token: str) -> tuple[Optional[Dict[str, Any]], Optional[str]]:
     now = to_iso(utc_now())
     token_hash = hash_token(raw_token)
     with get_connection() as connection:
@@ -104,7 +108,8 @@ def get_user_by_token(raw_token: str) -> Optional[Dict[str, Any]]:
             SELECT u.id, u.email, u.phone, u.phone_country, u.role, u.display_name,
                    u.gender, u.birth_date, u.signature, u.address, u.enabled,
                    u.deleted_at, u.deleted_by, u.delete_reason, u.version, u.created_at, u.updated_at,
-                   CASE WHEN s.last_seen_at <= datetime('now', '-5 minutes') THEN 1 ELSE 0 END AS should_touch_session
+                   CASE WHEN s.last_seen_at <= datetime('now', '-5 minutes') THEN 1 ELSE 0 END AS should_touch_session,
+                   s.expires_at AS session_expires_at
             FROM sessions s
             JOIN users u ON u.id = s.user_id
             WHERE s.token_hash = ? AND s.expires_at > ? AND u.enabled = 1 AND u.deleted_at IS NULL
@@ -117,7 +122,11 @@ def get_user_by_token(raw_token: str) -> Optional[Dict[str, Any]]:
                 "UPDATE sessions SET last_seen_at = CURRENT_TIMESTAMP WHERE token_hash = ?",
                 (token_hash,),
             )
-    return _public(row)
+    if row is None:
+        return None, None
+    user = dict(row)
+    expires_at = user.pop("session_expires_at")
+    return _public(user), expires_at
 
 
 def revoke_session(raw_token: str) -> None:

@@ -11,6 +11,7 @@ from .media_routes import MEDIA_NAME
 
 
 REFERENCE_COLUMNS = (
+    ("categories", "home_image_path"),
     ("product_colors", "image_path"),
     ("options", "image_path"),
     ("product_options", "image_override"),

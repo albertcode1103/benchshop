@@ -77,6 +77,16 @@ def localize_quote_export(quote, language):
     original = dict(_identities(inquiry_quote_items({"items": original_entries}, quote.get("currency", "CNY")))) if original_entries else {}
     translated = dict(_identities(inquiry_quote_items({"items": target_entries}, quote.get("currency", "CNY")))) if target_entries else {}
     for identity, item in _identities(result.get("items") or []):
+        if "name_zh" in item:
+            # The picker captures both labels with each line, including lines
+            # appended to a source quote. Staff may subsequently edit a label.
+            for key in ("name", "category_name"):
+                if item.get(key) == item.get(f"{key}_{original_language}") and item.get(f"{key}_{language}"):
+                    item[key] = item[f"{key}_{language}"]
+            for spec in item.get("device_specifications") or []:
+                if spec.get("value") == spec.get("value_" + original_language) and spec.get("value_" + language):
+                    spec["value"] = spec["value_" + language]
+            continue
         source = original.get(identity, {}) if identity[1] is not None else {}
         target = translated.get(identity, {}) if identity[1] is not None else {}
         for key in ("name", "category_name"):

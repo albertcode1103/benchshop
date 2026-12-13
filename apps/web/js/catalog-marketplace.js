@@ -326,24 +326,25 @@ function renderCatalogMarketplace() {
     const description = item.description || "";
     const inCartQuantity = cartQuantities.get(item.id)?.quantity || 0;
     const selected = inCartQuantity > 0;
+    const quantityId = `catalog-quantity-${escapeMarketplaceHtml(item.id)}`;
     return `<article class="catalog-product-card${selected ? " selected" : ""}" data-catalog-item="${escapeMarketplaceHtml(item.id)}">
       <span class="catalog-product-selected-mark" role="img" ${selected ? "" : "hidden"} aria-label="${marketplaceText("selectedItem", "已选择", "Selected")}"><span aria-hidden="true">✓</span></span>
-      <div class="catalog-product-media">
-        <img ${window.BenchShopImages?.attributes(image, 480) || `src="${escapeMarketplaceHtml(image)}"`} alt="" width="${imageWidth}" height="${imageHeight}" loading="lazy" onerror="this.src='assets/images/placeholder-option.svg'" />
-      </div>
+      <button class="catalog-product-media" type="button" aria-haspopup="dialog" aria-label="${marketplaceLanguage() === "en" ? "View details" : "查看详情"} · ${escapeMarketplaceHtml(item.name || item.code)}">
+        <img ${window.BenchShopImages?.attributes(image, 480) || `src="${escapeMarketplaceHtml(image)}"`} alt="" width="${imageWidth}" height="${imageHeight}" loading="lazy" data-image-placeholder="assets/images/placeholder-option.svg" />
+      </button>
       <div class="catalog-product-body">
         <div class="catalog-product-code">${escapeMarketplaceHtml(window.normalizeCatalogCode(item.code) || "--")}</div>
         <h3>${escapeMarketplaceHtml(window.catalogDisplayName(item.name, item.code) || "--")}</h3>
         ${description ? `<p>${escapeMarketplaceHtml(description)}</p>` : ""}
       </div>
       <footer class="catalog-product-actions">
-        <label class="catalog-quantity-field"><span class="catalog-quantity-label">${marketplaceText("quantityLabel", "数量：", "Quantity:")}</span>
+        <div class="catalog-quantity-field"><label class="catalog-quantity-label" for="${quantityId}">${marketplaceText("quantityLabel", "数量：", "Quantity:")}</label>
           <span class="catalog-quantity-control">
             <button type="button" data-quantity-step="-1" aria-label="${marketplaceLanguage() === "en" ? "Decrease quantity" : "减少数量"}">−</button>
-            <input type="number" min="0" max="999" step="1" value="${inCartQuantity}" inputmode="numeric" aria-label="${marketplaceText("quantity", "数量", "Quantity")}" ${catalogMarketplaceState.saving ? "disabled" : ""} />
+            <input id="${quantityId}" type="number" min="0" max="999" step="1" value="${inCartQuantity}" inputmode="numeric" aria-label="${marketplaceText("quantity", "数量", "Quantity")}" ${catalogMarketplaceState.saving ? "disabled" : ""} />
             <button type="button" data-quantity-step="1" aria-label="${marketplaceLanguage() === "en" ? "Increase quantity" : "增加数量"}">+</button>
           </span>
-        </label>
+        </div>
       </footer>
     </article>`;
   }).join("");
@@ -423,10 +424,50 @@ window.selectMarketplaceCatalog = function selectMarketplaceCatalog(type) {
   loadMarketplaceItems();
 };
 
+function showCatalogItemDetail(item) {
+  const dialog = document.getElementById("catalog-item-detail");
+  const en = marketplaceLanguage() === "en";
+  const name = window.catalogDisplayName(item.name, item.code) || item.code || "--";
+  dialog.querySelector("#catalog-detail-name").textContent = name;
+  dialog.querySelector("#catalog-detail-code").textContent = window.normalizeCatalogCode(item.code);
+  dialog.querySelector("form button").setAttribute("aria-label", en ? "Close" : "关闭");
+  const description = dialog.querySelector(".catalog-detail-description");
+  description.textContent = item.description || "";
+  description.hidden = !description.textContent.trim();
+  const photo = dialog.querySelector(".catalog-detail-photo");
+  const views = dialog.querySelector(".catalog-detail-views");
+  views.replaceChildren();
+  const paths = [...new Set([item.image_path, ...(Array.isArray(item.images) ? item.images.map(image => image.image_path) : [])].filter(Boolean))];
+  if (!paths.length) paths.push("assets/images/placeholder-option.svg");
+  function select(index) {
+    window.BenchShopImages.set(photo, window.botenAssetUrl(paths[index]), 960);
+    photo.alt = paths.length === 1 ? name : `${name} (${index + 1}/${paths.length})`;
+    Array.from(views.children).forEach((button, i) => button.setAttribute("aria-pressed", String(i === index)));
+  }
+  if (paths.length > 1) paths.forEach((path, index) => {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "btn btn-secondary";
+    button.textContent = String(index + 1);
+    button.setAttribute("aria-label", en ? `Image ${index + 1}` : `第 ${index + 1} 张图片`);
+    button.onclick = () => select(index);
+    views.append(button);
+  });
+  select(0);
+  dialog.showModal();
+  dialog.querySelector(".catalog-detail-content").scrollTop = 0;
+}
+
 function initCatalogMarketplace() {
   const tabs = document.getElementById("catalog-type-tabs");
   const search = document.getElementById("catalog-marketplace-search");
   if (!tabs || !search) return;
+  document.getElementById("catalog-product-grid").addEventListener("click", event => {
+    const trigger = event.target.closest("button.catalog-product-media");
+    if (!trigger) return;
+    const item = catalogMarketplaceState.items.find(entry => String(entry.id) === trigger.closest("article").dataset.catalogItem);
+    if (item) showCatalogItemDetail(item);
+  });
   tabs.addEventListener("click", (event) => {
     const button = event.target.closest("[data-catalog-type]");
     if (button) selectMarketplaceType(button);

@@ -55,6 +55,7 @@ from .catalog_refactor_repository import (
     get_product_editor,
     save_product_editor,
     update_catalog_category_v2,
+    update_catalog_home_image,
     update_catalog_item,
     reorder_catalog_items,
 )
@@ -581,6 +582,23 @@ def config_catalog():
 @router.get("/catalog-tree")
 def catalog_tree(include_disabled: bool = True):
     return {"items": get_catalog_tree(include_disabled)}
+
+
+class CatalogHomeImageRequest(BaseModel):
+    version: int = Field(ge=1)
+    image_path: Optional[str] = Field(max_length=2048)
+
+
+@router.patch("/catalog/categories/{category_id}/home-image")
+def save_catalog_home_image(category_id: str, payload: CatalogHomeImageRequest, request: Request, user=Depends(require_catalog_manager)):
+    _enforce_catalog_request_size(request)
+    try:
+        result = update_catalog_home_image(category_id, payload.version, payload.image_path)
+    except CatalogValidationError as error:
+        raise _catalog_error(error)
+    write_audit(user["id"], "catalog_home_image_update", "categories", category_id,
+                {"version": result["version"], "custom_image": bool(result["home_image_path"])})
+    return result
 
 
 @router.post("/catalog/translation-draft")

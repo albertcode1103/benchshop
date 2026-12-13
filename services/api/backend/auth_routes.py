@@ -2,7 +2,7 @@ import sqlite3
 from datetime import date
 from typing import Optional
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from pydantic import BaseModel, Field
 
 from .user_repository import (
@@ -10,19 +10,23 @@ from .user_repository import (
     create_guest,
     create_session,
     create_user,
-    get_user_by_token,
+    lookup_session,
     revoke_session,
     update_user,
     contact_conflict_field,
 )
-from .rate_limit import clear, enforce
+from .rate_limit import clear, enforce, refund
 from .account_validation import normalize_email, normalize_phone, validate_display_name, validate_password
 from .phone_countries import public_countries
 from .account_errors import AccountError
 from .reauth_service import verify_sensitive_password
+from .security import SESSION_SECONDS
 
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
+SESSION_COOKIE = "__Host-benchshop_session"
+STAFF_SESSION_COOKIE = "__Host-benchshop_staff_session"
+SESSION_EXPIRES_HEADER = "X-BenchShop-Session-Expires"
 
 
 class RegisterRequest(BaseModel):
@@ -38,6 +42,7 @@ class LoginRequest(BaseModel):
     phone: Optional[str] = Field(default=None, max_length=80)
     phone_country: Optional[str] = None
     password: str = Field(max_length=1024)
+    staff_only: bool = False
 
 
 class ContactUpdateRequest(BaseModel):
@@ -62,18 +67,59 @@ class ProfileDetailsRequest(BaseModel):
     version: int
 
 
-def bearer_token(authorization: Optional[str] = Header(default=None)) -> str:
-    if not authorization or not authorization.lower().startswith("bearer "):
+def browser_session_cookie(request: Request) -> Optional[str]:
+    # Cookie authentication is restricted to app requests that opt in from the same origin.
+    scope = request.headers.get("X-BenchShop-Session")
+    if scope not in ("browser", "staff"):
+        return None
+    site = request.headers.get("Sec-Fetch-Site")
+    origin = request.headers.get("Origin")
+    if site is not None and site != "same-origin":
+        return None
+    if site is None and origin is not None and origin != "{}://{}".format(request.url.scheme, request.url.netloc):
+        return None
+    return STAFF_SESSION_COOKIE if scope == "staff" else SESSION_COOKIE
+
+
+def request_token(request: Request) -> str:
+    cookie_name = browser_session_cookie(request)
+    if cookie_name:
+        cookie = request.cookies.get(cookie_name)
+        if cookie:
+            return cookie
+    authorization = request.headers.get("Authorization", "")
+    return authorization[7:].strip() if authorization.lower().startswith("bearer ") else ""
+
+
+def bearer_token(request: Request) -> str:
+    token = request_token(request)
+    if not token:
         raise AccountError("ACCOUNT_SESSION_EXPIRED", status_code=401)
-    return authorization.split(" ", 1)[1].strip()
+    return token
 
 
 def current_user(request: Request, token: str = Depends(bearer_token)):
-    user = get_user_by_token(token)
-    if user is None:
+    user, expires_at = lookup_session(token)
+    expected_id = request.headers.get("X-BenchShop-Account")
+    if user is None or (expected_id and user["id"] != expected_id):
         raise AccountError("ACCOUNT_SESSION_EXPIRED", status_code=401)
     request.state.current_user = user
+    request.state.session_expires_at = expires_at
     return user
+
+
+def signed_in(request: Request, response: Response, user):
+    session = create_session(user)
+    cookie_name = browser_session_cookie(request)
+    if cookie_name:
+        names = [cookie_name]
+        if cookie_name == SESSION_COOKIE and user["role"] in ("admin", "sales"):
+            names.append(STAFF_SESSION_COOKIE)
+        for name in names:
+            response.set_cookie(name, session["token"], max_age=SESSION_SECONDS,
+                                httponly=True, secure=True, samesite="lax")
+        session = {"expires_at": session["expires_at"]}
+    return {"user": user, "session": session}
 
 
 def require_admin(user=Depends(current_user)):
@@ -97,7 +143,9 @@ def guest_session(request: Request):
 
 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
-def register(payload: RegisterRequest, request: Request):
+def register(payload: RegisterRequest, request: Request, response: Response):
+    if browser_session_cookie(request) == STAFF_SESSION_COOKIE:
+        raise AccountError("ACCOUNT_PERMISSION_DENIED", status_code=403)
     client = request.client.host if request.client else "unknown"
     enforce("register:{}".format(client), limit=10, window_seconds=3600)
     arguments = registration_arguments(payload, request)
@@ -105,7 +153,7 @@ def register(payload: RegisterRequest, request: Request):
         user = create_user(**arguments)
     except sqlite3.IntegrityError:
         raise registration_conflict(arguments)
-    return {"user": user, "session": create_session(user)}
+    return signed_in(request, response, user)
 
 
 def registration_arguments(payload: RegisterRequest, request: Request):
@@ -129,9 +177,15 @@ def registration_conflict(arguments):
 
 
 @router.post("/login")
-def login(payload: LoginRequest, request: Request):
+def login(payload: LoginRequest, request: Request, response: Response):
     user = authenticate_login(payload, request)
-    return {"user": user, "session": create_session(user)}
+    staff_only = payload.staff_only or browser_session_cookie(request) == STAFF_SESSION_COOKIE
+    if staff_only and user["role"] not in ("admin", "sales"):
+        raise AccountError("ACCOUNT_PERMISSION_DENIED", status_code=403)
+    expected_id = request.headers.get("X-BenchShop-Account")
+    if expected_id and user["id"] != expected_id:
+        raise AccountError("ACCOUNT_PERMISSION_DENIED", status_code=403)
+    return signed_in(request, response, user)
 
 
 def authenticate_login(payload: LoginRequest, request: Request):
@@ -140,23 +194,29 @@ def authenticate_login(payload: LoginRequest, request: Request):
     if not identifier:
         identifier = normalize_phone(payload.phone_country, payload.phone) or ""
     if not identifier: raise AccountError("ACCOUNT_IDENTIFIER_REQUIRED", field="identifier")
+    source_key = "login-source:{}".format(client)
+    admission = enforce(source_key, limit=20, window_seconds=900)
     key = "login:{}:{}".format(client, identifier)
     enforce(key, limit=5, window_seconds=900)
     user = authenticate(identifier, payload.password)
     if user is None:
         raise AccountError("ACCOUNT_CREDENTIALS_INVALID", field="password", status_code=401)
     clear(key)
+    refund(source_key, admission)
     return user
 
 
 @router.get("/me")
-def me(user=Depends(current_user)):
+def me(request: Request, response: Response, user=Depends(current_user)):
+    expires_at = getattr(request.state, "session_expires_at", None)
+    if expires_at:
+        response.headers[SESSION_EXPIRES_HEADER] = expires_at
     return user
 
 
 @router.get("/profile")
-def profile(user=Depends(current_user)):
-    return user
+def profile(request: Request, response: Response, user=Depends(current_user)):
+    return me(request, response, user)
 
 
 @router.patch("/profile/details")
@@ -222,6 +282,14 @@ def change_password(payload: PasswordChangeRequest, user=Depends(current_user)):
 
 
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
-def logout(token: str = Depends(bearer_token)):
-    revoke_session(token)
-    return None
+def logout(request: Request, response: Response):
+    token = request_token(request)
+    cookie_name = browser_session_cookie(request)
+    if not token and not cookie_name:
+        raise AccountError("ACCOUNT_SESSION_EXPIRED", status_code=401)
+    if request.headers.get("X-BenchShop-Account") and token:
+        current_user(request, token)
+    if token:
+        revoke_session(token)
+    if cookie_name:
+        response.delete_cookie(cookie_name, httponly=True, secure=True, samesite="lax")

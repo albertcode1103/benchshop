@@ -217,7 +217,7 @@ window.initializeStandaloneKits = function initializeStandaloneKits(deviceState)
         return `<article class="catalog-product-card kit-choice${selected ? ' selected' : ''}" data-kit-card="${escape(option.id)}" data-kit-category="${escape(category.id)}">
           <span class="catalog-product-selected-mark" role="img" ${selected ? '' : 'hidden'} aria-label="${escape(copy('已选择', 'Selected'))}"><span aria-hidden="true">✓</span></span>
           <div class="catalog-product-media">
-            <img src="${escape(optionImage(option))}" alt="" width="${Number(option.imageWidth) || 640}" height="${Number(option.imageHeight) || 320}" loading="lazy" onerror="this.src='${placeholderImage}'">
+            <img src="${escape(optionImage(option))}" alt="" width="${Number(option.imageWidth) || 640}" height="${Number(option.imageHeight) || 320}" loading="lazy" data-image-placeholder="${escape(placeholderImage)}">
           </div>
           <div class="catalog-product-body">
             <div class="catalog-product-code">${escape(code)}</div>

@@ -1,5 +1,5 @@
 /* Independent dashboard snapshot. List filters never mutate these records. */
-const dashboardState = { data: null, days: 30, series: "inquiries", work: "drafts", recent: "inquiries", loading: false, error: "", request: 0, owner: null };
+const dashboardState = { data: null, days: 30, series: "inquiries", recent: "inquiries", loading: false, error: "", request: 0, owner: null };
 
 function dashboardDate(value, dateOnly = false) {
   if (!value) return "—";
@@ -31,7 +31,7 @@ async function loadDashboard() {
     dashboardState.data = data;
   } catch (failure) {
     if (request !== dashboardState.request) return;
-    if (failure.status === 401) { logout(); return; }
+    if (failure.code === "ACCOUNT_SESSION_EXPIRED") return;
     dashboardState.error = failure.status === 404 ? "当前 API 尚不支持新版仪表盘，请先发布兼容的 API。其他工作台功能仍可使用。" : failure.message;
   } finally {
     if (request === dashboardState.request) { dashboardState.loading = false; renderDashboard(); }
@@ -43,15 +43,15 @@ function dashboardRows(items, kind) {
     let title, detail, status, badge, action;
     if (kind === "inquiries") {
       title = item.inquiry_number;
-      status = ({ new: "新询价", assigned: "已分配", contacted: "已联系", pending: "待报价", sent: "已报价", archived: "报价已归档", closed: "已完成", cancelled: "客户已取消" })[item.business_status || item.status] || "—";
+      status = inquiryStageLabels[item.stage] || inquiryStatusLabel(item.status);
       detail = `${item.customer_name || "未填写客户"} · 负责人：${item.assignee_name || "未分配"}`;
       detail += ` · 更新 ${dashboardDate(item.updated_at)}`;
-      badge = ["closed", "cancelled", "archived"].includes(item.business_status) ? "off" : item.business_status === "sent" ? "good" : "warn";
+      badge = item.stage === "ended" ? "off" : item.stage === "delivered" ? "good" : "warn";
       action = `data-dashboard-inquiry="${escapeHtml(item.id)}"`;
     } else if (kind === "quotes") {
       title = item.quote_number || item.title || "未编号报价";
       status = quoteLifecycleLabel(item.lifecycle_status);
-      detail = `${item.customer_name || "未填写客户"} · ${item.valid_until ? "到期 " + dashboardDate(item.valid_until) : "更新 " + dashboardDate(item.updated_at)}`;
+      detail = `${item.customer_name || "未填写客户"} · 更新 ${dashboardDate(item.updated_at)}`;
       badge = item.lifecycle_status === "sent" ? "good" : item.lifecycle_status === "archived" ? "off" : "warn";
       action = `data-dashboard-quote="${escapeHtml(item.id)}"`;
     } else {
@@ -66,7 +66,7 @@ function dashboardRows(items, kind) {
 }
 
 const dashboardStatusLabels = {
-  inquiries: { new: "新询价", assigned: "已分配", contacted: "已联系", pending: "待报价", sent: "已报价", archived: "报价已归档", closed: "已完成", cancelled: "客户已取消" },
+  inquiries: inquiryStageLabels,
   quotes: { draft: "草稿", sent: "已发送", archived: "已归档" }
 };
 
@@ -135,15 +135,15 @@ function renderDashboard() {
   if (!data) { $("#dashboard-admin").hidden = true; $("#dashboard-updated").textContent = ""; return; }
   $("#dashboard-scope").textContent = state.user.role === "admin" ? "管理员 · 全局业务与管理概况" : "业务员 · 我的询价与报价，公共分享";
   $("#dashboard-updated").textContent = `更新于 ${dashboardDate(data.generated_at)} · 北京时间`;
-  $$('[data-dashboard-count]').forEach(el => { el.textContent = data.counts[el.dataset.dashboardCount]; el.closest("button").classList.toggle("has-reminder", ["stale", "due"].includes(el.dataset.dashboardCount) && data.counts[el.dataset.dashboardCount] > 0); });
+  $$('[data-dashboard-count]').forEach(el => { el.textContent = data.counts[el.dataset.dashboardCount]; el.closest("button").classList.toggle("has-reminder", el.dataset.dashboardCount === "stale" && data.counts[el.dataset.dashboardCount] > 0); });
   $$('[data-dashboard-task-scope]').forEach(el => { el.textContent = data.scopes.tasks; });
   $$('[data-dashboard-inquiry-scope]').forEach(el => { el.textContent = data.scopes.inquiries; });
   $$('[data-dashboard-quote-scope]').forEach(el => { el.textContent = data.scopes.quotes; });
   $("#dashboard-inquiries").innerHTML = dashboardRows(data.tasks.inquiries, "inquiries")
     + (Number(data.counts.unassigned) > 0 ? `<div class="dashboard-row"><button class="text-button" type="button" data-dashboard-queue="unassigned">查看未分配询价 · ${formatNumber(data.counts.unassigned)} 份</button></div>` : "");
-  $("#dashboard-work-quotes").innerHTML = dashboardRows(data.tasks[dashboardState.work], "quotes");
+  $("#dashboard-work-quotes").innerHTML = dashboardRows(data.tasks.drafts, "quotes");
   $("#dashboard-recent").innerHTML = dashboardRows(data.recent[dashboardState.recent], dashboardState.recent);
-  ["work", "recent", "days", "series"].forEach(group => $$(`[data-dashboard-${group}]`).forEach(button => { button.setAttribute("aria-pressed", String(button.dataset[`dashboard${group[0].toUpperCase() + group.slice(1)}`] === String(group === "days" ? data.days : dashboardState[group]))); if (group === "days") button.disabled = loading; }));
+  ["recent", "days", "series"].forEach(group => $$(`[data-dashboard-${group}]`).forEach(button => { button.setAttribute("aria-pressed", String(button.dataset[`dashboard${group[0].toUpperCase() + group.slice(1)}`] === String(group === "days" ? data.days : dashboardState[group]))); if (group === "days") button.disabled = loading; }));
   renderDashboardChart(data);
   renderDashboardDistribution(data);
   const customers = data.customers || {};
@@ -167,12 +167,12 @@ async function dashboardNavigate(view, queue = "all", { date = "", status = "all
     const scope = queue === "all" && state.user.role !== "admin" ? "assigned" : "";
     Object.assign(state, { inquiryQuery: "", inquiryStatus: status, inquiryQueue: queue, inquiryScope: scope,
       inquiryCreatedFrom: date, inquiryCreatedTo: date, inquiryPage: 1 });
-    $("#inquiry-filter-form").reset(); $("#inquiry-queue-filter").value = queue;
-    setValue("#inquiry-status-filter", status); setValue("#inquiry-scope-filter", scope);
+    $("#inquiry-filter-form").reset();
+    setValue("#inquiry-status-filter", status === "all" ? queue : status); setValue("#inquiry-scope-filter", scope);
     setValue("#inquiry-created-from", date); setValue("#inquiry-created-to", date);
   } else if (view === "quotes") {
-    Object.assign(state, { quoteQuery: "", quoteStatus: queue === "drafts" ? "draft" : queue === "due" ? "sent" : status, quoteDue: queue === "due", quotePage: 1, quoteCreatedFrom: date, quoteCreatedTo: date });
-    $("#quote-filter-form").reset(); $("#quote-status-filter").value = state.quoteStatus; $("#quote-due-filter").value = state.quoteDue ? "due" : "all";
+    Object.assign(state, { quoteSource: null, quoteQuery: "", quoteStatus: queue === "drafts" ? "draft" : status, quotePage: 1, quoteCreatedFrom: date, quoteCreatedTo: date });
+    $("#quote-filter-form").reset(); $("#quote-status-filter").value = state.quoteStatus;
     setValue("#quote-created-from", date); setValue("#quote-created-to", date);
   } else if (view === "shares") {
     Object.assign(state, { shareQuery: "", shareStatus: queue, shareProduct: "", shareCreatedFrom: date, shareCreatedTo: date, sharePage: 1 });
@@ -180,22 +180,16 @@ async function dashboardNavigate(view, queue = "all", { date = "", status = "all
     setValue("#share-created-from", date); setValue("#share-created-to", date);
   }
   syncBusinessFilterUrl();
-  switchView(view);
-  // Clear previous rows while loading so stale results are never mistaken for a queue.
-  const target = $(`#${view}-table`);
-  if (target) target.innerHTML = '<tr><td colspan="6" class="empty">正在加载…</td></tr>';
-  try { await ({ inquiries: loadInquiries, quotes: loadQuotes, shares: loadShares })[view](); }
-  catch (failure) { if (target) target.innerHTML = `<tr><td colspan="6" class="empty">加载失败：${escapeHtml(failure.message)}。请点击筛选重试。</td></tr>`; showToast(failure.message, "error"); }
+  if (activeAdminView === view) return loadData();
+  await switchView(view);
 }
 
 function bindDashboardEvents() {
   $("#dashboard-refresh").addEventListener("click", () => void loadDashboard());
   $("#dashboard-trend-date").addEventListener("change", renderDashboardDay);
   $("#dashboard-day-list").addEventListener("click", () => void dashboardNavigate(dashboardState.series, "all", {date: $("#dashboard-trend-date").value}));
-  $("#dashboard-quotes-all").addEventListener("click", () => void dashboardNavigate("quotes", dashboardState.work));
+  $("#dashboard-quotes-all").addEventListener("click", () => void dashboardNavigate("quotes", "drafts"));
   $("#dashboard-recent-all").addEventListener("click", () => void dashboardNavigate(dashboardState.recent));
-  $("#inquiry-queue-filter").addEventListener("change", () => { state.inquiryQueue = $("#inquiry-queue-filter").value; state.inquiryStatus = "all"; $("#inquiry-status-filter").value = "all"; state.inquiryPage = 1; void loadInquiries().catch(e => showToast(e.message, "error")); });
-  $("#quote-due-filter").addEventListener("change", () => { state.quoteDue = $("#quote-due-filter").value === "due"; state.quoteStatus = state.quoteDue ? "sent" : "all"; state.quotePage = 1; $("#quote-status-filter").value = state.quoteStatus; void loadQuotes().catch(e => showToast(e.message, "error")); });
   let resizeFrame;
   window.addEventListener("resize", () => { cancelAnimationFrame(resizeFrame); resizeFrame = requestAnimationFrame(() => { if (dashboardState.data && $(".view.active")?.dataset.viewPanel === "dashboard") renderDashboardChart(dashboardState.data); }); });
   let refreshTimer;
@@ -210,14 +204,12 @@ function bindDashboardEvents() {
     try {
       if (action.dashboardQueue) return void dashboardNavigate(["followup", "stale", "unassigned"].includes(action.dashboardQueue) ? "inquiries" : "quotes", action.dashboardQueue);
       if (action.dashboardShares) return void dashboardNavigate("shares", action.dashboardShares);
-      if (action.dashboardWork) { dashboardState.work = action.dashboardWork; renderDashboard(); }
       if (action.dashboardRecent) { dashboardState.recent = action.dashboardRecent; renderDashboard(); }
       if (action.dashboardSeries) { dashboardState.series = action.dashboardSeries; renderDashboard(); }
       if (action.dashboardDistribution) return void dashboardNavigate(action.dashboardDistribution, "all",
-        {status: action.dashboardDistribution === "inquiries" ? "business_" + action.status : action.status});
+        {status: action.status});
       if (action.dashboardCustomers) {
-        switchView("customer-profiles");
-        return window.switchCustomerWorkspace?.(action.dashboardCustomers === "mine" ? "mine" : "all",
+        return navigateCustomerWorkspace(action.dashboardCustomers === "mine" ? "mine" : "all",
           action.dashboardCustomers === "unclaimed" ? "unclaimed" : "");
       }
       if (action.dashboardDays) { dashboardState.days = Number(action.dashboardDays); return void loadDashboard(); }

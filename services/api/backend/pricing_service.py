@@ -1,6 +1,7 @@
 """Server-side pricing for device configurations and catalog references."""
 
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+from contextlib import nullcontext
 from typing import Any, Dict, Iterable, List, Optional
 
 from .database import get_connection
@@ -42,6 +43,14 @@ def _localized(row: Dict[str, Any], language: str, zh_key: str, en_key: str) -> 
     return str(row.get(zh_key) or "")
 
 
+def catalog_quote_amount(amount, confirmed=False):
+    """A missing reference stays blank. A confirmed zero is a usable reference."""
+    value = round_money(amount) if amount is not None else None
+    if value is None or value < 0 or (value == 0 and not confirmed):
+        return None
+    return value
+
+
 def calculate_standalone_kit_price(product_id: str, option_id: str, *, currency: str) -> Dict[str, Any]:
     """Price a mapped optional kit without selecting or charging a device."""
     selected_currency = currency.upper()
@@ -66,7 +75,7 @@ def calculate_standalone_kit_price(product_id: str, option_id: str, *, currency:
     )
     minor = _major_to_minor(amount)
     return {"currency": selected_currency, "amount": _minor_to_decimal_string(minor),
-            "price_confirmed": minor > 0}
+            "price_confirmed": minor > 0 or (selected_currency == "CNY" and row["price_override"] is not None)}
 
 
 def calculate_product_price(
@@ -78,6 +87,8 @@ def calculate_product_price(
     optional_config_ids: Iterable[str],
     currency: str,
     language: str = "zh",
+    _db=None,
+    allow_unpriced_variant: bool = False,
 ) -> Dict[str, Any]:
     selected_currency = currency.upper()
     if selected_currency not in ("CNY", "USD"):
@@ -85,7 +96,7 @@ def calculate_product_price(
     selected_language = "en" if language == "en" else "zh"
     optional_ids = list(dict.fromkeys(str(item) for item in optional_config_ids))
 
-    with get_connection() as db:
+    with (nullcontext(_db) if _db is not None else get_connection()) as db:
         product_row = db.execute(
             """
             SELECT id, name, name_en, title_name, title_name_en, enabled
@@ -129,9 +140,11 @@ def calculate_product_price(
             ).fetchone()
             if variant_row is not None:
                 break
-        if variant_row is None:
+        if variant_row is None and not allow_unpriced_variant:
             raise CatalogValidationError("PRICE_VARIANT_NOT_FOUND", "base_options")
-        variant = dict(variant_row)
+        variant = dict(variant_row) if variant_row is not None else {
+            "id": None, "price_cny_minor": 0, "price_usd_minor": 0, "price_confirmed": False,
+        }
         price_column = "price_usd_minor" if selected_currency == "USD" else "price_cny_minor"
         base_minor = int(variant[price_column] or 0)
 
@@ -228,7 +241,7 @@ def calculate_product_price(
                         "code": row["code"],
                         "label": _localized(row, selected_language, "name", "name_en"),
                         "amount": _minor_to_decimal_string(minor),
-                        "price_confirmed": minor > 0,
+                        "price_confirmed": minor > 0 or (selected_currency == "CNY" and row["price_override"] is not None),
                         "is_free": False,
                     }
                 )

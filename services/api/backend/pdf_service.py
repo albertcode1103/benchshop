@@ -98,11 +98,11 @@ PDF_COPY = {
         "configuration_title": "配置清单", "inquiry_title": "询价单", "quote_title": "报价单",
         "customer_info": "客户信息", "salesperson_info": "报价人", "document_info": "文档信息",
         "name": "姓名", "email": "邮箱", "phone": "电话", "subject": "报价主题",
-        "status": "状态", "created": "创建时间", "valid_until": "有效期", "currency": "报价货币",
+        "status": "状态", "created": "创建时间", "currency": "报价货币",
         "note": "备注", "no_note": "无备注", "file_code": "文件编码", "generated": "生成时间",
         "device": "设备", "model": "设备型号", "device_name": "设备名称", "appearance": "外观颜色",
         "motor": "电机配置", "power": "电源配置", "channel": "通道配置",
-        "device_basics": "设备基本信息", "device_base_config": "设备基础配置", "power_fee": "基础供电费用", "standalone_kits": "单独选购套件", "base_price": "设备基础价格", "basic_configuration": "基础配置", "optional_configuration": "可选配置",
+        "device_base_config": "设备基础配置", "power_fee": "基础供电费用", "standalone_kits": "单独选购套件", "base_price": "设备基础价格", "basic_configuration": "基础配置", "optional_configuration": "可选配置",
         "tools": "维修工具", "accessories": "设备附件", "other": "其他项目",
         "number": "序号", "item_code": "编号", "item_name": "名称", "quantity": "数量", "unit_price": "单价", "image": "图片",
         "subtotal": "小计", "group_subtotal": "分组小计", "total": "合计", "unavailable": "已失效",
@@ -113,11 +113,11 @@ PDF_COPY = {
         "configuration_title": "Configuration List", "inquiry_title": "Inquiry", "quote_title": "Price List",
         "customer_info": "Customer", "salesperson_info": "Prepared By", "document_info": "Document Information",
         "name": "Name", "email": "Email", "phone": "Phone", "subject": "Quotation Subject",
-        "status": "Status", "created": "Created", "valid_until": "Valid Until", "currency": "Currency",
+        "status": "Status", "created": "Created", "currency": "Currency",
         "note": "Note", "no_note": "No note", "file_code": "Document Code", "generated": "Generated",
         "device": "Device", "model": "Model", "device_name": "Device Name", "appearance": "Appearance",
         "motor": "Motor", "power": "Power Supply", "channel": "Channels",
-        "device_basics": "Basic Device Information", "device_base_config": "Base Device Configuration", "power_fee": "Base Power Charge", "standalone_kits": "Test Kits Only", "base_price": "Device Base Price", "basic_configuration": "Basic Configuration", "optional_configuration": "Optional Configuration",
+        "device_base_config": "Base Device Configuration", "power_fee": "Base Power Charge", "standalone_kits": "Test Kits Only", "base_price": "Device Base Price", "basic_configuration": "Basic Configuration", "optional_configuration": "Optional Configuration",
         "tools": "Service Tools", "accessories": "Accessories", "other": "Other Items",
         "number": "No.", "item_code": "Part No.", "item_name": "Name", "quantity": "Qty", "unit_price": "Unit Price", "image": "Image",
         "subtotal": "Subtotal", "group_subtotal": "Group Subtotal", "total": "Total", "unavailable": "Unavailable",
@@ -139,7 +139,6 @@ class PdfDocumentContext:
     currency: str = ""
     status: str = ""
     created_at: str = ""
-    valid_until: str = ""
     generated_at: str = ""
     is_share: bool = False
     extra_fields: Optional[List[Tuple[str, Any]]] = None
@@ -267,7 +266,8 @@ def _styles() -> Dict[str, ParagraphStyle]:
 
 
 def _title_for(context: PdfDocumentContext) -> str:
-    return PDF_COPY[context.language]["{}_title".format(context.kind)]
+    kind = "configuration" if context.kind == "quote" and context.prices_omitted else context.kind
+    return PDF_COPY[context.language][f"{kind}_title"]
 
 
 def _party_values(party: Dict[str, Any], copy: Dict[str, str]) -> List[Tuple[str, str]]:
@@ -333,8 +333,6 @@ def _status_label(value: Any, language: str) -> str:
 def _intro_story(context: PdfDocumentContext, styles: Dict[str, ParagraphStyle]) -> List[Any]:
     copy = PDF_COPY[context.language]
     story: List[Any] = [_paragraph(_title_for(context), styles["title"])]
-    if context.prices_omitted:
-        story.append(_paragraph("Prices omitted" if context.language == "en" else "无价格版本", styles["body"]))
     customer_values = _party_values(context.customer or {}, copy)
     if context.kind == "quote":
         party = context.customer or {}
@@ -356,7 +354,7 @@ def _intro_story(context: PdfDocumentContext, styles: Dict[str, ParagraphStyle])
         story.extend([party_row, Spacer(1, 3 * mm)])
     details: List[Tuple[str, Any]] = []
     if context.kind == "quote":
-        details.extend([(copy["subject"], context.subject), (copy["currency"], context.currency), (copy["status"], _status_label(context.status, context.language)), (copy["created"], context.created_at), (copy["valid_until"], context.valid_until)])
+        details.extend([(copy["subject"], context.subject), (copy["currency"], context.currency), (copy["status"], _status_label(context.status, context.language)), (copy["created"], context.created_at)])
     elif context.kind == "inquiry":
         details.extend([(copy["status"], context.status), (copy["created"], context.created_at)])
     details.extend(context.extra_fields or [])
@@ -662,25 +660,34 @@ def _append_module(story: List[Any], content: Sequence[Any]) -> None:
     story.extend([Spacer(1, 12), *content])
 
 
-def _device_story(snapshot: Dict[str, Any], device_index: int, styles: Dict[str, ParagraphStyle], context: PdfDocumentContext) -> List[Any]:
+def _device_header(product, index, specifications, styles, context):
+    copy = PDF_COPY[context.language]
+    model = _clean(product.get("code") or product.get("model"))
+    name = _clean(product.get("name"))
+    heading = "{} {} - {}".format(copy["device"], index, " - ".join(part for part in (model, name) if part) or "-")
+    fields = [*specifications, (copy["quantity"], _positive_quantity(product.get("quantity")))]
+    image = _pdf_thumbnail(product, context.image_cache, styles, max_size=30 * mm) if context.layout == "illustrated" else None
+    summary = _summary_table(fields, styles, copy["device_base_config"], image=image if isinstance(image, PdfImage) else None)
+    return _section_heading(heading, styles), summary
+
+
+def _device_story(entry: Dict[str, Any], device_index: int, styles: Dict[str, ParagraphStyle], context: PdfDocumentContext) -> List[Any]:
     language = context.language
     copy = PDF_COPY[language]
+    snapshot = entry.get("snapshot") or {}
     product = snapshot.get("product") or {}
     color = snapshot.get("color") or {}
-    model = _clean(product.get("name") or product.get("id"))
-    name = _clean(product.get("title_name"))
-    heading = "{} {} - {}".format(copy["device"], device_index, " - ".join(part for part in (model, name) if part) or "-")
-    summary = _summary_table([(copy["appearance"], color.get("label") or color.get("code")), (copy["motor"], _selected_single(snapshot, "motor")), (copy["power"], _selected_single(snapshot, "voltage") or _selected_single(snapshot, "power")), (copy["channel"], _selected_single(snapshot, "channel"))], styles, copy["device_basics"])
-    content: List[Any] = [_section_heading(heading, styles)]
-    if summary:
-        content.extend([summary, Spacer(1, 2 * mm)])
-    if context.layout == "illustrated":
-        device_item = dict(product, code=product.get("name") or product.get("id"),
-                           name=product.get("title_name") or product.get("name"), quantity=1,
-                           image_path=product.get("image_path") or color.get("image_path"))
-        device_table, _ = _item_table(copy["device"], [device_item], styles, language,
-                                      layout=context.layout, image_cache=context.image_cache)
-        content.extend([device_table, Spacer(1, 2 * mm)])
+    device = dict(product, code=product.get("name") or product.get("id"), name=product.get("title_name"),
+                  quantity=entry.get("quantity"))
+    if context.layout == "illustrated" and _pdf_image_content(color.get("image_path"), context.image_cache):
+        device["image_path"] = color["image_path"]
+    specifications = [
+        (copy["appearance"], color.get("label") or color.get("code")),
+        (copy["motor"], _selected_single(snapshot, "motor")),
+        (copy["power"], _selected_single(snapshot, "voltage") or _selected_single(snapshot, "power")),
+        (copy["channel"], _selected_single(snapshot, "channel")),
+    ]
+    content = [*_device_header(device, device_index, specifications, styles, context), Spacer(1, 2 * mm)]
     for category in _sorted_categories(snapshot):
         if category.get("id") in {"motor", "voltage", "power", "channel"}:
             continue
@@ -734,7 +741,7 @@ def _commerce_story(entries: Sequence[Dict[str, Any]], context: PdfDocumentConte
     canonical = _canonical_entries(entries)
     devices = [entry for entry in canonical if entry.get("item_type") == "device_config" and _positive_quantity(entry.get("quantity")) > 0]
     for index, entry in enumerate(devices, start=1):
-        _append_module(story, _device_story(entry.get("snapshot") or {}, index, styles, context))
+        _append_module(story, _device_story(entry, index, styles, context))
     kits = [entry for entry in canonical if entry.get('item_type') == 'standalone_kit' and _positive_quantity(entry.get('quantity')) > 0]
     groups = {}
     for entry in kits:
@@ -808,7 +815,25 @@ def _quote_item_sort(items: Sequence[Dict[str, Any]], *, legacy: bool = False) -
     if legacy:
         indexed.sort(key=lambda pair: (0 if pair[1].get("kind") in ("product", "option", "surcharge") else ranks.get(_clean(pair[1].get("kind")), 4), _sort_value(pair[1].get("device_sequence")) if pair[1].get("kind") in ("product", "option", "surcharge") else _sort_value(pair[1].get("category_sort_order", pair[1].get("catalog_category_sort_order"))), 0 if pair[1].get("kind") == "product" else 1, _sort_value(pair[1].get("category_sort_order")), _sort_value(pair[1].get("sort_order", pair[1].get("catalog_sort_order"))), _clean(pair[1].get("code")), pair[0]))
         return [dict(item) for _, item in indexed]
-    indexed.sort(key=lambda pair: (0 if pair[1].get("kind") in ("product", "option", "surcharge") else ranks.get(_clean(pair[1].get("kind")), 4), _sort_value(pair[1].get("device_sequence")) if pair[1].get("kind") in ("product", "option", "surcharge") else _sort_value(pair[1].get("category_sort_order", pair[1].get("catalog_category_sort_order"))), 0 if pair[1].get("kind") == "product" else 1, _sort_value(pair[1].get("category_sort_order")), _sort_value(pair[1].get("sort_order", pair[1].get("catalog_sort_order"))), catalog_code_key(pair[1].get("code")), catalog_code_key(pair[1].get("sort_name") or pair[1].get("name")), pair[0]))
+    def sort_key(pair):
+        index, item = pair
+        kind = _clean(item.get("kind"))
+        attached = kind in ("product", "option", "surcharge")
+        kit_model = _clean(item.get("device_key") or item.get("device_label") or item.get("device"))
+        category_order = _sort_value(item.get("category_sort_order", item.get("catalog_category_sort_order")))
+        return (
+            0 if attached else ranks.get(kind, 4),
+            kit_model if kind == "standalone_kit" else "",
+            _sort_value(item.get("device_sequence")) if attached else category_order,
+            0 if kind == "product" else 1,
+            _sort_value(item.get("category_sort_order")),
+            _sort_value(item.get("sort_order", item.get("catalog_sort_order"))),
+            catalog_code_key(item.get("code")),
+            catalog_code_key(item.get("sort_name") or item.get("name")),
+            index,
+        )
+
+    indexed.sort(key=sort_key)
     return [dict(item) for _, item in indexed]
 
 
@@ -855,9 +880,6 @@ def _quote_groups(items: Sequence[Dict[str, Any]], *, legacy: bool = False) -> T
 def _quote_device_story(group: Dict[str, Any], index: int, styles: Dict[str, ParagraphStyle], context: PdfDocumentContext, grand_total: Optional[float] = None) -> Tuple[List[Any], float]:
     copy = PDF_COPY[context.language]
     product = group["product"]
-    model = _clean(product.get("code") or product.get("model"))
-    name = _clean(product.get("name"))
-    heading = "{} {} - {}".format(copy["device"], index, " - ".join(part for part in (model, name) if part) or "-")
     # Field labels belong to the document language, not its currency or the
     # source snapshot's language. Values remain the immutable captured values.
     spec_labels = {"color": copy["appearance"], "motor": copy["motor"], "voltage": copy["power"], "power": copy["power"], "channel": copy["channel"]}
@@ -885,10 +907,8 @@ def _quote_device_story(group: Dict[str, Any], index: int, styles: Dict[str, Par
         power_values = dict.fromkeys(_clean(item.get("name")) for item in power_items if _is_configured(item.get("name")))
         if power_values:
             summary_values["voltage"] = (copy["power"], " / ".join(power_values))
-    specifications = [*summary_values.values(), (copy["quantity"], _positive_quantity(product.get("quantity")))]
-    image = _pdf_thumbnail(product, context.image_cache, styles, max_size=30 * mm) if context.layout == "illustrated" else None
-    summary = _summary_table(specifications, styles, copy["device_base_config"], image=image if isinstance(image, PdfImage) else None)
-    story: List[Any] = [_section_heading(heading, styles), summary]
+    heading, summary = _device_header(product, index, summary_values.values(), styles, context)
+    story: List[Any] = [heading, summary]
     if not context.prices_omitted:
         base_items = [dict(product, name=copy["base_price"]), *power_items]
         if len(power_items) == 1:
@@ -915,7 +935,7 @@ def quote_pdf(quote: Dict[str, Any], layout: str = "text", *, price_mode: str = 
     quote_id = _clean(quote.get("id"))
     code = pdf_identity("quote", quote.get("quote_number"))
     salesperson = quote.get("quoted_by") or quote.get("sender") or {"display_name": quote.get("display_name"), "email": quote.get("email"), "phone": quote.get("phone")}
-    context = PdfDocumentContext(kind="quote", language=language, code=code, customer={"display_name": quote.get("customer_name"), "email": quote.get("customer_email"), "phone": quote.get("customer_phone"), "address": quote.get("customer_address")}, salesperson=salesperson, subject=_clean(quote.get("title")), currency=currency, status=_clean(quote.get("lifecycle_status") or "draft"), created_at=_clean(quote.get("created_at")), valid_until=_clean(quote.get("valid_until")), layout=layout)
+    context = PdfDocumentContext(kind="quote", language=language, code=code, customer={"display_name": quote.get("customer_name"), "email": quote.get("customer_email"), "phone": quote.get("customer_phone"), "address": quote.get("customer_address")}, salesperson=salesperson, subject=_clean(quote.get("title")), currency=currency, status=_clean(quote.get("lifecycle_status") or "draft"), created_at=_clean(quote.get("created_at")), layout=layout)
     styles = _styles()
     copy = PDF_COPY[language]
     quote_items = quote.get("items") or []

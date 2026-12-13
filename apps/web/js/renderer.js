@@ -282,7 +282,7 @@
           return `
           <div class="gallery-slide" data-index="${idx}">
             <img ${idx === 0 && currentSelectionView === "device" ? (window.BenchShopImages?.attributes(url, 960) || `src="${escapeOptionHtml(url)}"`) : `data-gallery-source="${escapeOptionHtml(url)}"`} alt="${escapeOptionHtml(model.name)} ${escapeOptionHtml(imageLabel)} ${idx + 1}" width="${width}" height="${height}" loading="${idx === 0 ? "eager" : "lazy"}" ${idx === 0 ? 'fetchpriority="high"' : ""}
-                 onerror="this.src='assets/images/placeholder-option.svg'" />
+                 data-image-placeholder="assets/images/placeholder-option.svg" />
           </div>
         `;
         }
@@ -489,7 +489,7 @@
         const media = isTextOnly
           ? ""
           : `<div class="option-media">
-               <img ${window.BenchShopImages?.attributes(opt.image || "assets/images/placeholder-option.svg", 480) || `src="${opt.image || "assets/images/placeholder-option.svg"}"`} alt="" width="640" height="320" loading="lazy" onerror="this.src='assets/images/placeholder-option.svg'" />
+               <img ${window.BenchShopImages?.attributes(opt.image || "assets/images/placeholder-option.svg", 480) || `src="${opt.image || "assets/images/placeholder-option.svg"}"`} alt="" width="640" height="320" loading="lazy" data-image-placeholder="assets/images/placeholder-option.svg" />
              </div>`;
         const label = opt.name;
         return `
@@ -637,7 +637,7 @@
           : selected === opt.id;
         const media = opt.color
           ? `<div class="option-color" style="background-color: ${opt.color};" aria-label="${escapeOptionHtml(opt.name)} ${escapeOptionHtml(window.botenI18n?.t("colorSwatch") || "颜色")}"></div>`
-          : `<img ${window.BenchShopImages?.attributes(opt.image || "assets/images/placeholder-option.svg", 480) || `src="${opt.image || "assets/images/placeholder-option.svg"}"`} alt="" width="${opt.imageWidth || 640}" height="${opt.imageHeight || 320}" loading="lazy" onerror="this.src='assets/images/placeholder-option.svg'" />`;
+          : `<img ${window.BenchShopImages?.attributes(opt.image || "assets/images/placeholder-option.svg", 480) || `src="${opt.image || "assets/images/placeholder-option.svg"}"`} alt="" width="${opt.imageWidth || 640}" height="${opt.imageHeight || 320}" loading="lazy" data-image-placeholder="assets/images/placeholder-option.svg" />`;
 
         return `
           <div class="option-card option-card-config ${isActive ? "active" : ""}" data-option="${opt.id}" role="${isMulti ? "checkbox" : "radio"}"

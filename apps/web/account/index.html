@@ -9,10 +9,13 @@
   <link rel="icon" type="image/png" href="../tb/site/LOGO.png?v=20260831" />
   <link rel="stylesheet" href="../css/main.css?v=20261012-font-loading1" />
   <link rel="stylesheet" href="../css/components.css?v=20261118-inquiry-contact" />
-  <link rel="stylesheet" href="account.css?v=20261018-sensitive-reauth1" />
+  <link rel="stylesheet" href="account.css?v=20261121-share-header" />
   <link rel="stylesheet" href="../css/theme.css?v=20260913-theme2" />
   <script src="../js/runtime-config.js?v=20260911-8"></script>
-  <script src="account.js?v=20261119-profile-navigation" defer></script>
+  <link rel="stylesheet" href="../css/phone-country-picker.css?v=20261121" />
+  <script src="../js/phone-country-picker.js?v=20261121" defer></script>
+  <script src="../js/browser-session.js?v=20261208" defer></script>
+  <script src="account.js?v=20261208-session" defer></script>
   <script src="wechat-profile.js?v=20261115-wechat" defer></script>
 </head>
 <body class="profile-page">
@@ -77,11 +80,11 @@
       </section>
 
       <section class="profile-panel" data-account-content="account-contact" aria-labelledby="profile-contact-title" hidden>
-        <header class="profile-panel-header"><h1 id="profile-contact-title">联系方式</h1><p id="profile-contact-description">修改登录邮箱、国家和手机号。保存后需要重新登录。</p></header>
+        <header class="profile-panel-header"><h1 id="profile-contact-title">联系方式</h1><p id="profile-contact-description">修改登录邮箱、国家／地区和手机号。保存后需要重新登录。</p></header>
         <form id="profile-contact-form" class="profile-form" novalidate inert>
           <label><span id="profile-email-label">邮箱</span><input id="profile-email" name="email" type="email" autocomplete="email" spellcheck="false" /></label>
-          <label><span id="profile-country-label">国家</span><select id="profile-country" name="phone_country"></select></label>
-          <label><span id="profile-phone-label">手机号</span><span class="profile-phone-control"><span id="profile-calling-code" class="calling-code">+86</span><input id="profile-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" pattern="[0-9]{6,15}" /></span></label>
+          <label><span id="profile-country-label">国家／地区</span><select id="profile-country" name="phone_country" autocomplete="country"></select></label>
+          <label><span id="profile-phone-label">手机号</span><span class="profile-phone-control"><span id="profile-calling-code" class="calling-code">+86</span><input id="profile-phone" name="phone" type="tel" inputmode="numeric" autocomplete="tel-national" pattern="[0-9]{4,15}" /></span></label>
           <div id="profile-contact-status" class="profile-form-status" role="status" aria-live="polite"></div>
           <footer class="profile-form-actions"><button id="profile-contact-submit" class="btn btn-primary" type="submit">保存并重新登录</button></footer>
         </form>
@@ -96,9 +99,9 @@
       <section class="profile-panel" data-account-content="account-security" aria-labelledby="profile-security-title" hidden>
         <header class="profile-panel-header"><h1 id="profile-security-title">密码设置</h1><p id="profile-security-description">设置至少 8 个字符的新密码。修改后需要重新登录。</p></header>
         <form id="profile-password-form" class="profile-form" novalidate inert>
-          <label><span id="profile-current-password-label">当前密码</span><input id="profile-current-password" name="current_password" type="password" autocomplete="current-password" required /></label>
-          <label><span id="profile-new-password-label">新密码</span><input id="profile-new-password" name="new_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required /></label>
-          <label><span id="profile-confirm-password-label">确认新密码</span><input id="profile-confirm-password" name="confirm_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required /></label>
+          <div class="profile-password-field"><label for="profile-current-password" id="profile-current-password-label">当前密码</label><div><input id="profile-current-password" name="current_password" type="password" autocomplete="current-password" required /><button type="button" class="btn btn-secondary" data-profile-password-toggle="profile-current-password" aria-controls="profile-current-password" aria-pressed="false">显示</button></div></div>
+          <div class="profile-password-field"><label for="profile-new-password" id="profile-new-password-label">新密码</label><div><input id="profile-new-password" name="new_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required /><button type="button" class="btn btn-secondary" data-profile-password-toggle="profile-new-password" aria-controls="profile-new-password" aria-pressed="false">显示</button></div></div>
+          <div class="profile-password-field"><label for="profile-confirm-password" id="profile-confirm-password-label">确认新密码</label><div><input id="profile-confirm-password" name="confirm_password" type="password" minlength="8" maxlength="128" autocomplete="new-password" required /><button type="button" class="btn btn-secondary" data-profile-password-toggle="profile-confirm-password" aria-controls="profile-confirm-password" aria-pressed="false">显示</button></div></div>
           <div id="profile-password-status" class="profile-form-status" role="status" aria-live="polite"></div>
           <footer class="profile-form-actions"><button id="profile-password-submit" class="btn btn-primary" type="submit">修改密码并重新登录</button></footer>
         </form>

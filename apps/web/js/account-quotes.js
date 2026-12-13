@@ -112,6 +112,7 @@
       return;
     }
     const current = generation;
+    const originalLabel = trigger.textContent;
     trigger.disabled = true;
     try {
       if (action === "view") {
@@ -121,24 +122,17 @@
         dialog.querySelector('[data-action="back"]').focus({preventScroll:true});
         await acknowledge(id, quote.read_version, current);
       } else if (action === "pdf") {
-        const response = await fetch(`${window.BOTEN_API_BASE || ""}/api/v1${endpoint(id)}/pdf?lang=${lang()}&defer_read=true`,
-          {headers:{Authorization:`Bearer ${sessionStorage.getItem(USER_TOKEN_KEY)}`}});
-        if (!response.ok) throw new Error(t("下载失败，请重试。", "Download failed. Please try again."));
-        const blob = await response.blob();
-        if (current !== generation) return;
-        const url = URL.createObjectURL(blob), link = document.createElement("a");
-        link.href = url;
-        link.download = response.headers.get("Content-Disposition")?.match(/filename="([^"]+)"/)?.[1] || "BOTEN.pdf";
-        document.body.append(link); link.click(); link.remove();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
-        await acknowledge(id, response.headers.get("X-Quote-Read-Version"), current);
+        trigger.textContent = t("正在下载…", "Downloading…");
+        const version = await window.downloadBenchShopPdf(`${window.BOTEN_API_BASE || ""}/api/v1${endpoint(id)}/pdf?lang=${lang()}&defer_read=true`,
+          { token: sessionStorage.getItem(USER_TOKEN_KEY), accountId: currentUser?.id, language: lang(), canDownload: () => current === generation });
+        try { await acknowledge(id, version, current); } catch (_) { void refreshCount(); }
         if (current === generation && dialog.open) {
           render();
           Array.from(dialog.querySelectorAll('[data-action="pdf"]')).find(node => node.dataset.id === id)?.focus({preventScroll:true});
         }
       }
     } catch (error) { if (current === generation && dialog.open) status(error.message); }
-    finally { trigger.disabled = false; }
+    finally { trigger.disabled = false; trigger.textContent = originalLabel; }
   });
   dialog.addEventListener("close", () => {
     ++generation; loading = false;

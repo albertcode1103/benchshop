@@ -20,11 +20,11 @@ MAX_KEYS = 10000
 _last_cleanup = 0.0
 
 
-def enforce(key: str, limit: int, window_seconds: int) -> None:
+def enforce(key: str, limit: int, window_seconds: int) -> float:
     global _last_cleanup
-    now = monotonic()
-    cutoff = now - window_seconds
     with _lock:
+        now = monotonic()
+        cutoff = now - window_seconds
         if now - _last_cleanup >= 60 or len(_events) >= MAX_KEYS:
             for expired_key in list(_events):
                 if _expires.get(expired_key, 0) <= now:
@@ -45,6 +45,22 @@ def enforce(key: str, limit: int, window_seconds: int) -> None:
             )
         events.append(now)
         _expires[key] = now + window_seconds
+        return now
+
+
+def refund(key: str, admitted_at: float) -> None:
+    """Remove one successful attempt without clearing another user's failures."""
+    with _lock:
+        events = _events.get(key)
+        if not events:
+            return
+        try:
+            events.remove(admitted_at)
+        except ValueError:
+            return
+        if not events:
+            _events.pop(key, None)
+            _expires.pop(key, None)
 
 
 def clear(key: str) -> None:

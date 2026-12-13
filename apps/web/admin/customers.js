@@ -14,6 +14,7 @@ function syncCustomerWorkspaceControls() {
   $(".customer-business-table th:nth-child(4)").textContent = scope === "all" ? "注册日期" : "最近更新";
   $("#add-customer-profile").hidden = scope !== "created" && scope !== "mine";
   $("#customer-workspace-history").hidden = scope === "all";
+  $("#customer-workspace-scope").hidden = scope !== "mine";
   $("#customer-workspace-description").textContent = {
     all: "查看网站注册客户。认领后可在「我认领的」中管理。",
     claimed: "管理当前由我负责的已认领客户。",
@@ -22,18 +23,56 @@ function syncCustomerWorkspaceControls() {
   }[scope];
 }
 
-function switchCustomerWorkspace(scope = "created", ownership = "all", query = "") {
-  customerWorkspace.scope = scope;
-  customerWorkspace.ownership = (scope === "claimed" && ownership === "unclaimed")
-    || (scope === "created" && ownership === "claimed") ? "all" : ownership || "all";
-  customerProfileList.page = 1;
-  state.customerProfiles = [];
-  state.customerProfileQuery = query.trim();
+function setCustomerWorkspaceFilters(scope, ownership, query, page = 1) {
+  clearTimeout(customerProfileSearchTimer);
+  scope = ["all", "claimed", "created", "mine"].includes(scope) ? scope : "created";
+  if (!["claimed", "unclaimed"].includes(ownership) || (scope === "claimed" && ownership === "unclaimed")
+    || (scope === "created" && ownership === "claimed")) ownership = "all";
+  query = (query || "").trim().slice(0, 200);
+  if (!Number.isSafeInteger(page) || page < 1) page = 1;
+  if (customerWorkspace.scope !== scope || customerWorkspace.ownership !== ownership || state.customerProfileQuery !== query) {
+    state.customerProfiles = [];
+    Object.assign(customerProfileList, { total: 0, loaded: false });
+  }
+  Object.assign(customerWorkspace, { scope, ownership });
+  customerProfileList.page = page;
+  state.customerProfileQuery = query;
   $("#customer-profile-query").value = query;
   syncCustomerWorkspaceControls();
+}
+
+function syncCustomerWorkspaceUrl() {
+  const url = new URL(location.href);
+  const { scope, ownership } = customerWorkspace;
+  const filters = {
+    customerScope: scope === "created" ? "" : scope,
+    customerOwnership: ownership === "all" ? "" : ownership,
+    customerQuery: state.customerProfileQuery,
+    customerPage: customerProfileList.page > 1 ? customerProfileList.page : "",
+  };
+  for (const [key, value] of Object.entries(filters)) {
+    if (value === "") url.searchParams.delete(key);
+    else url.searchParams.set(key, value);
+  }
+  history.replaceState(null, "", `${url.pathname}${url.search}${url.hash}`);
+}
+
+function restoreCustomerWorkspaceUrl() {
+  const filters = new URLSearchParams(location.search);
+  setCustomerWorkspaceFilters(filters.get("customerScope"), filters.get("customerOwnership"),
+    filters.get("customerQuery"), Number(filters.get("customerPage") || 1));
+}
+
+function switchCustomerWorkspace(scope = "created", ownership = "all", query = "") {
+  setCustomerWorkspaceFilters(scope, ownership, query);
   return loadCustomerProfiles();
 }
 window.switchCustomerWorkspace = switchCustomerWorkspace;
+
+function navigateCustomerWorkspace(scope, ownership) {
+  setCustomerWorkspaceFilters(scope, ownership, "");
+  return activeAdminView === "customer-profiles" ? loadCustomerProfiles() : switchView("customer-profiles");
+}
 
 function customerAction(action, label, value = "", className = "table-action") {
   return `<button type="button" class="${className}" data-customer-action="${action}" data-customer-id="${escapeHtml(value)}">${escapeHtml(label)}</button>`;
@@ -44,6 +83,7 @@ function customerWorkspaceRow(row) {
   const name = row.display_name || row.email || row.phone || "未命名客户";
   const contacts = [row.email, row.phone].filter(value => value && value !== name);
   const status = all ? (!row.enabled ? "已停用" : row.owner_name || "未认领") : (row.linked_user_id ? "已关联账号" : "手动客户");
+  const statusStyle = all ? (!row.enabled ? "off" : row.owner_id ? "good" : "") : (row.linked_user_id ? "good" : "");
   const view = customerAction(all ? "account" : "profile", "查看", row.id);
   const edit = !all && !row.archived_at ? customerAction("edit", "编辑", row.id) : "";
   const more = all && row.enabled && !row.owner_id ? customerAction("account", "开始跟进", row.id)
@@ -51,33 +91,76 @@ function customerWorkspaceRow(row) {
   const actions = businessRowActions("更多客户操作", view, edit, more, all ? "请从对应的客户资料编辑" : "客户资料已归档");
   return `<tr><td><strong>${escapeHtml(name)}</strong></td>
     <td data-label="联系方式">${contacts.length ? renderCustomerLines("", contacts[0], contacts[1], true) : "—"}</td>
-    <td data-label="${all ? "跟进状态" : "关联账号"}"><span class="badge">${escapeHtml(status)}</span></td>
+    <td data-label="${all ? "跟进状态" : "关联账号"}"><span class="badge ${statusStyle}">${escapeHtml(status)}</span></td>
     <td data-label="${all ? "注册日期" : "最近更新"}">${escapeHtml(formatDate(all ? row.created_at : row.updated_at))}</td>
     <td class="align-right">${actions}</td></tr>`;
 }
 
 function customerDialog(title, body, footer = "") {
   const opener = document.activeElement;
+  const openerMenu = opener?.closest("details")?.querySelector("summary");
   const dialog = document.createElement("dialog");
-  dialog.className = "product-dialog quote-history-dialog";
+  dialog.className = "product-dialog quote-history-dialog customer-operation-dialog";
   const titleId = "customer-detail-" + (++customerDialogSequence);
   dialog.setAttribute("aria-labelledby", titleId);
   dialog.innerHTML = `<form method="dialog" class="dialog-card quote-history-card"><header><h2 id="${titleId}">${escapeHtml(title)}</h2>
     <button type="button" class="icon-button" aria-label="关闭" value="close">×</button></header>
-    <div class="quote-history-body">${body}<p data-feedback role="status" aria-live="polite"></p></div>
+    <div class="quote-history-body"><div class="customer-operation-fields" aria-busy="false">${body}</div><p data-feedback role="status"></p></div>
     <footer>${footer}<button type="button" class="button button-secondary" value="close">关闭</button></footer></form>`;
   dialog.addEventListener("click", event => {
-    if (event.target.closest('button[value="close"]')) dialog.close();
+    if (!dialog.dataset.saving && event.target.closest('button[value="close"]')) dialog.close();
   });
+  dialog.addEventListener("cancel", event => { if (dialog.dataset.saving) event.preventDefault(); });
   dialog.querySelector("form").addEventListener("submit", event => {
     event.preventDefault();
     const search = dialog.querySelector('[data-customer-action="search"]');
     if (search && !search.disabled) search.click();
   });
-  dialog.addEventListener("close", () => { dialog.remove(); if (opener?.isConnected) opener.focus({preventScroll:true}); }, {once:true});
+  dialog.addEventListener("close", () => {
+    dialog.remove();
+    const focused = document.activeElement;
+    if (focused !== document.body && focused !== opener && focused !== openerMenu) return;
+    for (const candidate of [opener, openerMenu, activeAdminView === "customer-profiles" ? $("#customer-profile-query") : $("#quote-query")]) {
+      if (!candidate?.isConnected) continue;
+      candidate.focus({ preventScroll: true });
+      if (document.activeElement === candidate) break;
+    }
+  }, {once:true});
   document.body.append(dialog);
   dialog.showModal();
+  dialog.querySelector("[data-search]")?.focus();
   return dialog;
+}
+
+function customerDialogFeedback(dialog, message = "", state = "") {
+  dialog.querySelector(".customer-operation-fields").setAttribute("aria-busy", String(state === "loading"));
+  const feedback = dialog.querySelector("[data-feedback]");
+  feedback.classList.toggle("error", state === "error");
+  feedback.textContent = message;
+}
+
+async function searchCustomerAccounts(dialog, title, resultAction, emptyMessage) {
+  const input = dialog.querySelector("[data-search]");
+  const button = dialog.querySelector('[data-customer-action="search"]');
+  const results = dialog.querySelector("[data-results]");
+  const query = input.value.trim();
+  results.replaceChildren();
+  if (!query) { customerDialogFeedback(dialog, "请输入客户信息。", "error"); input.focus(); return; }
+  const wasSearchFocused = document.activeElement === button;
+  await runButtonAction(button, "搜索中…", async () => {
+    input.readOnly = true;
+    customerDialogFeedback(dialog, "正在搜索客户账号…", "loading");
+    try {
+      const {items} = await api(`${CUSTOMER_WORKSPACE_API}?${new URLSearchParams({scope:"all",query})}`);
+      if (!dialog.open) return;
+      if (items.length) results.innerHTML = customerActivity(title, items.map(row =>
+        customerActivityRow(row.display_name || row.email || row.phone, [row.email,row.phone,row.owner_name].filter(Boolean).join(" · "), resultAction(row))));
+      customerDialogFeedback(dialog, items.length ? "" : emptyMessage);
+    } catch (error) {
+      if (dialog.open) customerDialogFeedback(dialog, error.message, "error");
+    } finally { input.readOnly = false; }
+  });
+  if (dialog.open && wasSearchFocused && document.activeElement === document.body) button.focus();
 }
 
 function customerActivity(title, entries) {
@@ -86,6 +169,52 @@ function customerActivity(title, entries) {
 
 function customerActivityRow(title, suffix, action = "") {
   return `<li><strong>${escapeHtml(title)}</strong><small>${escapeHtml(suffix)}</small>${action}</li>`;
+}
+
+function appendCustomerHistory(body, title, rows, hasMore, cursor, path, renderRow) {
+  body.insertAdjacentHTML("beforeend", customerActivity(title, rows.map(renderRow)));
+  if (!hasMore) return;
+  const section = body.lastElementChild;
+  const list = section.querySelector("ul");
+  section.insertAdjacentHTML("beforeend", '<button type="button" class="button button-quiet">加载更多</button><span role="status"></span>');
+  const button = section.querySelector(":scope > button");
+  const feedback = button.nextElementSibling;
+  let page = 1;
+  let reload = false;
+  button.addEventListener("click", async () => {
+    if (button.getAttribute("aria-disabled") === "true") return;
+    button.setAttribute("aria-disabled", "true");
+    section.setAttribute("aria-busy", "true");
+    button.textContent = "加载中…";
+    feedback.textContent = "";
+    try {
+      const params = new URLSearchParams(cursor ? {cursor} : {page:page + 1});
+      const result = await api(reload ? path : `${path}?${params}`);
+      const previousLast = list.lastElementChild;
+      const scrollTop = body.scrollTop;
+      const markup = result.items.map(renderRow).join("");
+      if (reload) list.innerHTML = markup || '<li class="empty">暂无记录</li>';
+      else list.insertAdjacentHTML("beforeend", markup);
+      page = reload ? 1 : page + 1;
+      cursor = result.next_cursor;
+      button.textContent = "加载更多";
+      if (document.activeElement === button) {
+        const next = reload ? list.firstElementChild : previousLast?.nextElementSibling || previousLast;
+        const target = next?.querySelector("button") || next;
+        if (target) { if (!target.matches("button")) target.tabIndex = -1; target.focus({preventScroll:true}); }
+      }
+      if (!result.has_more) button.remove();
+      body.scrollTop = scrollTop;
+      reload = false;
+    } catch (error) {
+      feedback.textContent = error.message;
+      if (error.status === 410) reload = true;
+      button.textContent = reload ? "重新加载" : "重试";
+    } finally {
+      section.removeAttribute("aria-busy");
+      button.removeAttribute("aria-disabled");
+    }
+  });
 }
 
 function customerActivityDate(value) { return value ? formatDateTime(value) : ""; }
@@ -123,16 +252,6 @@ async function showCustomerDetail(scope, id) {
     const info = `<section class="share-detail-group"><header><h3>基本资料</h3></header>
       <dl class="business-quote-fields">${fields.map(([label,value]) => `<dt>${label}</dt><dd>${escapeHtml(value || "—")}</dd>`).join("")}</dl></section>
       ${match ? `<div class="business-detail-form">${match}</div>` : ""}`;
-    const accountActivities = account ? [
-      customerActivity("分享", data.shares.map(row => customerActivityRow(row.title || row.code,
-        [row.code, customerActivityDate(row.created_at)].join(" · "), row.active && new Date(row.expires_at) > new Date()
-          ? customerAction("share", "查看", row.code) : ""))),
-      customerActivity("询价", data.inquiries.map(row => customerActivityRow(row.inquiry_number,
-        customerActivityDate(row.created_at), customerAction("inquiry", "查看", row.id)))),
-    ].join("") : "";
-    const quoteActivity = customerActivity(account ? "客户收到的报价" : "报价", data.quotes.map(row => customerActivityRow(
-      row.title || row.quote_number || "报价单", [row.quote_number, customerActivityDate(row.delivered_at || row.updated_at)].filter(Boolean).join(" · "),
-      row.prices_hidden || row.unavailable ? "" : customerAction(account ? "received" : "quote", "查看", row.id))));
     const primary = account && customer.enabled && !data.owner ? customerAction("claim", "开始跟进", id, "button button-primary")
       : canQuote ? customerAction("new-quote", "创建报价", id, "button button-primary") : "";
     const edit = profileForAccount || !account && !customer.archived_at
@@ -145,7 +264,19 @@ async function showCustomerDetail(scope, id) {
       !account && !customer.linked_user_id && !customer.archived_at ? customerAction("archive", "归档", id, "table-action danger") : "",
     ].join("");
     title.textContent = name;
-    body.innerHTML = info + accountActivities + quoteActivity + '<p data-feedback role="status" aria-live="polite"></p>';
+    body.innerHTML = info;
+    if (account) {
+      appendCustomerHistory(body, "分享", data.shares, data.has_more?.shares, data.next_cursor?.shares, path+"/activity/shares",
+        row => customerActivityRow(row.title || row.code, [row.code, customerActivityDate(row.created_at)].join(" · "),
+          row.active && new Date(row.expires_at) > new Date() ? customerAction("share", "查看", row.code) : ""));
+      appendCustomerHistory(body, "询价", data.inquiries, data.has_more?.inquiries, data.next_cursor?.inquiries, path+"/activity/inquiries",
+        row => customerActivityRow(row.inquiry_number, customerActivityDate(row.created_at), customerAction("inquiry", "查看", row.id)));
+    }
+    appendCustomerHistory(body, account ? "客户收到的报价" : "报价", data.quotes, data.has_more?.quotes, data.next_cursor?.quotes,
+      path + (account ? "/activity/quotes" : "/quotes"), row => customerActivityRow(row.title || row.quote_number || "报价单",
+        [row.quote_number, customerActivityDate(row.delivered_at || row.updated_at)].filter(Boolean).join(" · "),
+        row.prices_hidden || row.unavailable ? "" : customerAction(account ? "received" : "quote", "查看", row.id)));
+    body.insertAdjacentHTML("beforeend", '<p data-feedback role="status" aria-live="polite"></p>');
     footer.innerHTML = (more ? businessActionMenu("更多客户详情操作", more) : "") + edit + primary;
     dialog.addEventListener("click", event => {
       const button = event.target.closest("[data-customer-action]");
@@ -182,13 +313,17 @@ async function showCustomerDetail(scope, id) {
 }
 
 async function showFormerCustomerWork() {
-  const {items} = await api(`${CUSTOMER_WORKSPACE_API}/handoffs`);
-  const dialog = customerDialog("已交接报价", customerActivity("交接时留存的报价", items.map(row =>
-    customerActivityRow(row.title || row.quote_number, customerActivityDate(row.created_at),
-      customerAction("quote-history", "查看快照", row.quote_id)))));
-  dialog.addEventListener("click", event => {
-    const button = event.target.closest('[data-customer-action="quote-history"]');
-    if (button) void viewQuoteHistory(button.dataset.customerId);
+  const path = `${CUSTOMER_WORKSPACE_API}/handoffs`;
+  return openBusinessDetail("handoffs", "已交接报价", async ({body}) => {
+    const {items, has_more, next_cursor} = await api(path);
+    body.replaceChildren();
+    appendCustomerHistory(body, "交接时留存的报价", items, has_more, next_cursor, path, row =>
+      customerActivityRow(row.title || row.quote_number, customerActivityDate(row.created_at),
+        customerAction("quote-history", "查看快照", row.quote_id)));
+    body.addEventListener("click", event => {
+      const button = event.target.closest('[data-customer-action="quote-history"]');
+      if (button) void viewQuoteHistory(button.dataset.customerId);
+    });
   });
 }
 
@@ -199,35 +334,21 @@ function chooseCustomerRecipient(quote) {
       <input type="search" data-search maxlength="200" value="${escapeHtml(initial)}"></label>
       <div data-results></div>`, customerAction("search", "搜索", "", "button button-primary"));
     let selected = null;
-    const candidates = new Map();
-    async function search() {
-      const feedback = dialog.querySelector("[data-feedback]");
-      const query = dialog.querySelector("[data-search]").value.trim();
-      if (!query) { feedback.textContent = "请输入客户信息。"; return; }
-      const result = await api(`${CUSTOMER_WORKSPACE_API}?${new URLSearchParams({scope:"all",query})}`);
-      if (!dialog.open) return;
-      candidates.clear();
-      result.items.forEach(item => candidates.set(item.id,item));
-      feedback.textContent = result.total ? "" : "没有找到注册账号，可以先下载报价 PDF。";
-      dialog.querySelector("[data-results]").innerHTML = customerActivity("注册客户", result.items.map(row =>
-        customerActivityRow(row.display_name || row.email || row.phone, [row.email,row.phone,row.owner_name].filter(Boolean).join(" · "),
-          row.enabled && (!row.owner_id || row.owner_id === state.user?.id || state.user?.role === "admin")
-            ? customerAction("select", "选择", row.id) : "")));
-    }
+    const search = () => searchCustomerAccounts(dialog, "注册客户", row =>
+      row.enabled && (!row.owner_id || row.owner_id === state.user?.id || state.user?.role === "admin")
+        ? customerAction("select", "选择", row.id) : "", "没有找到注册账号，可以先下载报价 PDF。");
     dialog.addEventListener("close", () => resolve(selected), {once:true});
     dialog.addEventListener("click", event => {
       const button = event.target.closest("[data-customer-action]");
       if (!button) return;
       if (button.dataset.customerAction === "select") {
-        selected = candidates.get(button.dataset.customerId) || null;
+        selected = { id: button.dataset.customerId };
         dialog.close();
       } else {
-        void runButtonAction(button, "搜索中…", search).catch(error => {
-          dialog.querySelector("[data-feedback]").textContent = error.message;
-        });
+        void search();
       }
     });
-    if (initial) void search().catch(error => { dialog.querySelector("[data-feedback]").textContent = error.message; });
+    if (initial) void search();
   });
 }
 
@@ -241,26 +362,58 @@ function customerReceivedQuote(path, id) {
   });
 }
 
-async function customerTransfer(id, parent) {
+function customerTransfer(id, parent) {
   const path = `${CUSTOMER_WORKSPACE_API}/accounts/${encodeURIComponent(id)}/transfer`;
-  const {items} = await api(`${CUSTOMER_WORKSPACE_API}/assignees`);
-  const dialog = customerDialog("转交客户", `<label><span>接收业务员</span><select data-assignee>${items.map(item =>
-    `<option value="${escapeHtml(item.id)}">${escapeHtml(item.display_name || item.email)}</option>`).join("")}</select></label><div data-preview></div>`,
+  const dialog = customerDialog("转交客户", `<label><span>接收业务员</span><select data-assignee disabled></select></label><div data-preview></div>`,
     customerAction("preview", "预览交接", "", "button button-primary"));
+  const select = dialog.querySelector("[data-assignee]");
+  const preview = dialog.querySelector("[data-preview]");
+  const button = dialog.querySelector('[data-customer-action="preview"]');
   let transfer = null;
-  dialog.querySelector("[data-assignee]").addEventListener("change", () => {
-    transfer = null; dialog.querySelector("[data-preview]").replaceChildren();
-    dialog.querySelector("[data-customer-action]").textContent = "预览交接";
+  let assigneesLoaded = false;
+  select.addEventListener("change", () => {
+    transfer = null;
+    preview.replaceChildren();
+    button.textContent = "预览交接";
+    customerDialogFeedback(dialog);
   });
-  dialog.querySelector("[data-customer-action]").addEventListener("click", event => {
-    const button = event.currentTarget;
+  function loadAssignees() {
+    const previousFocus = document.activeElement;
+    const focusAfterLoad = previousFocus === button || previousFocus === dialog.querySelector("header button");
+    return runButtonAction(button, "加载中…", async () => {
+      customerDialogFeedback(dialog, "正在加载接收业务员…", "loading");
+      try {
+        const {items} = await api(`${CUSTOMER_WORKSPACE_API}/assignees`);
+        if (!dialog.open) return;
+        assigneesLoaded = true;
+        select.replaceChildren(...items.map(item => new Option(item.display_name || item.email, item.id)));
+        select.disabled = !items.length;
+        customerDialogFeedback(dialog, items.length ? "" : "暂无可接收的业务员。");
+      } catch (error) {
+        if (dialog.open) customerDialogFeedback(dialog, error.message, "error");
+      }
+    }).finally(() => {
+      button.textContent = assigneesLoaded ? "预览交接" : "重试";
+      button.disabled = assigneesLoaded && !select.value;
+      if (dialog.open && focusAfterLoad && [document.body, previousFocus].includes(document.activeElement)) {
+        const target = [select, button, dialog.querySelector("header button")].find(control => !control.disabled);
+        target.focus();
+      }
+    });
+  }
+  button.addEventListener("click", () => {
+    if (!assigneesLoaded) { void loadAssignees(); return; }
     void runButtonAction(button, "处理中…", async () => {
-      const target = dialog.querySelector("[data-assignee]").value;
-      const feedback = dialog.querySelector("[data-feedback]");
+      const target = select.value;
+      const saving = Boolean(transfer);
+      select.disabled = true;
+      if (saving) dialog.dataset.saving = "true";
+      customerDialogFeedback(dialog, saving ? "正在转交客户…" : "正在加载交接预览…", "loading");
       try {
         if (!transfer) {
           transfer = await api(`${path}/preview`, {method:"POST", body:JSON.stringify({target})});
-          dialog.querySelector("[data-preview]").innerHTML = customerActivity("未完成询价",
+          if (!dialog.open) return;
+          preview.innerHTML = customerActivity("未完成询价",
             transfer.inquiries.map(row => customerActivityRow(row.inquiry_number, row.status)))
             + customerActivity("报价", transfer.quotes.map(row => customerActivityRow(row.quote_number || row.title, quoteLifecycleLabel(row.lifecycle_status))))
             + (transfer.profile_differences.length ? "<p>接收方已有不同的客户资料。保留已有内容，只补齐空白字段。</p>" : "");
@@ -269,37 +422,55 @@ async function customerTransfer(id, parent) {
           dialog.close(); parent.close(); await loadCustomerProfiles(); await showCustomerDetail("account", id);
           document.dispatchEvent(new CustomEvent("business-data-changed"));
         }
-        feedback.textContent = "";
-      } catch (error) { feedback.textContent = error.message; transfer = null; }
-    }).finally(() => { if (dialog.open) button.textContent = transfer ? "确认转交" : "预览交接"; });
+        if (dialog.open) customerDialogFeedback(dialog);
+      } catch (error) {
+        transfer = null;
+        if (dialog.open) { preview.replaceChildren(); customerDialogFeedback(dialog, error.message, "error"); }
+      } finally {
+        select.disabled = false;
+        delete dialog.dataset.saving;
+      }
+    }).finally(() => {
+      if (!dialog.open) return;
+      button.textContent = transfer ? "确认转交" : "预览交接";
+      if (document.activeElement === document.body) button.focus();
+    });
   });
+  void loadAssignees();
 }
 
-async function customerLink(profileId, parent) {
+function customerLink(profileId, parent) {
   const dialog = customerDialog("关联客户账号", `<label><span>姓名、电话或邮箱</span><input type="search" data-search maxlength="200"></label><div data-results></div>`,
     customerAction("search", "搜索", "", "button button-primary"));
+  const search = dialog.querySelector('[data-customer-action="search"]');
+  const input = dialog.querySelector("[data-search]");
   dialog.addEventListener("click", event => {
     const button = event.target.closest("[data-customer-action]");
-    if (!button) return;
+    if (!button || dialog.dataset.saving) return;
+    if (button === search) {
+      void searchCustomerAccounts(dialog, "匹配账号", row =>
+        row.enabled && (!row.owner_id || row.owner_id === state.user?.id)
+          ? customerAction("bind", "确认关联", row.id) : "", "没有找到注册账号。");
+      return;
+    }
     void runButtonAction(button, "处理中…", async () => {
-      const feedback = dialog.querySelector("[data-feedback]");
+      dialog.dataset.saving = "true";
+      search.disabled = input.readOnly = true;
+      customerDialogFeedback(dialog, "正在关联客户账号…", "loading");
       try {
-        if (button.dataset.customerAction === "search") {
-          const query = dialog.querySelector("[data-search]").value.trim();
-          if (!query) { feedback.textContent = "请输入客户信息。"; return; }
-          const result = await api(`${CUSTOMER_WORKSPACE_API}?${new URLSearchParams({scope:"all",query})}`);
-          dialog.querySelector("[data-results]").innerHTML = customerActivity("匹配账号", result.items.map(row =>
-            customerActivityRow(row.display_name || row.email || row.phone, [row.email,row.phone,row.owner_name].filter(Boolean).join(" · "),
-              row.enabled && (!row.owner_id || row.owner_id === state.user?.id) ? customerAction("bind", "确认关联", row.id) : "")));
-        } else if (button.dataset.customerAction === "bind") {
-          await api(`${CUSTOMER_WORKSPACE_API}/accounts/${encodeURIComponent(button.dataset.customerId)}/claim`, {
-            method:"POST", body:JSON.stringify({profile_id:profileId})
-          });
-          dialog.close(); parent.close(); await loadCustomerProfiles(); await showCustomerDetail("profile", profileId);
-          document.dispatchEvent(new CustomEvent("business-data-changed"));
-        }
-        feedback.textContent = "";
-      } catch (error) { feedback.textContent = error.message; }
+        await api(`${CUSTOMER_WORKSPACE_API}/accounts/${encodeURIComponent(button.dataset.customerId)}/claim`, {
+          method:"POST", body:JSON.stringify({profile_id:profileId})
+        });
+        dialog.close(); parent.close(); await loadCustomerProfiles(); await showCustomerDetail("profile", profileId);
+        document.dispatchEvent(new CustomEvent("business-data-changed"));
+      } catch (error) {
+        if (dialog.open) customerDialogFeedback(dialog, error.message, "error");
+      } finally {
+        delete dialog.dataset.saving;
+        search.disabled = input.readOnly = false;
+      }
+    }).finally(() => {
+      if (dialog.open && document.activeElement === document.body) button.focus();
     });
   });
 }
@@ -311,7 +482,11 @@ document.addEventListener("DOMContentLoaded", () => {
   $("#add-customer-profile").insertAdjacentHTML("beforebegin",
     '<button id="customer-workspace-history" type="button" class="button button-quiet">已交接报价</button>');
   $("#customer-workspace-history").addEventListener("click", () => void showFormerCustomerWork().catch(error => showToast(error.message,"error")));
-  syncCustomerWorkspaceControls();
+  restoreCustomerWorkspaceUrl();
+  $("[data-clear-customer-scope]").addEventListener("click", () => {
+    void switchCustomerWorkspace("created", customerWorkspace.ownership, $("#customer-profile-query").value);
+    $("#customer-workspace-source").focus({ preventScroll: true });
+  });
   panel.addEventListener("click", event => {
     const button = event.target.closest("[data-customer-action]");
     if (!button) return;

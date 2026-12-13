@@ -1,258 +1,61 @@
-# BOTEN 后端服务
+# BenchShop API 开发指南
 
-2026-10-23 起后端位于 `services/api/backend`。以下命令从仓库根目录执行，并让 `services/api` 进入 `PYTHONPATH`。
-
-后端基于 FastAPI 和 SQLite，为用户选配页与管理后台提供产品目录、认证、配置保存、分享码、报价和管理接口。默认监听 `127.0.0.1:8001`，静态网站通过 `deploy.local_dev_server` 提供。
+后端为 Python 3.12、FastAPI、SQLite 和 ReportLab。下列命令从仓库根目录运行。源代码位于 `services/api/backend/`，根目录的 `backend/` 是默认的本地数据位置。目录维护、询价、报价等改动可先按[业务入口图](../../../README.md#业务功能与修改入口)定位。
 
 ## 快速启动
 
-首次安装：
+首次建立环境并安装开发依赖。已有项目虚拟环境可从第二段开始。
 
 ```powershell
-$env:PYTHONPATH = (Join-Path $PWD 'services\api')
 py -3.12 -m venv services\api\backend\.venv312
-.\services\api\backend\.venv312\Scripts\python.exe -m pip install -r .\services\api\backend\requirements-dev.txt -c .\services\api\backend\constraints-py312.txt
+.\services\api\backend\.venv312\Scripts\python.exe -m pip install -r services\api\backend\requirements-dev.txt -c services\api\backend\constraints-py312.txt
 ```
 
-如果 Windows 系统代理可用于浏览器，但 pip 报 `ProxyError`，可把代理明确写成 HTTP 代理协议（端口按本机软件调整）：
+为一次合成验证建立独立目录。以下设置和 API 启动命令在同一个 PowerShell 窗口运行。
 
 ```powershell
-.\services\api\backend\.venv312\Scripts\python.exe -m pip install -r .\services\api\backend\requirements-dev.txt --proxy http://127.0.0.1:10808
-```
-
-日常启动 API：
-
-```powershell
-$env:PYTHONPATH = (Join-Path $PWD 'services\api')
+$devData = Join-Path ([IO.Path]::GetTempPath()) ("benchshop-dev-" + [guid]::NewGuid())
+$env:PYTHONPATH = (Resolve-Path services\api).Path
+$env:BOTEN_ENV = "development"
+$env:BOTEN_DATABASE_PATH = Join-Path $devData "synthetic.db"
+$env:BOTEN_UPLOAD_DIR = Join-Path $devData "uploads"
+$env:BOTEN_WECHAT_WEB_ENABLED = "0"
+.\services\api\backend\.venv312\Scripts\python.exe -m backend.database_upgrade --initialize
+.\services\api\backend\.venv312\Scripts\python.exe -m backend.seed
 .\services\api\backend\.venv312\Scripts\python.exe -m uvicorn backend.main:app --host 127.0.0.1 --port 8001
 ```
 
-另开窗口启动前端：
+在第二个窗口从同一仓库根运行静态站。打开 `http://127.0.0.1:8081/`、`/account/` 或 `/admin/`；静态站同域转发 `/api/`。接口文档在本机 API 的 `http://127.0.0.1:8001/docs`。继续同一批合成数据时复用第一次的目录和环境变量；只在新库首次导入演示目录。`backend.create_admin` 可在同一隔离环境交互式创建测试管理员。
 
 ```powershell
 .\services\api\backend\.venv312\Scripts\python.exe -m deploy.local_dev_server --mode isolated --port 8081
 ```
 
-访问：
+## 数据库、健康检查与文件
 
-- API 文档：`http://127.0.0.1:8001/docs`
-- 健康检查：`http://127.0.0.1:8001/api/v1/health`
-- 用户端：`http://127.0.0.1:8081/`
-- 后台：`http://127.0.0.1:8081/admin/`
+- [统一升级入口](database_upgrade.py) 在本机新库可初始化。已有库先查项目核心表和 Alembic 修订，跨版本升级先做迁移前备份，最后检查完整性与外键。缺表、缺版本或版本未知时先核对源库及备份。容器入口使用 `--require-existing`。0039 开发节点的迁移头为 `20261118_0039`。[迁移源码](migrations/versions)
+- `GET /api/v1/health` 用于检查进程响应。`GET /api/v1/ready` 以只读连接查迁移版本和产品表；失败时外部返回 503，内部记录阶段、SQLite 错误码和耗时。两项须分别观察。[诊断实现](readiness.py)
+- `BOTEN_DATABASE_PATH`、`BOTEN_UPLOAD_DIR` 分别指向 SQLite 和目录上传。备份恢复须同时考虑图片引用。[维护命令](database_maintenance.py) 的 `check`、`backup` 和 `restore` 处理数据库文件；恢复先在临时副本升级并核验，通过后才替换目标。生产停写、双端备份和回退按[发布规则](../../../docs/project-execution-rules.md)执行。
+- `BOTEN_CORS_ORIGINS` 配置明确来源。浏览器的同源入口由 [runtime-config.js](../../../apps/web/js/runtime-config.js) 提供。目录由 API 返回，`data.js` 供初次导入使用。
+- `BOTEN_PDF_FONT_PATH` 可覆盖字体；[PDF 服务](pdf_service.py) 使用本地字体、品牌标志和图片生成文件。含价、无价、图文、文件编号及跨页表头见[文档规范](../../../docs/commerce-content-aggregation-standard.md#10-pdf-文档规范)。
 
-## 数据库与初始化
+## 业务接口与数据边界
 
-数据库默认路径为仓库根目录下的 `backend/boten.db`（`BOTEN_DATABASE_PATH` 可覆盖）。API 启动时会创建缺失的表和兼容字段，但不会自动导入产品目录。
+下表路径均相对于 `/api/v1`。接口模型以代码及本机 OpenAPI 为准。
 
-全新空数据库首次导入：
-
-```powershell
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.seed
-```
-
-`backend.seed` 从 `apps/web/js/data.js` 导入基础产品、颜色、分类、公共配置和机型映射。它会更新相同编号的数据，因此已经在管理后台维护过目录后不要反复执行。导入或升级前先备份数据库。
-
-### Alembic 迁移
-
-全新数据库应先执行迁移，再导入初始目录：
-
-```powershell
-.\services\api\backend\.venv312\Scripts\python.exe -m alembic -c alembic.ini upgrade head
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.seed
-```
-
-现有 `boten.db` 已具备当前字段但尚无 Alembic 版本记录时，先备份，再标记当前基线：
-
-```powershell
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.database_maintenance backup --keep 30
-.\services\api\backend\.venv312\Scripts\python.exe -m alembic -c alembic.ini stamp 20260831_0002
-```
-
-以后更新代码后统一执行：
-
-```powershell
-.\services\api\backend\.venv312\Scripts\python.exe -m alembic -c alembic.ini upgrade head
-```
-
-### 备份、恢复和数据审计
-
-```powershell
-# 检查当前数据库
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.database_maintenance check
-
-# 创建经过 quick_check 校验的在线备份
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.database_maintenance backup --keep 30
-
-# 停止 API 后恢复；恢复前还会自动保存当前数据库
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.database_maintenance restore .\backups\boten-日期.db --confirm RESTORE
-
-# 检查翻译、价格、图片、映射和外键
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.audit_catalog
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.audit_catalog --json
-```
-
-创建首个管理员：
-
-```powershell
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.create_admin --email admin@example.com --name Administrator
-```
-
-关闭过期分享码：
-
-```powershell
-.\services\api\backend\.venv312\Scripts\python.exe -m backend.cleanup
-```
-
-生产环境建议每天定时执行清理命令。
-
-## 环境配置
-
-| 环境变量 | 作用 | 默认值 |
+| 使用方 | 路由示例 | 应核对的行为 |
 | --- | --- | --- |
-| `BOTEN_DATABASE_PATH` | SQLite 文件绝对路径 | `backend/boten.db` |
-| `BOTEN_UPLOAD_DIR` | 后台上传的目录图片保存路径 | `uploads/catalog` |
-| `BOTEN_CORS_ORIGINS` | 允许访问 API 的来源，英文逗号分隔 | 本地 8080 和 `null` |
-| `BOTEN_PDF_FONT_PATH` | 可选的中文 TrueType/OpenType 字体文件路径 | 自动查找系统中文字体 |
-
-本地未设置 CORS 环境变量时，也允许 `localhost/127.0.0.1` 的开发端口。生产环境必须显式设置网站域名，并移除 `null` 来源。
-
-前端 API 地址在 `js/runtime-config.js` 中配置。前后端同域且由反向代理转发 `/api/` 时，将 `window.BOTEN_API_BASE` 设为空字符串；分离部署时填写完整 HTTPS API 来源。
-
-## 权限与会话
-
-- 游客会话有效 1 天，只能浏览，不能保存或分享。
-- 注册用户会话有效 30 天，可保存、删除和分享自己的配置。
-- 业务员可查看分享记录、客户联系方式、参考价，并管理自己的报价。
-- 管理员可管理设备、配置、账号、分享记录和所有报价。
-- 密码使用 PBKDF2-SHA256（310,000 次迭代）保存，数据库不存明文密码。
-- 登录失败按 IP 和账号组合限制为 15 分钟 5 次；分享码查询限制为每分钟 30 次。
-
-当前限流保存在单个 API 进程内。多进程或多服务器部署应改用 Redis 或在反向代理/API 网关层增加共享限流。
-
-除注册、登录和游客会话外，请发送：
-
-```http
-Authorization: Bearer <token>
-```
-
-## API 概览
-
-公共产品目录：
-
-- `GET /api/v1/health`
-- `GET /api/v1/products?lang=zh|en`
-- `GET /api/v1/products/{product_id}?lang=zh|en`
-
-认证：
-
-- `POST /api/v1/auth/guest`
-- `POST /api/v1/auth/register`
-- `POST /api/v1/auth/login`
-- `GET /api/v1/auth/me`
-- `POST /api/v1/auth/logout`
-
-用户配置：
-
-- `GET /api/v1/configs?lang=zh|en`
-- `POST /api/v1/configs`
-- `PUT /api/v1/configs/{config_id}`（版本校验后覆盖保存）
-- `POST /api/v1/config-shares`（1–20 项合并分享）
-- `POST /api/v1/config-exports/pdf`（1–20 项合并 PDF）
-- `POST /api/v1/configs/batch-archive`（批量软删除）
-- `POST /api/v1/configs/pdf`（当前配置直接下载）
-- `GET /api/v1/configs/{config_id}`
-- `GET /api/v1/configs/{config_id}/pdf`
-- `DELETE /api/v1/configs/{config_id}`
-- `POST /api/v1/configs/{config_id}/share`
-
-统一购物车（设备、维修工具与设备附件）：
-
-- `POST /api/v1/cart/share`
-- `POST /api/v1/cart/export/pdf`
-- `POST /api/v1/cart/batch-archive`
-- 单次最多包含 20 项设备配置、100 个购物车项目；工具和附件数量作为条目数量字段处理，不展开为重复项目。
-
-业务员与管理员：
-
-- `GET /api/v1/staff/shares`（分页、关键词、状态、设备和日期筛选）
-- `GET /api/v1/staff/shares/{6位分享码}/preview`（不增加客户查看次数）
-- `GET /api/v1/shares/{6位分享码}`
-- `GET /api/v1/shares/{6位分享码}/pdf`
-- `GET /api/v1/staff/reference-prices`
-- `GET /api/v1/quotes`
-- `POST /api/v1/quotes`
-- `GET /api/v1/quotes/{quote_id}`
-- `GET /api/v1/quotes/{quote_id}/pdf`
-- `DELETE /api/v1/quotes/{quote_id}`
-
-管理员：
-
-- `GET|POST /api/v1/admin/products`
-- `GET|PATCH /api/v1/admin/products/{product_id}`
-- `PUT /api/v1/admin/products/{product_id}/colors`
-- `PUT /api/v1/admin/products/{product_id}/options`
-- `PATCH /api/v1/admin/products/{product_id}/options/{option_id}`
-- `GET /api/v1/admin/config-catalog`
-- `POST /api/v1/admin/media`（PNG/JPEG/WebP，最大 8 MB）
-- `GET /api/v1/media/{filename}`（公开读取已上传目录图片）
-- `POST|PATCH /api/v1/admin/config-catalog/categories[/{category_id}]`
-- `POST|PATCH /api/v1/admin/config-catalog/options[/{option_id}]`
-- `GET /api/v1/admin/config-catalog/categories/{category_id}/references`
-- `DELETE /api/v1/admin/config-catalog/categories/{category_id}`
-- `GET /api/v1/admin/config-catalog/options/{option_id}/references`
-- `DELETE /api/v1/admin/config-catalog/options/{option_id}`
-- `GET|POST /api/v1/admin/users`
-- `PATCH /api/v1/admin/users/{user_id}`
-- `PATCH /api/v1/admin/users/{user_id}/status`
-- `GET /api/v1/admin/shares`
-- `PATCH /api/v1/admin/shares/{share_id}/status`
-- `DELETE /api/v1/admin/shares/{share_id}`
-- `GET /api/v1/admin/audit-logs`
-
-完整请求模型和响应结构以运行中的 `/docs` 为准。
-
-## 主要模块
-
-```text
-backend/
-├── main.py                       应用入口、CORS、公共产品接口
-├── database.py                   SQLite 建表和兼容字段初始化
-├── migrations/                  Alembic 数据库版本迁移
-├── database_maintenance.py      校验、备份和确认式恢复
-├── audit_catalog.py             目录数据质量检查
-├── audit_repository.py          管理员/业务员操作审计
-├── media_routes.py              管理员图片上传与公开图片读取
-├── pdf_service.py               跨平台中文配置单和报价单
-├── repository.py                 用户端产品目录查询与语言选择
-├── auth_routes.py                注册、登录、会话和角色依赖
-├── config_routes.py              保存配置、分享、报价和 PDF
-├── admin_routes.py               管理员接口
-├── *_repository.py               各业务领域的数据访问
-├── seed.py                       从旧静态目录进行首次导入
-├── create_admin.py               管理员初始化命令
-├── cleanup.py                    过期分享码清理
-└── boten.db                      当前本地数据库
-```
+| 目录、账号 | `GET /products`、`POST /auth/login`、`GET /auth/me` | 登录态与角色由服务器判定；对客户返回的目录过滤参考价和内部备注。[目录](repository.py) · [认证](auth_routes.py) |
+| 购物车、分享 | `POST /cart/share`、`POST /cart/export/pdf`、`POST /customer/shares/{code}/import` | 新建与复用均受本人范围、有效期和内容限制。导出购物车配置清单带本次备注，导入分享时校验条目可用性。[业务路由](config_routes.py) |
+| 客户、询价经办人 | `POST /customer/inquiries/current-configuration`、`POST /customer/inquiries/cart`、`GET /staff/inquiries`、`POST /staff/inquiries/{inquiry_id}/convert-to-quote` | 提交幂等键绑定提交者及请求内容。工作台查询同时覆盖本次联系人与原账号。转报价按请求币种读取价格，报价写入与询价状态更新同事务。[询价仓储](inquiry_repository.py) |
+| 报价经办人 | `GET /quotes`、`POST /quotes`、`GET /quotes/requests/{request_key}`、`POST /staff/quotes/{quote_id}/deliver` | 保存/重试、导出和发送是不同操作。检查来源、版本、经办权限和接收账号。列表有已发版本时优先显示其金额，工作稿后续修改可显示「有更新」。[报价仓储](quote_repository.py) |
+| 客户收件箱 | `GET /customer/me/quotes`、`GET /customer/me/quotes/{quote_id}/pdf` | 依据当前账号的有效交付读取已发送版本。草稿和其他客户的版本留在各自权限范围内。[价格与行汇总](quote_lines.py) · [交付记录](quote_repository.py) |
+| 客户工作区、后台管理 | `GET /staff/customer-workspace`、`GET /admin/products`、`GET /admin/audit-logs` | 注册客户、员工私有资料和跟进关系分别处理。认领、关联和转交具有不同权限，转交前预览影响。[客户工作区](staff_customer_routes.py) · [管理路由](admin_routes.py) |
 
 ## 自动化测试
 
-测试使用临时数据库，不会修改 `backend/boten.db`：
-
 ```powershell
-.\services\api\backend\.venv312\Scripts\python.exe -m unittest discover -s tests -v
+.\services\api\backend\.venv312\Scripts\python.exe -m pytest -q tests
 ```
 
-当前 65 项测试覆盖目录初始化、迁移、登录会话、账号生命周期、客户价格字段过滤、保存配置覆盖、多设备及混合商品分享、仅工具/附件流程、冻结快照、原子批量软删除、分享模糊搜索、目录排序、历史颜色名称刷新、角色边界、V2 目录 CRUD、设备基本配置和价格方案、新旧报价兼容、客户无价 PDF 与后台价格 PDF、操作审计、图片接口、安全删除、双语无障碍名称和数据库备份恢复。生产服务器若不运行测试，可只安装 `requirements.txt`。
-
-## PDF 下载
-
-配置清单、合并分享配置和报价单统一由 ReportLab 在 API 进程内生成附件，不依赖浏览器打印或 Microsoft Edge。合并配置 PDF 每台设备独立编号，并在每页显示客户资料、导出时间、品牌页脚和总页数。服务优先使用项目内嵌 HarmonyOS Sans SC，并可通过 `BOTEN_PDF_FONT_PATH` 覆盖；配置较多时表格会自动分页并重复表头。
-
-## 生产部署注意事项
-
-- 不要直接暴露 Uvicorn 开发进程；使用 Nginx/Caddy、HTTPS 和服务管理器。
-- SQLite、`uploads/` 和 `tb/` 图片需要独立备份并定期验证恢复。
-- 同一 SQLite 文件不要由多台服务器共享挂载写入。
-- 设置严格的 CORS、请求体大小、访问日志、错误监控和网关限流。
-- 数据结构变更必须通过 `backend/migrations/` 提交，并在升级前创建数据库备份。
-- 配置目录运行时不再回退到 `apps/web/js/data.js`。API 或数据库异常应先修复服务，不能以静态旧数据掩盖故障。
+合成库覆盖幂等、版本冲突、来源客户、币种、交付快照、备份恢复和 PDF。需要实际页面、缩放或下载的变更，再从 [tests](../../../tests) 选相应浏览器用例。依赖安装和镜像验证使用各自的[依赖记录](../../../docs/dependency-validation.md)，每次执行结果登记在[更新日志](../../../docs/CHANGELOG.md)。

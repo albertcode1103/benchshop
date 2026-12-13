@@ -34,8 +34,8 @@
     const english = String(en || "").trim();
     return `<span class="catalog-bilingual-name"><span lang="zh-CN"${chinese ? "" : ' class="catalog-name-missing"'}>${escapeHtml(chinese || "中文名称未填写")}</span><span lang="${english ? "en" : "zh-CN"}"${english ? "" : ' class="catalog-name-missing"'}>${escapeHtml(english || "英文名称未填写")}</span></span>`;
   }
-  function optionalCategories() {
-    const root = state.configCatalog.find((item) => item.id === ROOT_IDS.optional);
+  function optionalCategories(catalog) {
+    const root = catalog.find((item) => item.id === ROOT_IDS.optional);
     return root?.children || [];
   }
 
@@ -514,7 +514,11 @@
 
   window.openProductEditor = async function openProductEditorV2(productId) {
     try {
-      const product = await api(`/api/v1/admin/products/${encodeURIComponent(productId)}/editor`);
+      const [product, catalog] = await Promise.all([
+        api(`/api/v1/admin/products/${encodeURIComponent(productId)}/editor`),
+        api("/api/v1/admin/catalog-tree")
+      ]);
+      const categories = optionalCategories(catalog.items || []);
       state.editingProduct = clone(product);
       state.productEditorLanguage = state.catalogLanguage || "zh";
       state.editingProduct.base_option_groups ||= [];
@@ -544,9 +548,9 @@
       renderBaseOptions();
       renderPriceVariants();
       state.mappingEditor = {
-        categories: optionalCategories(),
+        categories,
         selected: new Set(product.optional_config_ids || []),
-        notes: new Map(optionalCategories().flatMap((category) => category.options.map((option) => {
+        notes: new Map(categories.flatMap((category) => category.options.map((option) => {
           const override = product.optional_config_overrides?.[option.id] || {};
           return [option.id, {
             zh: override.description_override || "",
@@ -557,7 +561,7 @@
         }))),
         query: "",
         filter: "all",
-        collapsed: new Set(optionalCategories().map((category) => category.id))
+        collapsed: new Set(categories.map((category) => category.id))
       };
       $("#mapping-search").value = "";
       window.renderMappingEditor();
@@ -890,6 +894,7 @@
     const activeId = currentCatalogRootId();
     state.catalogRootId = activeId;
     const active = roots.find((root) => root.id === activeId);
+    $("#catalog-home-image-action").hidden = !active || !["tools", "accessories"].includes(active.catalog_type);
     if (!active) {
       target.innerHTML = '<div class="empty">配置目录尚未完成数据迁移。</div>';
       return;
@@ -953,11 +958,11 @@
     }
   }
 
-  function catalogImageControl(item = {}) {
+  function catalogImageControl(item = {}, emptyText = "暂无图片") {
     const source = item.image_path ? catalogAssetUrl(item.image_path) : "";
     const preview = source
       ? `<img ${window.BenchShopImages?.attributes(source, 152) || `src="${escapeHtml(source)}"`} alt="配置图片缩略图" width="152" height="92">`
-      : "<span>暂无图片</span>";
+      : `<span>${escapeHtml(emptyText)}</span>`;
     return `<div class="image-path-control catalog-image-control">
       <input name="image_path" type="hidden" value="${escapeHtml(item.image_path || "")}">
       <input name="image_width" type="hidden" value="${escapeHtml(item.image_width || "")}">
@@ -966,6 +971,66 @@
       <button class="button button-secondary" type="button" data-pick-image data-idle-label="上传图片">上传图片</button>
       <input type="file" accept="image/png,image/jpeg,image/webp" data-image-file hidden>
     </div>`;
+  }
+
+  function openCatalogHomeImage(trigger) {
+    const root = catalogRoots().find((item) => item.id === currentCatalogRootId());
+    if (!root || !["tools", "accessories"].includes(root.catalog_type) || $("#catalog-home-image-dialog")) return;
+    const name = root.catalog_type === "tools" ? "工具目录" : "附件目录";
+    const dialog = document.createElement("dialog");
+    dialog.id = "catalog-home-image-dialog";
+    dialog.className = "catalog-editor-dialog catalog-editor-dialog--small";
+    dialog.setAttribute("aria-labelledby", "catalog-home-image-title");
+    dialog.innerHTML = `<form method="dialog" class="dialog-card catalog-editor-card">
+      <header><h2 id="catalog-home-image-title">${name}首页主图</h2><button type="button" class="icon-button" value="cancel" aria-label="关闭" data-home-image-lock>×</button></header>
+      <div class="catalog-editor-body catalog-home-image-body"><p>此图片用于首页的${name}入口，中英文共用。支持 PNG、JPEG、WebP，最大 8 MB。</p>
+        ${catalogImageControl({ image_path: root.home_image_path }, "未设置，沿用目录默认图片")}
+        <button class="button button-secondary" type="button" data-reset-home-image data-home-image-lock>恢复默认</button>
+        <p class="form-error" role="alert" hidden></p>
+      </div><footer><button class="button button-quiet" type="button" value="cancel" data-home-image-lock>取消</button><button class="button button-primary" type="submit" value="save" data-home-image-lock>保存主图</button></footer></form>`;
+    document.body.appendChild(dialog);
+    const form = $("form", dialog);
+    const upload = $("[data-pick-image]", form);
+    const reset = $("[data-reset-home-image]", form);
+    const file = $("[data-image-file]", form);
+    const save = $('[value="save"]', form);
+    const error = $(".form-error", form);
+    const busy = () => upload.disabled || save.disabled;
+    dialog.addEventListener("cancel", (event) => { if (busy()) event.preventDefault(); });
+    dialog.addEventListener("close", () => { dialog.remove(); trigger.focus(); }, { once: true });
+    $$('[value="cancel"]', form).forEach(button => button.addEventListener("click", () => { if (!busy()) dialog.close(); }));
+    upload.addEventListener("click", () => { file.value = ""; });
+    reset.addEventListener("click", () => {
+      if (busy()) return;
+      form.elements.image_path.value = "";
+      $("[data-catalog-image-preview]", form).textContent = "将沿用目录默认图片";
+      file.value = "";
+      error.hidden = true;
+    });
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      if (busy()) return;
+      error.hidden = true;
+      upload.disabled = true;
+      reset.disabled = true;
+      try {
+        await runButtonAction(save, "保存中…", async () => {
+          const result = await api(`/api/v1/admin/catalog/categories/${encodeURIComponent(root.id)}/home-image`, {
+            method: "PATCH", body: JSON.stringify({ image_path: form.elements.image_path.value || null, version: root.version }),
+          });
+          Object.assign(root, result);
+          dialog.close();
+          showToast("首页主图已保存");
+        });
+      } catch (failure) {
+        error.textContent = failure.status === 409 ? "主图已在其他窗口修改，请关闭并刷新工作台后重试。" : failure.message;
+        error.hidden = false;
+      } finally {
+        upload.disabled = false;
+        reset.disabled = false;
+      }
+    });
+    dialog.showModal();
   }
 
   function setCatalogDialogLanguage(dialog, language) {
@@ -1273,6 +1338,8 @@
     }
     const rootButton = event.target.closest("[data-catalog-root]");
     if (rootButton) { selectCatalogRoot(rootButton.dataset.catalogRoot); return; }
+    const homeImageButton = event.target.closest("#catalog-home-image-action");
+    if (homeImageButton) { openCatalogHomeImage(homeImageButton); return; }
     if (event.target.closest("[data-add-catalog-category]")) { openCatalogCategoryEditor(); return; }
     const addCatalogItem = event.target.closest("[data-add-catalog-item]");
     if (addCatalogItem) { openCatalogItemEditor(null, addCatalogItem.dataset.addCatalogItem); return; }

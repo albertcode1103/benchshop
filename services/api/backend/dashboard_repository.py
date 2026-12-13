@@ -3,7 +3,7 @@
 from datetime import timedelta, timezone
 
 from .database import get_connection
-from .dashboard_rules import DUE_QUOTES_SQL, INQUIRY_BUSINESS_SQL, beijing_day, inquiry_queue_clause, utc_now
+from .dashboard_rules import INQUIRY_STAGE_SQL, beijing_day, inquiry_queue_clause, utc_now
 
 
 SHARES_SQL = """
@@ -27,7 +27,7 @@ INQUIRIES_SQL = """
            COALESCE(NULLIF(i.customer_name_snapshot,''),creator.display_name) AS customer_name,
            assignee.display_name AS assignee_name, i.created_at,
            COALESCE(NULLIF(i.updated_at,''),i.created_at) AS updated_at,
-           """ + INQUIRY_BUSINESS_SQL + """ AS business_status
+           """ + INQUIRY_STAGE_SQL + """ AS stage
     FROM customer_inquiries i JOIN users creator ON creator.id=i.created_by
     LEFT JOIN users assignee ON assignee.id=i.assigned_to WHERE 1=1
 """
@@ -47,8 +47,6 @@ def dashboard(user, days=30):
     stale_clause, stale_params = inquiry_queue_clause(user['id'], user['role'], 'stale', now)
     unassigned_clause, unassigned_params = inquiry_queue_clause(user['id'], user['role'], 'unassigned', now)
     follow_sql, stale_sql = INQUIRIES_SQL + follow_clause, INQUIRIES_SQL + stale_clause
-    due_sql = 'SELECT q.*, d.valid_until, d.expires_at FROM (' + quotes_sql + ') q JOIN (' + DUE_QUOTES_SQL + ') d ON q.document_version=2 AND q.id=d.id'
-    due_params = (*owner_params, now.isoformat(), now.isoformat())
     draft_sql = 'SELECT * FROM (' + quotes_sql + ") WHERE lifecycle_status='draft'"
     with get_connection() as db:
         # A single read snapshot keeps counters, snippets and trends consistent.
@@ -70,20 +68,21 @@ def dashboard(user, days=30):
         def distribution(sql, column):
             return dict(db.execute(f"SELECT {column}, COUNT(*) FROM ({sql}) GROUP BY {column}", owner_params))
 
+        # Older dashboards still read the retired due queue.
         result = {
             'generated_at': now.isoformat(), 'days': days, 'timezone': 'Asia/Shanghai',
             'scopes': {'inquiries': '全部询价' if admin else '我的询价', 'shares': '公共分享',
                        'quotes': '全部报价' if admin else '我的报价',
                        'tasks': '全部待跟进询价' if admin else '分配给我的询价'},
             'counts': {'followup': count(follow_sql, follow_params), 'stale': count(stale_sql, stale_params),
-                       'drafts': count(draft_sql, owner_params), 'due': count(due_sql, due_params),
+                       'drafts': count(draft_sql, owner_params), 'due': 0,
                        'unassigned': count(INQUIRIES_SQL + unassigned_clause, unassigned_params)},
             'tasks': {'inquiries': recent(follow_sql, follow_params, 'julianday(updated_at), id'),
                       'drafts': recent(draft_sql, owner_params, 'julianday(updated_at) DESC, id DESC'),
-                      'due': recent(due_sql, due_params, 'expires_at, id')},
+                      'due': []},
             'trend': {'dates': dates, 'inquiries': trend(inquiries_sql, owner_params),
                       'quotes': trend(quotes_sql, owner_params), 'shares': trend(SHARES_SQL)},
-            'distribution': {'inquiries': distribution(inquiries_sql, 'business_status'),
+            'distribution': {'inquiries': distribution(inquiries_sql, 'stage'),
                              'quotes': distribution(quotes_sql, 'lifecycle_status')},
             'recent': {'inquiries': recent(inquiries_sql, owner_params),
                        'quotes': recent(quotes_sql, owner_params, 'julianday(updated_at) DESC, id DESC'),

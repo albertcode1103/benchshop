@@ -18,6 +18,16 @@ def positive_integer(value):
     return int(number) if 0 < number <= 2**53 - 1 and number.is_integer() else 0
 
 
+def share_quote_quantity(item_type, snapshot, quantity):
+    if not isinstance(snapshot, dict) or item_type not in ("device_config", "standalone_kit", "tool", "accessory"):
+        return 0
+    if item_type == "device_config":
+        product = snapshot.get("product")
+        if not isinstance(product, dict) or not any(str(product.get(key) or "").strip() for key in ("id", "name", "title_name")):
+            return 0
+    return positive_integer(quantity)
+
+
 def line_price(item):
     try:
         price = float(item.get("price", item.get("quoted_price", 0)) or 0)

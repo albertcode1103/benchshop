@@ -7,35 +7,38 @@ import sqlite3
 import uuid
 import hashlib
 from contextlib import nullcontext
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from .database import get_connection
 from .catalog_order import catalog_code_key
+from .commerce_repository import stored_share_is_empty
 from .security import to_iso, utc_now
 from .quote_categories import recover_quote_categories
 from .quote_lines import DEVICE_PREFIX, line_price, positive_integer, quote_device_links, visible_quote_lines
-from .pricing_service import round_money
+from .pricing_service import catalog_quote_amount, round_money
 from .account_errors import AccountError
-from .customer_ownership import check_customer_owner, claim_customer
+from .audit_repository import write_audit
+from .customer_ownership import check_customer_owner, claim_customer, quote_claim_impact
 
 
 QUOTE_QUANTITY_LIMIT = 99999
 
 
 QUOTE_ITEM_FIELDS = frozenset({
-    'kind', 'line_id', 'source_id', 'id', 'name', 'name_en', 'display_name', 'sort_name', 'code', 'image_path', 'color_code',
+    'kind', 'line_id', 'source_id', 'id', 'name', 'name_zh', 'name_en', 'display_name', 'sort_name', 'code', 'image_path', 'color_code',
     'device_label', 'device_key', 'parent_device_key', 'device_sequence', 'model', 'device',
     'quantity', 'price', 'quoted_price', 'reference_price', 'price_cny', 'price_usd',
-    'price_overridden', 'price_pending', 'locked', 'configuration_role', 'device_specifications',
-    'category_id', 'category_name', 'category_name_en', 'category_label', 'category_sort_order',
+    'price_overridden', 'price_pending', 'zero_price_confirmed', 'locked', 'configuration_role', 'device_specifications',
+    'category_id', 'category_name', 'category_name_zh', 'category_name_en', 'category_label', 'category_sort_order',
     'catalog_category_sort_order', 'sort_order', 'catalog_sort_order', 'catalog_order_version',
     'availability', 'captured_availability', 'availability_details',
-    'auto_price_group', 'auto_price_role', 'price_currency',
+    'auto_price_group', 'auto_price_role', 'price_currency', 'catalog_price_snapshot',
 })
 
 
-def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_order: bool = True, preserve_order: bool = False) -> List[Dict[str, Any]]:
+def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_order: bool = True,
+                           preserve_order: bool = False, source_quote: bool = False) -> List[Dict[str, Any]]:
     if not isinstance(items, list) or not items:
         raise ValueError("报价单至少需要一条项目")
     normalized: List[Dict[str, Any]] = []
@@ -96,9 +99,12 @@ def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_or
         else:
             normalized_item["parent_device_key"] = None
             normalized_item["device_sequence"] = 0
+        currency_field = "price_usd" if currency == "USD" else "price_cny"
         reference_price = normalized_item.get("reference_price")
-        if reference_price is None:
-            reference_price = normalized_item.get("price_usd" if currency == "USD" else "price_cny", price)
+        if normalized_item.get("catalog_price_snapshot"):
+            reference_price = normalized_item.get(currency_field)
+        elif reference_price is None:
+            reference_price = normalized_item.get(currency_field, price)
         try:
             clean_reference_price = float(reference_price or 0)
         except (TypeError, ValueError, OverflowError):
@@ -113,14 +119,16 @@ def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_or
         if kind in ('standalone_kit', 'tool', 'accessory'):
             if mark_catalog_order:
                 normalized_item['catalog_order_version'] = 1
-            is_free = bool(normalized_item.get("auto_price_role") == "free" and normalized_item.get("auto_price_group"))
-            normalized_item['price_pending'] = price == 0 and not is_free
-        elif normalized_item.get('price_pending') and price > 0:
-            normalized_item['price_pending'] = False
+        normalized_item["reference_price"] = (None if normalized_item.get("catalog_price_snapshot") and reference_price is None
+                                              else round_money(clean_reference_price))
+        normalized_item['price_pending'] = quote_price_pending(normalized_item, missing_price='price' not in item, source_quote=source_quote)
+        if normalized_item['price_pending'] or price != 0 or normalized_item.get("zero_price_confirmed") is not True:
+            normalized_item.pop("zero_price_confirmed", None)
         normalized_item["quoted_price"] = round_money(price)
-        normalized_item["reference_price"] = round_money(clean_reference_price)
         automatic_price = 0 if normalized_item.get("auto_price_role") == "free" and normalized_item.get("auto_price_group") else clean_reference_price
-        normalized_item["price_overridden"] = bool(normalized_item.get("price_overridden")) or abs(price - automatic_price) >= 0.005
+        normalized_item["price_overridden"] = not normalized_item["price_pending"] and (
+            bool(normalized_item.get("price_overridden") or normalized_item.get("zero_price_confirmed"))
+            or abs(price - automatic_price) >= 0.005)
         normalized.append(normalized_item)
     device_sequences: Dict[str, int] = {}
     for item in normalized:
@@ -236,7 +244,6 @@ def _resolve_quote_customer(db, customer_profile_id: Any, recipient_user_id: Any
         linked_user_id = profile["linked_user_id"]
         if linked_user_id and recipient_id and recipient_id != linked_user_id:
             raise ValueError("Quote recipient/profile mismatch")
-        recipient_id = recipient_id or linked_user_id
     if recipient_id:
         recipient = db.execute("SELECT id FROM users WHERE id = ? AND role = 'customer' AND deleted_at IS NULL", (recipient_id,)).fetchone()
         if recipient is None:
@@ -275,6 +282,7 @@ def _decode_revision(row) -> Optional[Dict[str, Any]]:
     quote = dict(payload.get("quote") or {})
     if not quote:
         return None
+    quote.pop("valid_until", None)
     quote["revision"] = {
         "id": row["id"],
         "revision_number": int(row["revision_number"]),
@@ -285,7 +293,7 @@ def _decode_revision(row) -> Optional[Dict[str, Any]]:
     return quote
 
 
-def _create_quote_revision(db, quote_id: str, created_by: str, event: str = "sent") -> Dict[str, Any]:
+def _create_quote_revision(db, quote_id: str, created_by: str, event: str = "sent", *, previous_delivery=None) -> Dict[str, Any]:
     quote_row = db.execute("SELECT * FROM commerce_quotes WHERE id = ?", (quote_id,)).fetchone()
     if quote_row is None:
         raise ValueError("Quote not found")
@@ -297,9 +305,14 @@ def _create_quote_revision(db, quote_id: str, created_by: str, event: str = "sen
     quote["history_event"] = event
     quote["revision_number"] = next_number
     quote["revision_created_at"] = to_iso(utc_now())
+    snapshot = {"schema_version": 1, "quote": quote}
+    if previous_delivery is not None and previous_delivery["idempotency_key"]:
+        # The inbox row is reused on resend. Keep its final read receipt outside
+        # the immutable customer-facing quotation in the superseding revision.
+        snapshot["previous_delivery"] = dict(previous_delivery)
     db.execute(
         "INSERT INTO quote_revisions (id, quote_id, revision_number, snapshot_json, created_by) VALUES (?, ?, ?, ?, ?)",
-        (revision_id, quote_id, next_number, json.dumps({"schema_version": 1, "quote": quote}, ensure_ascii=False, allow_nan=False), created_by),
+        (revision_id, quote_id, next_number, json.dumps(snapshot, ensure_ascii=False, allow_nan=False), created_by),
     )
     row = db.execute("SELECT * FROM quote_revisions WHERE id = ?", (revision_id,)).fetchone()
     return dict(row)
@@ -359,7 +372,8 @@ def save_quote(
         raise ValueError("报价货币仅支持人民币或美元")
     if customer_mode not in (None, "auto", "search", "manual"):
         raise ValueError("Customer mode invalid")
-    normalized_items = _normalize_quote_items(items, currency)
+    source_quote = source_type in ("inquiry", "share") or bool(source_share_id or source_inquiry_id)
+    normalized_items = _normalize_quote_items(items, currency, source_quote=source_quote)
     try:
         requested_total = float(total_price)
     except (TypeError, ValueError, OverflowError):
@@ -415,6 +429,10 @@ def save_quote(
             clean_source_type, clean_source_document_id, user_id, _db=db
         ):
             raise ValueError("Quote source already exists")
+        if not quote_id:
+            share_ids = {clean_source_share_id, clean_source_document_id if clean_source_type == "share" else None} - {None}
+            if any(stored_share_is_empty(db, share_id) for share_id in share_ids):
+                raise AccountError("QUOTE_SOURCE_SHARE_EMPTY", status_code=422)
         if not quote_id and not clean_customer_profile_id and not clean_recipient_user_id and customer_mode == "manual" and customer_name.strip():
             from .customer_profile_repository import create_customer_profile
             clean_customer_profile_id = create_customer_profile(created_by=user_id, display_name=customer_name,
@@ -440,7 +458,7 @@ def save_quote(
 
         if quote_id:
             new_row = db.execute(
-                "SELECT COALESCE(assigned_to,user_id) AS assignee, lifecycle_status, version, quote_number FROM commerce_quotes WHERE id = ?",
+                "SELECT COALESCE(assigned_to,user_id) AS assignee, lifecycle_status, version, quote_number, recipient_user_id FROM commerce_quotes WHERE id = ?",
                 (quote_id,),
             ).fetchone()
             if new_row is not None:
@@ -450,6 +468,10 @@ def save_quote(
                     raise ValueError("Quote archived")
                 if expected_version is None or int(new_row["version"] or 1) != int(expected_version):
                     raise ValueError("Quote version conflict")
+                if clean_recipient_user_id != new_row["recipient_user_id"] and db.execute(
+                    "SELECT 1 FROM quote_deliveries WHERE quote_id=? LIMIT 1", (quote_id,),
+                ).fetchone():
+                    raise ValueError("Quote recipient locked")
                 latest = db.execute("SELECT snapshot_json FROM quote_revisions WHERE quote_id = ? ORDER BY revision_number DESC LIMIT 1", (quote_id,)).fetchone()
                 if latest is None or (json.loads(latest["snapshot_json"]).get("quote") or {}).get("version") != new_row["version"]:
                     _create_quote_revision(db, quote_id, user_id, "baseline")
@@ -581,6 +603,7 @@ def _decode(row, document_version: int = 2):
     if not row:
         return None
     result = dict(row)
+    result.pop("valid_until", None)
     raw_items = json.loads(result.pop("items_json"))
     hydrated_items = []
     for index, item in enumerate(raw_items, start=1):
@@ -589,13 +612,19 @@ def _decode(row, document_version: int = 2):
             hydrated.setdefault("price", hydrated["quoted_price"])
         hydrated.setdefault("line_id", "legacy-{}-{}".format(str(result.get("id") or "quote")[:8], index))
         hydrated_items.append(hydrated)
+    source_quote = result.get("source_type") in ("inquiry", "share") or bool(result.get("source_share_id") or result.get("source_inquiry_id"))
     try:
         legacy_sent = result.get("lifecycle_status") == "sent" and not any(item.get("catalog_order_version") for item in hydrated_items)
-        result["items"] = _normalize_quote_items(hydrated_items, result.get("currency") or "CNY", mark_catalog_order=False, preserve_order=legacy_sent)
+        result["items"] = _normalize_quote_items(hydrated_items, result.get("currency") or "CNY", mark_catalog_order=False,
+                                                 preserve_order=legacy_sent, source_quote=source_quote)
     except ValueError:
         # A malformed historical snapshot remains inspectable; validation is
         # deliberately enforced only if staff choose to save it again.
         result["items"] = hydrated_items
+        if source_quote:
+            for item in hydrated_items:
+                if quote_price_pending(item, source_quote=True):
+                    item.update(price_pending=True, price_overridden=False)
     result.setdefault("source_share_id", None)
     result.setdefault("source_inquiry_id", None)
     result.setdefault("source_type", "direct")
@@ -629,7 +658,7 @@ def visible_quote_summary(quote: Dict[str, Any], *, include_items=False) -> Dict
         if include_items:
             visible.append(dict(item, quantity=quantity, price=price))
         total += round_money(price * quantity)
-        pending = pending or bool(item.get("price_pending") and price == 0)
+        pending = pending or quote_price_pending(item)
         kind = str(item.get("kind") or "")
         key = summary_types.get(kind)
         if not key and kind not in ("option", "surcharge"):
@@ -658,7 +687,18 @@ def customer_quote_display(quote):
     return {**quote, **visible_quote_summary(quote, include_items=True)}
 
 
-def _published_quotes(db, user_id, quote_id=None):
+def _published_quotes(db, user_id, quote_id=None, *, page_ids=None):
+    if page_ids is not None and not page_ids:
+        return {}
+    filters = []
+    params = [user_id, user_id]
+    if quote_id is not None:
+        filters.append("AND d.quote_id=?")
+        params.append(quote_id)
+    if page_ids is not None:
+        placeholders = ",".join("?" for _ in page_ids)
+        filters.append(f"AND d.quote_id IN ({placeholders})")
+        params.extend(page_ids)
     rows = db.execute("""
         SELECT d.quote_id, d.revision_id, r.snapshot_json
         FROM quote_deliveries d JOIN quote_revisions r ON r.id=d.revision_id AND r.quote_id=d.quote_id
@@ -667,14 +707,39 @@ def _published_quotes(db, user_id, quote_id=None):
           AND (? IS NULL OR COALESCE(q.assigned_to,q.user_id)=?)
           AND json_extract(r.snapshot_json, '$.quote.history_event')='sent'
         {} ORDER BY julianday(d.delivered_at) DESC, r.revision_number DESC, d.id DESC
-    """.format("AND d.quote_id=?" if quote_id is not None else ""),
-        (user_id, user_id, quote_id) if quote_id is not None else (user_id, user_id))
+    """.format(" ".join(filters)), params)
     published = {}
     for row in rows:
+        if row["quote_id"] in published:
+            continue
         snapshot = json.loads(row["snapshot_json"]).get("quote") or {}
         if snapshot.get("id") == row["quote_id"] and customer_quote_is_unread(dict(snapshot, unread=True)):
-            published.setdefault(row["quote_id"], (row["revision_id"], snapshot))
+            published[row["quote_id"]] = (row["revision_id"], snapshot)
     return published
+
+
+def quote_price_pending(item, *, missing_price=False, source_quote=False):
+    if line_price(item) > 0:
+        return False
+    if missing_price or item.get("price_pending") is True:
+        return True
+    kind = str(item.get("kind") or "option").strip().lower()
+    gift = item.get("auto_price_role") == "free" and item.get("auto_price_group")
+    if not source_quote and item.get("catalog_price_snapshot") is True:
+        catalog_zero = item.get("reference_price") == 0 and 0 in (item.get("price_cny"), item.get("price_usd"))
+        return not (catalog_zero or item.get("zero_price_confirmed") is True or gift)
+    included = (
+        kind == "product" or item.get("locked") is True
+        or item.get("configuration_role") in ("base_device", "base_power")
+        or str(item.get("source_id") or "").startswith("base-")
+        or gift
+    )
+    if source_quote and kind != "custom" and not (kind == "option" and gift):
+        # Older source drafts stored both flags as if a zero had been entered.
+        # Only an explicit confirmation by the editor distinguishes that case.
+        if kind in ("tool", "accessory", "standalone_kit") or not included or line_price({"price": item.get("reference_price")}) > 0:
+            return item.get("zero_price_confirmed") is not True
+    return not (included or item.get("zero_price_confirmed") is True or item.get("price_pending") is False)
 
 
 def _add_staff_quote_summary(item, published):
@@ -685,8 +750,60 @@ def _add_staff_quote_summary(item, published):
         revision_id, snapshot = published
         item["published_summary"] = {"revision_id": revision_id, "currency": snapshot.get("currency"),
                                      **visible_quote_summary(snapshot)}
-        content = ("title", "items", "currency", "customer_name", "customer_phone", "customer_email", "customer_address", "valid_until", "language")
+        content = ("title", "items", "currency", "customer_name", "customer_phone", "customer_email", "customer_address", "language")
         item["has_unsent_changes"] = any((item.get(key) or "") != (snapshot.get(key) or "") for key in content)
+
+
+def _quote_delivery_summaries(db, ids=None):
+    if ids is not None and not ids:
+        return {}
+    scope = ""
+    if ids is not None:
+        scope = "AND d.quote_id IN ({})".format(",".join("?" for _ in ids))
+    rows = db.execute(f"""
+        SELECT d.quote_id, COUNT(*) FILTER (WHERE d.status='delivered') AS delivery_count,
+               COALESCE(GROUP_CONCAT(COALESCE(NULLIF(u.display_name, ''), u.email, u.phone), ', ')
+                 FILTER (WHERE d.status='delivered'), '') AS recipient_summary,
+               1 AS has_recipient_history
+        FROM quote_deliveries d
+        JOIN users u ON u.id = d.recipient_user_id
+        WHERE 1=1 {scope}
+        GROUP BY d.quote_id
+    """, ids or ()).fetchall()
+    return {row["quote_id"]: dict(row) for row in rows}
+
+
+def _quote_export_dates(db, ids=None):
+    if ids is not None and not ids:
+        return {}
+    scope = ""
+    if ids is not None:
+        scope = "AND entity_id IN ({})".format(",".join("?" for _ in ids))
+    return {
+        (row["entity_type"], row["entity_id"], row["quote_version"]): row["exported_at"]
+        for row in db.execute(f"""
+            SELECT entity_type, entity_id, json_extract(details_json, '$.version') AS quote_version,
+                   MAX(created_at) AS exported_at
+            FROM audit_logs
+            WHERE action = 'quote_pdf_export' {scope}
+            GROUP BY entity_type, entity_id, quote_version
+        """, ids or ())
+    }
+
+
+def _quote_export_date(row, exports):
+    version = row.get("version") or row["updated_at"]
+    entity_type = "commerce_quotes" if row["document_version"] == 2 else "quotes"
+    return exports.get((entity_type, row["id"], version))
+
+
+def _quote_created_in_window(row, created_from, created_to):
+    try:
+        stamp = datetime.fromisoformat(row["created_at"])
+    except (KeyError, TypeError, ValueError):
+        return False
+    day = stamp.replace(tzinfo=stamp.tzinfo or timezone.utc).astimezone(timezone(timedelta(hours=8))).date().isoformat()
+    return (not created_from or day >= created_from) and (not created_to or day <= created_to)
 
 
 def list_quotes(
@@ -694,98 +811,120 @@ def list_quotes(
     status_filter: str = "all",
     include_archived: bool = True,
     query: str = "",
-    due: bool = False,
     created_from: str = "",
     created_to: str = "",
-) -> List[Dict[str, Any]]:
+    *,
+    page: Optional[int] = None,
+    page_size: int = 20,
+    own_source: Optional[tuple[str, str]] = None,
+) -> List[Dict[str, Any]] | Dict[str, Any]:
+    """Filter the metadata across both document formats before hydrating the selected page."""
     restriction = "WHERE q.user_id = ?" if user_id else ""
     params = (user_id,) if user_id else ()
+    current_restriction = "WHERE COALESCE(q.assigned_to, q.user_id) = ?" if user_id or own_source else ""
+    current_params = params
+    if own_source:
+        current_restriction += " AND q.source_type = ? AND q.source_document_id = ? AND q.lifecycle_status != 'archived'"
+        current_params = (user_id, *own_source)
+    paged = page is not None
+    new_fields = (
+        "q.id, q.quote_number, q.title, q.customer_name, q.customer_email, q.customer_phone, "
+        "q.source_code, q.lifecycle_status, q.version, q.created_at, q.updated_at"
+    ) if paged else "q.*"
+    legacy_fields = "q.id, q.title, q.created_at, q.updated_at" if paged else "q.*"
+    search = str(query or "").strip().casefold()
+    export_filter = status_filter in ("exported", "unexported")
     with get_connection() as db:
+        db.execute("BEGIN")
         new_rows = db.execute(
-            """
-            SELECT q.*, u.display_name, u.email, u.phone,
+            f"""
+            SELECT {new_fields}, u.display_name, u.email, u.phone,
                    COALESCE(NULLIF(q.customer_phone, ''),
                        (SELECT i.customer_phone_snapshot FROM customer_inquiries i WHERE i.id = q.source_inquiry_id),
                        (SELECT customer.phone FROM commerce_shares s JOIN users customer ON customer.id = s.created_by WHERE s.id = q.source_share_id),
                        ''
                    ) AS resolved_customer_phone
             FROM commerce_quotes q JOIN users u ON u.id = COALESCE(q.assigned_to, q.user_id)
-            {} ORDER BY q.updated_at DESC
-            """.format("WHERE COALESCE(q.assigned_to, q.user_id) = ?" if user_id else ""),
-            params,
+            {current_restriction}
+            ORDER BY q.updated_at DESC, q.id DESC
+            """,
+            current_params,
         ).fetchall()
-        published = _published_quotes(db, user_id)
-        legacy_rows = db.execute(
-            """
-            SELECT q.*, u.display_name, u.email, u.phone, '' AS customer_phone
+        legacy_rows = [] if own_source else db.execute(
+            f"""
+            SELECT {legacy_fields}, u.display_name, u.email, u.phone, '' AS customer_phone
             FROM quotes q JOIN users u ON u.id = q.user_id
-            {} ORDER BY q.updated_at DESC
-            """.format(restriction),
+            {restriction} ORDER BY q.updated_at DESC
+            """,
             params,
         ).fetchall()
-        delivery_rows = db.execute(
-            """
-            SELECT d.quote_id, COUNT(*) AS delivery_count,
-                   GROUP_CONCAT(COALESCE(NULLIF(u.display_name, ''), u.email, u.phone), ', ') AS recipient_summary
-            FROM quote_deliveries d
-            JOIN users u ON u.id = d.recipient_user_id
-            WHERE d.status = 'delivered'
-            GROUP BY d.quote_id
-            """
-        ).fetchall()
-        exports = {
-            (row["entity_type"], row["entity_id"], row["quote_version"]): row["exported_at"]
-            for row in db.execute("""
-                SELECT entity_type, entity_id, json_extract(details_json, '$.version') AS quote_version,
-                       MAX(created_at) AS exported_at
-                FROM audit_logs
-                WHERE action = 'quote_pdf_export'
-                GROUP BY entity_type, entity_id, quote_version
-            """)
-        }
-        if due:
-            from .dashboard_rules import due_quote_order, utc_now
-            due_order = due_quote_order(db, utc_now())
-            new_rows = [row for row in new_rows if row["id"] in due_order]
-            legacy_rows = []
-    delivery_map = {row["quote_id"]: dict(row) for row in delivery_rows}
-    results = [_decode(row, 2) for row in new_rows] + [_decode(row, 1) for row in legacy_rows]
-    for item in results:
-        item.setdefault("lifecycle_status", "draft")
+        rows = [dict(row, document_version=2) for row in new_rows]
+        rows.extend(dict(row, document_version=1, lifecycle_status="draft") for row in legacy_rows)
+        if created_from or created_to:
+            rows = [row for row in rows if _quote_created_in_window(row, created_from, created_to)]
+        if not include_archived:
+            rows = [row for row in rows if row["lifecycle_status"] != "archived"]
+        if status_filter != "all":
+            lifecycle = "draft" if export_filter else status_filter
+            rows = [row for row in rows if row["lifecycle_status"] == lifecycle]
+        if export_filter:
+            exports = _quote_export_dates(db)
+            rows = [row for row in rows if bool(_quote_export_date(row, exports)) == (status_filter == "exported")]
+        if search:
+            deliveries = _quote_delivery_summaries(db)
+            searchable_fields = (
+                "quote_number", "title", "customer_name", "customer_email", "resolved_customer_phone",
+                "source_code", "display_name", "email", "phone",
+            )
+            rows = [row for row in rows if any(search in str(row.get(field) or "").casefold() for field in searchable_fields)
+                    or search in (deliveries.get(row["id"], {}).get("recipient_summary") or "").casefold()]
+
+        rows.sort(key=lambda row: str(row["updated_at"] or ""), reverse=True)
+        total = len(rows)
+        if paged:
+            page = min(page, max(1, (total + page_size - 1) // page_size))
+            rows = rows[(page - 1) * page_size:page * page_size]
+        ids = [row["id"] for row in rows] if paged else None
+        if not search:
+            deliveries = _quote_delivery_summaries(db, ids)
+        if not export_filter:
+            draft_ids = [row["id"] for row in rows if row["lifecycle_status"] == "draft"]
+            exports = _quote_export_dates(db, draft_ids if paged else None)
+        current_ids = [row["id"] for row in rows if row["document_version"] == 2]
+        published = _published_quotes(db, user_id, page_ids=current_ids if paged else None)
+        details = {}
+        if paged:
+            for number, table in ((2, "commerce_quotes"), (1, "quotes")):
+                selected = [row["id"] for row in rows if row["document_version"] == number]
+                if selected:
+                    placeholders = ",".join("?" for _ in selected)
+                    for row in db.execute(f"SELECT * FROM {table} WHERE id IN ({placeholders})", selected):
+                        details[number, row["id"]] = dict(row)
+        recipient_ids = {item.get("recipient_user_id") for item in (details.values() if paged else rows)} - {None, ""}
+        available_recipients = set()
+        if recipient_ids:
+            placeholders = ",".join("?" for _ in recipient_ids)
+            available_recipients = {row[0] for row in db.execute(
+                f"SELECT id FROM users WHERE id IN ({placeholders}) AND role='customer' AND enabled=1 AND deleted_at IS NULL",
+                tuple(recipient_ids),
+            )}
+
+    items = []
+    for row in rows:
+        document_version = row["document_version"]
+        data = {**details[document_version, row["id"]], **row} if paged else row
+        item = _decode(data, document_version)
+        item["recipient_available"] = item.get("recipient_user_id") in available_recipients
         if item["lifecycle_status"] == "draft":
-            entity_type = "commerce_quotes" if item["document_version"] == 2 else "quotes"
-            item["exported_at"] = exports.get((entity_type, item["id"], item.get("version") or item.get("updated_at")))
+            item["exported_at"] = _quote_export_date(item, exports)
         _add_staff_quote_summary(item, published.get(item["id"]))
         if not item.get("customer_phone"):
             item["customer_phone"] = item.pop("resolved_customer_phone", "")
-        item.update(delivery_map.get(item["id"], {"delivery_count": 0, "recipient_summary": ""}))
-    if created_from or created_to:
-        from datetime import timedelta
-        def in_window(item):
-            try:
-                stamp = datetime.fromisoformat(item["created_at"])
-            except (KeyError, TypeError, ValueError):
-                return False
-            day = stamp.replace(tzinfo=stamp.tzinfo or timezone.utc).astimezone(timezone(timedelta(hours=8))).date().isoformat()
-            return (not created_from or day >= created_from) and (not created_to or day <= created_to)
-        results = [item for item in results if in_window(item)]
-    if not include_archived:
-        results = [item for item in results if item["lifecycle_status"] != "archived"]
-    if status_filter in ("exported", "unexported"):
-        results = [item for item in results if item["lifecycle_status"] == "draft"
-                   and bool(item.get("exported_at")) == (status_filter == "exported")]
-    elif status_filter != "all":
-        results = [item for item in results if item["lifecycle_status"] == status_filter]
-    search = str(query or "").strip().casefold()
-    if search:
-        searchable_fields = (
-            "quote_number", "title", "customer_name", "customer_email", "customer_phone",
-            "source_code", "display_name", "email", "phone", "recipient_summary",
-        )
-        results = [item for item in results if any(search in str(item.get(field) or "").casefold() for field in searchable_fields)]
-    if due:
-        return sorted(results, key=lambda item: due_order[item["id"]])
-    return sorted(results, key=lambda item: str(item.get("updated_at") or ""), reverse=True)
+        item.update(deliveries.get(item["id"], {"delivery_count": 0, "recipient_summary": "", "has_recipient_history": False}))
+        items.append(item)
+    if paged:
+        return {"items": items, "total": total, "page": page, "page_size": page_size}
+    return items
 
 
 def get_quote(quote_id: str, user_id: Optional[str] = None, *, include_summary: bool = False) -> Optional[Dict[str, Any]]:
@@ -816,6 +955,12 @@ def get_quote(quote_id: str, user_id: Optional[str] = None, *, include_summary: 
             result = _decode(row, 1)
         if include_summary and result is not None:
             _add_staff_quote_summary(result, _published_quotes(db, user_id, quote_id).get(quote_id))
+            result["recipient_available"] = bool(db.execute(
+                "SELECT 1 FROM users WHERE id=? AND role='customer' AND enabled=1 AND deleted_at IS NULL", (result.get("recipient_user_id"),),
+            ).fetchone())
+            result["has_recipient_history"] = bool(db.execute(
+                "SELECT 1 FROM quote_deliveries WHERE quote_id=? LIMIT 1", (quote_id,),
+            ).fetchone())
         result = recover_quote_categories(db, result)
     if result is not None:
         result["quoted_by"] = {
@@ -844,7 +989,8 @@ def find_active_quote_for_source(source_type: str, source_document_id: str, user
     return _decode(row[0] if row else None, 2)
 
 
-def quote_source_summaries(source_type: str, source_ids: Sequence[str], current_user_id: str) -> Dict[str, Dict[str, Any]]:
+def quote_source_summaries(source_type: str, source_ids: Sequence[str], current_user_id: str, *,
+                           include_archived_links: bool = False) -> Dict[str, Dict[str, Any]]:
     clean_ids = list(dict.fromkeys(str(value) for value in source_ids if value))
     if source_type not in ("share", "inquiry") or not clean_ids:
         return {}
@@ -852,7 +998,7 @@ def quote_source_summaries(source_type: str, source_ids: Sequence[str], current_
     with get_connection() as db:
         rows = db.execute(
             """
-            SELECT q.id, q.source_document_id, COALESCE(q.assigned_to,q.user_id) AS user_id, q.lifecycle_status, q.updated_at,
+            SELECT q.id, q.quote_number, q.source_document_id, COALESCE(q.assigned_to,q.user_id) AS user_id, q.lifecycle_status, q.updated_at,
                    EXISTS(SELECT 1 FROM quote_deliveries d WHERE d.quote_id=q.id AND d.status='delivered') AS delivered,
                    COALESCE(NULLIF(u.display_name, ''), u.email, u.phone, q.assigned_to, q.user_id) AS quoted_by_name
             FROM commerce_quotes q
@@ -872,20 +1018,19 @@ def quote_source_summaries(source_type: str, source_ids: Sequence[str], current_
         summary = summaries[source_id]
         if summary["latest_quote_at"] is None:
             summary["latest_quote_at"] = row["updated_at"]
+        if include_archived_links or row["lifecycle_status"] != "archived":
+            summary["quote_links"].append({
+                "id": row["id"], **({"quote_number": row["quote_number"]} if include_archived_links else {}),
+                "user_id": row["user_id"], "display_name": row["quoted_by_name"],
+                "lifecycle_status": row["lifecycle_status"], "updated_at": row["updated_at"],
+                "own": row["user_id"] == current_user_id,
+            })
         if row["lifecycle_status"] == "archived":
             summary["historical_quote_count"] += 1
             continue
         summary["quote_count"] += 1
         count_key = "sent_quote_count" if row["delivered"] else "draft_quote_count"
         summary[count_key] = summary.get(count_key, 0) + 1
-        summary["quote_links"].append({
-            "id": row["id"],
-            "user_id": row["user_id"],
-            "display_name": row["quoted_by_name"],
-            "lifecycle_status": row["lifecycle_status"],
-            "updated_at": row["updated_at"],
-            "own": row["user_id"] == current_user_id,
-        })
         if row["user_id"] not in seen_people[source_id]:
             seen_people[source_id].add(row["user_id"])
             summary["quoted_by"].append({"id": row["user_id"], "display_name": row["quoted_by_name"]})
@@ -905,6 +1050,43 @@ def _share_owner(db, share_id: Optional[str]) -> Optional[str]:
     return row["created_by"] if row else None
 
 
+def quote_delivery_review(quote, actor_id, is_admin=False):
+    recipient_id = quote.get("recipient_user_id")
+    with get_connection() as db:
+        db.execute("BEGIN")
+        recipient = db.execute("""SELECT id,display_name,email,phone,phone_country FROM users
+            WHERE id=? AND role='customer' AND enabled=1 AND deleted_at IS NULL""", (recipient_id,)).fetchone()
+        if recipient is None:
+            return {"recipient": None}
+        assignment = check_customer_owner(db, recipient_id, actor_id, is_admin)
+        claim, token = quote_claim_impact(db, recipient_id, quote.get("assigned_to") or quote["user_id"], assignment)
+        return {"recipient": dict(recipient), "contact_matches": _contact_matches_recipient(quote, recipient),
+                "claim": claim, "claim_token": token}
+
+
+def _delivery_receipt(db, quote_id, actor_id, key):
+    current = db.execute("SELECT * FROM quote_deliveries WHERE quote_id=? AND delivered_by=? AND idempotency_key=?",
+                         (quote_id, actor_id, key)).fetchone()
+    if current:
+        return dict(current)
+    older = db.execute("""
+        SELECT json_extract(snapshot_json, '$.previous_delivery') FROM quote_revisions
+        WHERE quote_id=? AND json_extract(snapshot_json, '$.previous_delivery.delivered_by')=?
+          AND json_extract(snapshot_json, '$.previous_delivery.idempotency_key')=?
+        LIMIT 1
+    """, (quote_id, actor_id, key)).fetchone()
+    return json.loads(older[0]) if older else None
+
+
+def quote_delivery_receipt(quote_id, actor_id, key, *, is_admin=False):
+    with get_connection() as db:
+        db.execute("BEGIN")
+        quote = db.execute("SELECT COALESCE(assigned_to,user_id) FROM commerce_quotes WHERE id=?", (quote_id,)).fetchone()
+        if not quote or (not is_admin and quote[0] != actor_id):
+            raise AccountError("QUOTE_NOT_FOUND", status_code=404)
+        return _delivery_receipt(db, quote_id, actor_id, key)
+
+
 def deliver_quote(
     quote_id: str,
     delivered_by: str,
@@ -914,12 +1096,13 @@ def deliver_quote(
     idempotency_key: Optional[str] = None,
     *,
     allow_any_owner: bool = False,
+    claim_token: Optional[str] = None,
 ) -> Dict[str, Any]:
     quote = get_quote(quote_id)
     if quote is None:
         raise ValueError("Quote not found")
     document_version = int(quote.get("document_version") or 2)
-    resolved_share_id = _optional_text(source_share_id or quote.get("source_share_id"), 100) or None
+    resolved_share_id = quote.get("source_share_id")
     clean_idempotency_key = _optional_text(idempotency_key, 80) or None
     with get_connection() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -934,22 +1117,28 @@ def deliver_quote(
         if document_version == 1 and not allow_any_owner and _legacy_delivery_transferred(db, quote_id, delivered_by):
             raise ValueError("Quote access denied")
         if clean_idempotency_key:
-            replay = db.execute(
-                "SELECT * FROM quote_deliveries WHERE delivered_by = ? AND idempotency_key = ?",
-                (delivered_by, clean_idempotency_key),
-            ).fetchone()
-            if replay is not None and replay["quote_id"] == quote_id and (
-                not recipient_user_id or replay["recipient_user_id"] == recipient_user_id
-            ):
-                result = dict(replay)
-                result["replayed"] = True
-                return result
+            replay = _delivery_receipt(db, quote_id, delivered_by, clean_idempotency_key)
+            if replay is not None:
+                if recipient_user_id and replay["recipient_user_id"] != recipient_user_id:
+                    raise AccountError("QUOTE_VERSION_CONFLICT", status_code=409)
+                if expected_version is not None and replay["revision_id"]:
+                    sent_version = db.execute("""
+                        SELECT json_extract(snapshot_json,'$.quote.version') FROM quote_revisions
+                        WHERE quote_id=? AND id=?
+                    """, (quote_id, replay["revision_id"])).fetchone()
+                    # Sending increments the version immediately before it takes the snapshot.
+                    if not sent_version or sent_version[0] != expected_version + 1:
+                        raise AccountError("QUOTE_VERSION_CONFLICT", status_code=409)
+                return {**replay, "replayed": True}
+            if db.execute("SELECT 1 FROM quote_deliveries WHERE delivered_by=? AND idempotency_key=?",
+                          (delivered_by, clean_idempotency_key)).fetchone():
+                raise AccountError("QUOTE_VERSION_CONFLICT", status_code=409)
         if document_version == 1:
             raise ValueError("Quote requires a published revision")
-        recipient_id = _optional_text(recipient_user_id, 100) or quote.get("recipient_user_id") or _share_owner(db, resolved_share_id)
+        recipient_id = quote.get("recipient_user_id")
         if not recipient_id:
             raise ValueError("Quote recipient required")
-        if quote.get("recipient_user_id") and quote["recipient_user_id"] != recipient_id:
+        if recipient_user_id and recipient_user_id != recipient_id:
             raise ValueError("Quote recipient/profile mismatch")
         recipient = db.execute(
             "SELECT id, display_name, email, phone, phone_country, role, enabled, deleted_at FROM users WHERE id = ?",
@@ -960,7 +1149,13 @@ def deliver_quote(
         if not _contact_matches_recipient(quote, recipient):
             raise ValueError("Quote recipient contact mismatch")
         assignment = check_customer_owner(db, recipient_id, delivered_by, allow_any_owner)
+        if claim_token is not None and quote_claim_impact(db, recipient_id, assignee, assignment)[1] != claim_token:
+            raise AccountError("QUOTE_CLAIM_CHANGED", status_code=409)
         revision_id = None
+        existing = db.execute(
+            "SELECT * FROM quote_deliveries WHERE quote_id = ? AND recipient_user_id = ?",
+            (quote_id, recipient_id),
+        ).fetchone()
         if document_version == 2:
             current = db.execute(
                 "SELECT lifecycle_status, quote_number, version FROM commerce_quotes WHERE id = ?",
@@ -970,8 +1165,11 @@ def deliver_quote(
                 raise ValueError("Quote not found")
             if current["lifecycle_status"] == "archived":
                 raise ValueError("Quote archived")
-            if expected_version is None or int(current["version"] or 1) != int(expected_version):
+            if expected_version is None or int(current["version"] or 1) != int(expected_version) or quote["version"] != current["version"]:
                 raise ValueError("Quote version conflict")
+            if any(quote_price_pending(item)
+                   for _, item, _, _ in visible_quote_lines(quote.get("items") or [])):
+                raise ValueError("Quote prices pending")
             profile_id = quote.get("customer_profile_id")
             profile = db.execute("SELECT linked_user_id,owner_id,archived_at FROM customer_profiles WHERE id=?",
                                  (profile_id,)).fetchone() if profile_id else None
@@ -993,12 +1191,7 @@ def deliver_quote(
                 """,
                 (quote_number, assignment["profile_id"], recipient_id, quote_id),
             )
-            revision_id = _create_quote_revision(db, quote_id, delivered_by)["id"]
-
-        existing = db.execute(
-            "SELECT id FROM quote_deliveries WHERE quote_id = ? AND recipient_user_id = ?",
-            (quote_id, recipient_id),
-        ).fetchone()
+            revision_id = _create_quote_revision(db, quote_id, delivered_by, previous_delivery=existing)["id"]
         if existing:
             delivery_id = existing["id"]
             db.execute(
@@ -1025,6 +1218,8 @@ def deliver_quote(
                 (delivery_id, quote_id, document_version, revision_id, recipient_id, resolved_share_id, delivered_by, to_iso(utc_now()), clean_idempotency_key),
             )
         row = db.execute("SELECT * FROM quote_deliveries WHERE id = ?", (delivery_id,)).fetchone()
+        write_audit(delivered_by, "quote_deliver", "quote_deliveries", delivery_id,
+                    {"quote_id": quote_id, "recipient_user_id": recipient_id, "source_share_id": resolved_share_id or ""}, db=db)
     result = dict(row)
     result["replayed"] = False
     result["recipient"] = {
@@ -1210,8 +1405,7 @@ def staff_quote_revision_for(quote_id: str, revision_id: str, user_id: Optional[
     return _decode_revision(row)
 
 
-def _delivered_quote(delivery: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-    quote = get_quote_revision(delivery["revision_id"])
+def _sent_delivery_quote(delivery, quote) -> Optional[Dict[str, Any]]:
     if quote and quote.get("id") == delivery["quote_id"] and quote.get("history_event") == "sent":
         return quote
     return None
@@ -1219,27 +1413,53 @@ def _delivered_quote(delivery: Dict[str, Any]) -> Optional[Dict[str, Any]]:
 
 def list_customer_quotes(user_id: str) -> List[Dict[str, Any]]:
     with get_connection() as db:
-        deliveries = db.execute(
-            """
-            SELECT d.*, q.quote_number AS historical_number, q.lifecycle_status, q.archived_at,
-                   q.updated_at AS current_updated_at, u.display_name AS sender_name, u.email AS sender_email,
-                   u.phone AS sender_phone
-            FROM quote_deliveries d
-            LEFT JOIN commerce_quotes q ON q.id=d.quote_id AND d.document_version=2
-            LEFT JOIN users u ON u.id = d.delivered_by
-            WHERE d.recipient_user_id = ? AND d.status = 'delivered'
-            ORDER BY julianday(d.delivered_at) DESC, d.id DESC
-            """,
-            (user_id,),
-        ).fetchall()
+        db.execute("BEGIN")
+        quotes, _ = customer_quote_history_page(db, user_id)
+    return quotes
+
+
+CUSTOMER_HISTORY_DELIVERIES = """
+        SELECT d.*, q.quote_number AS historical_number, q.lifecycle_status, q.archived_at,
+               q.updated_at AS current_updated_at, u.display_name AS sender_name, u.email AS sender_email,
+               u.phone AS sender_phone
+        FROM quote_deliveries d
+        LEFT JOIN commerce_quotes q ON q.id=d.quote_id AND d.document_version=2
+        LEFT JOIN users u ON u.id = d.delivered_by
+        WHERE d.recipient_user_id = ? AND d.status = 'delivered'
+        """
+CUSTOMER_HISTORY_DELIVERY_ORDER = "julianday(delivered_at) DESC, id DESC"
+
+
+def customer_quote_history_page(db, user_id: str, page_size: Optional[int] = None, offset: int = 0):
+    deliveries = db.execute(
+        CUSTOMER_HISTORY_DELIVERIES + f" ORDER BY {CUSTOMER_HISTORY_DELIVERY_ORDER} LIMIT ? OFFSET ?",
+        (user_id, page_size + 1 if page_size is not None else -1, offset),
+    ).fetchall()
+    has_more = page_size is not None and len(deliveries) > page_size
+    if has_more:
+        deliveries = deliveries[:page_size]
+    return hydrate_customer_deliveries(db, user_id, deliveries), has_more
+
+
+def hydrate_customer_deliveries(db, user_id, deliveries):
+    snapshots = {}
+    # Bound SQLite parameters even for the original, unpaginated customer list.
+    for start in range(0, len(deliveries), 500):
+        ids = [row["id"] for row in deliveries[start:start+500]]
+        placeholders = ",".join("?" for _ in ids)
+        rows = db.execute(f"""SELECT r.* FROM quote_deliveries d JOIN quote_revisions r
+            ON r.id=d.revision_id AND r.quote_id=d.quote_id
+            WHERE d.recipient_user_id=? AND d.status='delivered' AND d.id IN ({placeholders})""", (user_id, *ids))
+        snapshots.update((row["id"], _decode_revision(row)) for row in rows)
     results = []
     for delivery in deliveries:
         delivery_data = dict(delivery)
+        delivery_data.pop("idempotency_key", None)
         historical_number = delivery_data.pop("historical_number")
         lifecycle_status = delivery_data.pop("lifecycle_status")
         archived_at = delivery_data.pop("archived_at")
         current_updated_at = delivery_data.pop("current_updated_at")
-        quote = _delivered_quote(delivery_data)
+        quote = _sent_delivery_quote(delivery_data, snapshots.get(delivery_data["revision_id"]))
         if quote is None:
             quote = {"id": delivery_data["quote_id"], "quote_number": historical_number,
                      "unavailable": True, "prices_hidden": True, "items": [], "item_count": 0}
@@ -1276,41 +1496,26 @@ def mark_customer_quote_read(quote_id: str, user_id: str, version: str) -> bool:
 
 
 def customer_quote_is_unread(quote: Dict[str, Any]) -> bool:
-    if not quote.get("unread") or quote.get("lifecycle_status") == "archived" or quote.get("prices_hidden"):
-        return False
-    valid_until = quote.get("valid_until")
-    if not valid_until:
-        return True
-    from datetime import timedelta
-    try:
-        expiry = datetime.fromisoformat(valid_until)
-    except (TypeError, ValueError):
-        return True
-    if len(valid_until) == 10:
-        expiry = expiry.replace(tzinfo=timezone(timedelta(hours=8))) + timedelta(days=1)
-    return expiry.replace(tzinfo=expiry.tzinfo or timezone.utc) > utc_now()
+    return bool(quote.get("unread") and quote.get("lifecycle_status") != "archived" and not quote.get("prices_hidden"))
 
 
 def customer_quote_unread_count(user_id: str) -> int:
     # Only read metadata needed by the avatar, without hydrating line items.
     with get_connection() as db:
-        rows = db.execute("""
-            SELECT
-                q.lifecycle_status,
-                json_extract(r.snapshot_json, '$.quote.valid_until') AS valid_until,
-                d.last_viewed_revision_id IS NOT d.revision_id AS unread
+        return db.execute("""
+            SELECT COUNT(*)
             FROM quote_deliveries d
             JOIN commerce_quotes q ON d.document_version=2 AND q.id=d.quote_id
             JOIN quote_revisions r ON r.id=d.revision_id AND r.quote_id=d.quote_id
             WHERE d.recipient_user_id=? AND d.status='delivered'
+              AND q.lifecycle_status != 'archived' AND d.last_viewed_revision_id IS NOT d.revision_id
               AND json_extract(r.snapshot_json, '$.quote.history_event')='sent'
               AND NOT EXISTS (
                   SELECT 1 FROM personal_business_visibility v
                   WHERE v.user_id=d.recipient_user_id AND v.resource_type='quotes'
                     AND v.resource_id=d.quote_id AND v.hidden=1
               )
-        """, (user_id,)).fetchall()
-    return sum(customer_quote_is_unread(dict(row)) for row in rows)
+        """, (user_id,)).fetchone()[0]
 
 
 def get_customer_quote(quote_id: str, user_id: str, mark_viewed: bool = False) -> Optional[Dict[str, Any]]:
@@ -1330,7 +1535,8 @@ def get_customer_quote(quote_id: str, user_id: str, mark_viewed: bool = False) -
         if delivery is None:
             return None
     delivery_data = dict(delivery)
-    result = _delivered_quote(delivery_data)
+    delivery_data.pop("idempotency_key", None)
+    result = _sent_delivery_quote(delivery_data, get_quote_revision(delivery_data["revision_id"]))
     if result is None:
         return None
     lifecycle_status = delivery_data.pop("lifecycle_status")
@@ -1398,18 +1604,21 @@ def list_reference_prices() -> Dict[str, Any]:
             SELECT o.id, o.code, o.name, o.name_en, o.price, o.price_usd, o.image_path,
                    o.sort_order, c.id AS category_id, c.name AS category_name,
                    c.name_en AS category_name_en, c.catalog_type,
-                   c.sort_order AS category_sort_order,
-                   GROUP_CONCAT(DISTINCT po.product_id) AS product_ids
+                   c.sort_order AS category_sort_order
             FROM options o
             JOIN categories c ON c.id = o.category_id
-            LEFT JOIN product_options po ON po.option_id = o.id AND po.enabled = 1
             WHERE o.enabled = 1 AND o.deleted_at IS NULL AND c.enabled = 1
-            GROUP BY o.id, o.code, o.name, o.name_en, o.price, o.price_usd, o.image_path,
-                     o.sort_order, c.id, c.name, c.name_en, c.catalog_type, c.sort_order
             ORDER BY CASE c.catalog_type WHEN 'optional' THEN 0 WHEN 'tools' THEN 1 WHEN 'accessories' THEN 2 ELSE 3 END,
                      c.sort_order, o.sort_order, o.id
             """
         ).fetchall()
+        mappings = {}
+        for mapping in db.execute("""
+            SELECT po.option_id, po.product_id, po.price_override
+            FROM product_options po JOIN products p ON p.id = po.product_id
+            WHERE po.enabled = 1 AND p.enabled = 1 ORDER BY p.sort_order, p.id
+        """):
+            mappings.setdefault(mapping["option_id"], []).append(mapping)
         option_states = db.execute(
             """
             SELECT o.id, o.enabled, o.deleted_at, c.enabled AS category_enabled
@@ -1428,7 +1637,14 @@ def list_reference_prices() -> Dict[str, Any]:
     option_results = []
     for row in options:
         item = dict(row)
-        item["product_ids"] = [value for value in str(item.get("product_ids") or "").split(",") if value]
+        item["mappings"] = [
+            {"product_id": mapping["product_id"],
+             "price_cny": catalog_quote_amount(mapping["price_override"] if mapping["price_override"] is not None else item["price"],
+                                               confirmed=mapping["price_override"] is not None),
+             "price_usd": catalog_quote_amount(item["price_usd"])}
+            for mapping in mappings.get(item["id"], [])
+        ]
+        item["product_ids"] = [mapping["product_id"] for mapping in item["mappings"]]
         item["availability"] = "active"
         option_results.append(item)
     product_availability = {

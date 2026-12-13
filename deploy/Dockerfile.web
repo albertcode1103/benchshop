@@ -22,7 +22,7 @@ RUN find /site -type l -delete \
     -o -path '/site/assets/fonts/harmonyos-sans/LICENSE.txt' \) -delete \
     && chmod -R a+rX /site
 
-FROM nginx:1.30.6-alpine
+FROM nginx:1.30.7-alpine@sha256:bef154735288bc38d99fac41ae63730684bcc661503673a04a0f9bc526ba8598
 
 # Apply security fixes published after the upstream image was built.
 RUN apk upgrade --no-cache brotli-libs curl libcurl libexpat libxslt zlib
@@ -35,3 +35,9 @@ COPY --from=static-assets /site/ /usr/share/nginx/html/
 RUN chmod -R a+rX /usr/share/nginx/html
 
 EXPOSE 80
+
+# Apply the reviewed Alpine OpenSSL packages.
+COPY security/apks/libcrypto3-3.5.9-r1.apk security/apks/libssl3-3.5.9-r1.apk /tmp/benchshop-security/
+RUN printf '%s\n' '042026082cc9bc7872d1baa81755c50efa70b05f03b5369fdc5f0a1303009720  /tmp/benchshop-security/libcrypto3-3.5.9-r1.apk' '18c5778cbe52e1991303f8531970b05d4e6e036ea08349322f7422f42a689dc7  /tmp/benchshop-security/libssl3-3.5.9-r1.apk' | sha256sum -c - \
+    && apk add --no-cache /tmp/benchshop-security/libcrypto3-3.5.9-r1.apk /tmp/benchshop-security/libssl3-3.5.9-r1.apk \
+    && rm -rf /tmp/benchshop-security

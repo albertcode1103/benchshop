@@ -83,6 +83,25 @@ def _assign_inquiries(db, inquiries, owner):
             version=version+1,updated_at=CURRENT_TIMESTAMP WHERE id=?""", (owner, inquiry["id"]))
 
 
+def _claimable_inquiries(db, customer_id, actor):
+    inquiries, quotes = _work(db, customer_id)
+    if any(record["assigned_to"] not in (None, "", actor) for record in [*inquiries, *quotes]):
+        raise AccountError("CUSTOMER_TRANSFER_REQUIRED", status_code=409)
+    return inquiries
+
+
+def quote_claim_impact(db, customer_id, assignee, current_claim):
+    """Bind the confirmation to exactly the customer and inquiries that will change hands."""
+    if current_claim:
+        return None, "owned:" + current_claim["owner_id"]
+    inquiries = _claimable_inquiries(db, customer_id, assignee)
+    affected = [row["id"] for row in inquiries if row["assigned_to"] != assignee]
+    staff = db.execute("SELECT COALESCE(NULLIF(display_name,''),email,phone) FROM users WHERE id=?",
+                       (assignee,)).fetchone()
+    token = hashlib.sha256(json.dumps([customer_id, assignee, affected]).encode()).hexdigest()
+    return {"owner_name": staff[0] if staff else "", "inquiry_count": len(affected)}, token
+
+
 def claim_customer(customer_id, actor, profile_id=None, *, db=None):
     with (nullcontext(db) if db is not None else get_connection()) as connection:
         if not connection.in_transaction:
@@ -93,9 +112,7 @@ def claim_customer(customer_id, actor, profile_id=None, *, db=None):
             if profile_id and profile_id != existing["profile_id"]:
                 raise AccountError("CUSTOMER_PROFILE_ACCOUNT_EXISTS", status_code=409)
             return dict(existing)
-        inquiries, quotes = _work(connection, customer_id)
-        if any(record["assigned_to"] not in (None, "", actor) for record in [*inquiries, *quotes]):
-            raise AccountError("CUSTOMER_TRANSFER_REQUIRED", status_code=409)
+        inquiries = _claimable_inquiries(connection, customer_id, actor)
         linked = _active_profile(connection, actor, customer_id)
         if linked and profile_id and linked["id"] != profile_id:
             raise AccountError("CUSTOMER_PROFILE_ACCOUNT_EXISTS", status_code=409)
