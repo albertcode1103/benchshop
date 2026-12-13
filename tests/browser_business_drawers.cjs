@@ -59,12 +59,13 @@ share.items[0].snapshot.categories.reverse();
 share.items[0].snapshot.categories.find(category => category.id === 'cri').options.unshift(
   {code:'BTK-1100',name:'排序样品',sort_order:2});
 share.items[0].snapshot.categories.find(category => category.id === 'cri').options.find(item => item.code === 'BTK-1016').sort_order = 1;
-const inquiry = {id:'inquiry-fixture',inquiry_number:'BTI-FIXTURE',status:'quoted',version:1,
-  message:'请确认两台不同配置的交期。\n其中一台需要配共轨喷油器和 HEUI 测试套件。',
+const inquiry = {id:'inquiry-fixture',inquiry_number:'BTI-FIXTURE',status:'quoted',stage:'working',version:1,
+  message:'请确认两台不同配置的交期。\n其中一台需要配共轨喷油器和 HEUI 测试套件。\n请列明供电要求。\n请按设备分组。\n请分别注明交期。',
   customer_name_snapshot:'隔离客户', customer_country_snapshot:'US', customer_country_name:'美国',
   customer_email_snapshot:'inquiry@example.invalid', customer_phone_snapshot:'+12025550170', source_type:'cart', assigned_to:'sales-fixture',
   assignee_name:'测试业务员', quoted_by:[{display_name:'测试业务员'}], created_at:'2026-11-18T03:00:00Z',
-  quote_links:[{id:quote.id,own:true}], items:share.items.map((item,index) => ({
+  first_quoted_at:'2026-11-18 05:00:00',latest_quoted_at:'2026-11-18 05:00:00',
+  own_latest_quote_id:quote.id,quote_links:[{id:quote.id,own:true}], items:share.items.map((item,index) => ({
     ...item, availability:index === 0 ? 'missing' : 'active',
   }))};
 const profile = { id: 'customer-fixture', display_name: '隔离客户', email: 'customer@example.invalid' };
@@ -103,9 +104,25 @@ async function checkDetailStyle(drawer) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ channel: 'msedge', headless: true, ignoreDefaultArgs: ['--hide-scrollbars'] });
+  const output = path.resolve(process.env.BENCHSHOP_BROWSER_OUTPUT || 'tmp/business-drawers');
+  fs.mkdirSync(output, {recursive:true});
+  const native = process.env.BENCHSHOP_NATIVE_ZOOM === '1';
+  const options = {channel:'msedge',headless:true,ignoreDefaultArgs:['--hide-scrollbars']};
+  let browser, context;
+  if (native) {
+    assert(!process.env.BENCHSHOP_PREVIEW_ORIGIN, 'Native zoom uses the intercepted synthetic site');
+    const extension = path.join(output,'zoom-extension');
+    fs.mkdirSync(extension,{recursive:true});
+    fs.writeFileSync(path.join(extension,'manifest.json'),JSON.stringify({name:'Fixture zoom', version:'1.0',manifest_version:3,
+      host_permissions:['http://benchshop.test/*'],background:{service_worker:'worker.js'}}));
+    fs.writeFileSync(path.join(extension,'worker.js'),'chrome.runtime.onInstalled.addListener(() => {});');
+    context = await chromium.launchPersistentContext('',{...options,ignoreDefaultArgs:[...options.ignoreDefaultArgs,'--disable-extensions'],
+      args:['--disable-extensions-except='+extension,'--load-extension='+extension]});
+  } else {
+    browser = await chromium.launch(options);
+    context = await browser.newContext();
+  }
   try {
-    const context = await browser.newContext();
     let hasUnsentChanges = true;
     const errors = [];
     const base = process.env.BENCHSHOP_PREVIEW_ORIGIN || "http://benchshop.test";
@@ -243,8 +260,7 @@ async function checkDetailStyle(drawer) {
       assert.equal(await card.evaluate(el => getComputedStyle(el).borderLeftWidth), '1px');
     }
     assert.equal(await quoteBody.locator('.business-quote-total').innerText().then(text=>text.replace(/\s+/g,' ')), '当前工作稿总计 CNY 47.00');
-    const output = path.resolve(process.env.BENCHSHOP_BROWSER_OUTPUT || 'tmp/business-drawers');
-    fs.mkdirSync(output, {recursive:true});
+    assert.equal(await quoteBody.locator('.quote-version-amounts dd').first().textContent(),'CNY 47.00');
     for (const width of [1992,1440,1024,900,393,320]) {
       await page.setViewportSize({width,height:width > 900 ? 900 : 760});
       assert(await detail.evaluate(node => node.scrollWidth <= node.clientWidth + 1));
@@ -275,6 +291,18 @@ async function checkDetailStyle(drawer) {
         await page.setViewportSize({width,height:width > 900 ? 900 : 760});
         assert(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), `${name} page overflow at ${width}`);
         assert(await actions.evaluate(el => el.getBoundingClientRect().width <= el.parentElement.clientWidth + 1), `${name} actions overflow at ${width}`);
+        if (name !== '客户列表') {
+          const layout = await actions.evaluate(el => {
+            const row = el.closest('tr');
+            const wrap = row.closest('.business-table-wrap');
+            return {available: wrap.clientWidth, overflow: wrap.scrollWidth - wrap.clientWidth,
+              mode: getComputedStyle(row).display, targets: [...el.querySelectorAll(':scope > button, :scope > details > summary')]
+                .map(button => Math.min(button.offsetWidth, button.offsetHeight))};
+          });
+          assert(layout.overflow <= 1, `${name} list overflow at ${width}`);
+          assert.equal(layout.mode, layout.available <= 900 ? 'grid' : 'table-row');
+          if (layout.mode === 'grid') assert(layout.targets.every(size => size >= 44));
+        }
       }
       if (name === '报价管理') {
         const table = page.locator('.quotes-business-table');
@@ -294,13 +322,17 @@ async function checkDetailStyle(drawer) {
         for (const collapsed of [false,true]) {
           for (const width of [1992,1651,1440,1025]) {
             await page.setViewportSize({width,height:955});
+            const available = await table.evaluate(el => el.parentElement.clientWidth);
+            if (available <= 900) {
+              assert.equal(await table.locator('tbody tr').first().evaluate(row => getComputedStyle(row).display), 'grid');
+              continue;
+            }
             const headers = await table.locator('thead th').evaluateAll(cells => cells.map(cell => cell.getBoundingClientRect().width));
-            const contentWidth = headers.reduce((total, value) => total + value, 0) - headers[4] - headers[6];
-            const expected = [contentWidth * .24, contentWidth * .17, contentWidth * .25,
-              contentWidth * .19, 144, contentWidth * .15, 196];
-            headers.forEach((actual, index) => {
-              assert(Math.abs(actual - expected[index]) <= 1, `quote column ${index} at ${width}: ${actual}px`);
-            });
+            const [documentWidth, owner, customerWidth, overview, total, statusWidth, actionWidth] = headers;
+            assert(customerWidth >= documentWidth && documentWidth >= overview && overview >= owner);
+            assert.equal(Math.round(total), 156);
+            assert.equal(Math.round(actionWidth), 184);
+            assert(statusWidth >= 95 && statusWidth <= 125);
             const amount = table.locator('td.business-number-cell').first();
             assert(await amount.evaluate(cell => cell.scrollWidth <= cell.clientWidth + 1));
             if (collapsed && width === 1651) {
@@ -351,8 +383,9 @@ async function checkDetailStyle(drawer) {
         assert.match(await dates.nth(1).textContent(), /^失效日期：2099\/0?1\/0?1$/);
         for (const width of [1671,1024,393,320]) {
           await page.setViewportSize({width,height:955});
-          if (width > 900) {
-            assert.equal(Math.round((await table.locator('th').first().boundingBox()).width), 184);
+          if (await table.evaluate(el => el.parentElement.clientWidth > 900)) {
+            const codeWidth = Math.round((await table.locator('th').first().boundingBox()).width);
+            assert(codeWidth >= 164 && codeWidth <= 190);
           }
           for (const date of await dates.all()) {
             assert(await date.evaluate(el => el.getBoundingClientRect().height < 20 && el.scrollWidth <= el.clientWidth + 1), `share date wraps or overflows at ${width}`);
@@ -405,13 +438,29 @@ async function checkDetailStyle(drawer) {
       if (name === '询价列表') {
         const row = page.locator('#inquiries-table tr').first();
         assert.match(await row.locator('.inquiry-list-submitted').innerText(), /^购物车 · \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/);
-        assert.match(await row.locator('[data-label="询价联系人"]').innerText(), /隔离客户\s+美国 · \+12025550170/);
+        const contact = row.locator('[data-label="询价联系人"]');
+        assert.match(await contact.innerText(), /隔离客户\s+美国 · \+12025550170\s+inquiry@example\.invalid/);
+        const noteCell = row.locator('[data-label="询价备注"]');
+        assert.equal(await noteCell.textContent(), inquiry.message);
+        for (const width of [1920,1440,1024,393,320]) {
+          await page.setViewportSize({width,height:900});
+          if (width <= 393) await page.waitForFunction(() => document.querySelector('#sidebar').getBoundingClientRect().right <= 0);
+          const left = await contact.boundingBox(), right = await noteCell.boundingBox();
+          assert(Math.abs(left.y - right.y) <= 1 && left.x + left.width <= right.x + 1);
+          assert.equal(Math.round(right.width), width <= 393 ? 112 : 192);
+          const lines = await noteCell.locator('.inquiry-list-note').evaluate(el =>
+            el.getBoundingClientRect().height / parseFloat(getComputedStyle(el).lineHeight));
+          assert(Math.abs(lines - 4) < 0.1, `inquiry note at ${width}px: ${lines} lines`);
+          if ([1440,393].includes(width)) await row.screenshot({path:path.join(output, `inquiry-columns-${width}.png`)});
+        }
         await actions.getByText('查看',{exact:true}).click();
         await detail.getByText(inquiry.message,{exact:true}).waitFor();
         await checkDetailStyle(detail);
         assert.deepEqual(await detail.locator('.share-device-card').first().locator('.catalog-item-identity small').allTextContents(), ['BTK-1016','BTK-1100','BTK-1021']);
         assert.equal(await detail.locator('.share-result-header').count(), 0);
-        assert.equal(await detail.getByText('已转报价',{exact:true}).count(), 1);
+        assert.equal(await detail.getByText('已转报价',{exact:true}).count(), 0);
+        assert.equal(await detail.getByText('跟进中',{exact:true}).count(), 1);
+        assert.equal(await detail.locator('.inquiry-timeline li').filter({hasText:'转报价'}).count(), 1);
         assert(await detail.getByText('负责人：测试业务员',{exact:true}).isVisible());
         assert(await detail.getByRole('heading',{name:'本次询价联系方式',exact:true}).isVisible());
         assert.deepEqual(await detail.locator('.inquiry-contact-details dd').allTextContents(), ['隔离客户','美国','+12025550170','inquiry@example.invalid']);
@@ -445,7 +494,8 @@ async function checkDetailStyle(drawer) {
           await cards.first().scrollIntoViewIfNeeded();
           await page.screenshot({path:path.join(output, `inquiry-devices-${role}-${width}.png`)});
         }
-        await detail.getByRole('button',{name:'编辑',exact:true}).click();
+        await detail.locator('footer summary').click();
+        await detail.getByRole('button',{name:'编辑处理信息',exact:true}).click();
         await detail.getByLabel('处理状态').waitFor();
         await page.keyboard.press('Escape');
       }
@@ -478,9 +528,17 @@ async function checkDetailStyle(drawer) {
     assert.equal(await registered.getByText('编辑',{exact:true}).getAttribute('aria-disabled'),'true');
     await registered.getByRole('button',{name:'查看',exact:true}).click();
     await detail.getByRole('heading',{name:account.display_name}).waitFor();
-    const cdp = await context.newCDPSession(page);
-    // Equivalent CSS viewport and device-pixel ratio of a 1440 × 960 desktop at 200% zoom.
-    await cdp.send('Emulation.setDeviceMetricsOverride',{width:720,height:480,deviceScaleFactor:2,mobile:false});
+    await page.setViewportSize({width:1440,height:960});
+    const cdp = native ? null : await context.newCDPSession(page);
+    const worker = native ? context.serviceWorkers()[0] || await context.waitForEvent('serviceworker') : null;
+    const setZoom = factor => worker.evaluate(async factor => {
+      const tab = (await chrome.tabs.query({})).find(t => t.url?.startsWith('http://benchshop.test/admin/'));
+      await chrome.tabs.setZoom(tab.id,factor);
+      return chrome.tabs.getZoom(tab.id);
+    },factor);
+    if (native) assert.equal(await setZoom(2),2);
+    else await cdp.send('Emulation.setDeviceMetricsOverride',{width:720,height:480,deviceScaleFactor:2,mobile:false});
+    await page.waitForFunction(() => innerWidth === 720 && devicePixelRatio === 2);
     const checkZoomLayout = async () => assert(await detail.locator('.business-detail-body').evaluate(el =>
       innerWidth === 720 && devicePixelRatio === 2 && el.scrollWidth <= el.clientWidth + 1));
     await checkZoomLayout();
@@ -499,7 +557,24 @@ async function checkDetailStyle(drawer) {
     await page.keyboard.press('Enter');
     await detail.getByRole('heading',{name:published.title}).waitFor();
     await checkZoomLayout();
-    await page.screenshot({path:path.join(output, `customer-quote-${role}-200pct-equivalent.png`)});
+    await page.screenshot({path:path.join(output, `customer-quote-${role}-200pct-${native?'native':'equivalent'}.png`)});
+    if (native) {
+      for (const width of [786,640,393]) {
+        await page.setViewportSize({width,height:844});
+        await page.waitForFunction(w => Math.abs(innerWidth-w/2)<=1,width);
+        assert(await detail.locator('.business-detail-body').evaluate(el => el.scrollWidth<=el.clientWidth+1),
+          `Native 200% drawer overflow at ${width}px`);
+        if (width===393) {
+          assert.equal(await detail.locator('.quote-detail-price-row [data-label="单价"]').first().evaluate(el =>
+            getComputedStyle(el.parentElement).gridTemplateColumns.split(' ').length),1);
+        }
+        for (const action of ['[data-detail-back]','[data-detail-close]']) {
+          await detail.locator(action).click({trial:true});
+        }
+      }
+      await page.screenshot({path:path.join(output,`customer-quote-${role}-393-200pct-native.png`)});
+      await page.setViewportSize({width:1440,height:960});
+    }
     assert.match(await detail.locator('.business-quote-total').innerText(), /CNY 123,456,789\.50/);
     assert.doesNotMatch(await detail.innerText(), /隐藏/);
     assert.equal(await detail.getByText('供电附加费',{exact:true}).count(),0);
@@ -509,9 +584,144 @@ async function checkDetailStyle(drawer) {
     await page.keyboard.press('Escape');
     await detail.waitFor({state:'detached'});
     assert(await registered.getByRole('button',{name:'查看',exact:true}).evaluate(el => el === document.activeElement));
-    await cdp.detach();
+    if (native) assert.equal(await setZoom(1),1);
+    else await cdp.detach();
+    await page.reload();
+    const record = {...inquiry, stage:'waiting',status:'new',assigned_to:null,assignee_name:null,quoted_by:[],
+      own_latest_quote_id:null,quote_links:[],first_quoted_at:null,latest_quoted_at:null,version:7};
+    const changes = [];
+    await page.route('**/staff/inquiries/inquiry-fixture*', route => {
+      if (route.request().method() === 'PATCH') {
+        const patch = route.request().postDataJSON();
+        changes.push(patch);
+        if (patch.version !== record.version) return route.fulfill({status:409,json:{error:{code:'INQUIRY_STATUS_CONFLICT'}}});
+        Object.assign(record, patch, {stage:patch.status==='closed'?'ended':'working',version:patch.version+1});
+        if (patch.status==='assigned') Object.assign(record, {assignee_name:'测试业务员',assigned_at:'2026-11-18 03:05:00'});
+        if (patch.status==='closed') record.closed_at='2026-11-18 03:30:00';
+      }
+      return route.fulfill({json:record});
+    });
+    // Start from customer history after a reload, without fetching the inquiry list.
+    await page.getByLabel('客户来源').selectOption('all');
+    await registered.getByRole('button', {name:'查看',exact:true}).click();
+    await inquiryLink.click();
+    await detail.getByText('待接单',{exact:true}).waitFor();
+    const take = detail.getByRole('button',{name:'接单',exact:true});
+    assert(await take.isVisible());
+    for (const width of [1440,393]) {
+      await page.setViewportSize({width,height:860});
+      assert(await detail.locator('footer').evaluate(el => el.scrollWidth<=el.clientWidth+1));
+      await page.screenshot({path:path.join(output,'inquiry-take-'+role+'-'+width+'.png')});
+    }
+    Object.assign(record,{version:8,stage:'ended',status:'cancelled',closed_at:'2026-11-18 03:01:00'});
+    await take.click();
+    await detail.getByText('客户已取消',{exact:true}).waitFor();
+    assert.equal(await take.count(),0);
+    assert.deepEqual(changes,[{version:7,status:'assigned',assigned_to:'sales-fixture'}]);
+    await detail.getByRole('button',{name:'返回上一级'}).click();
+    Object.assign(record,{stage:'waiting',status:'new',closed_at:null});
+    await inquiryLink.click();
+    await take.click();
+    await detail.getByText('跟进中',{exact:true}).waitFor();
+    assert(await detail.getByRole('button',{name:'转报价',exact:true}).isVisible());
+    await detail.locator('footer summary').click();
+    await detail.getByRole('button',{name:'编辑处理信息',exact:true}).click();
+    await detail.getByLabel('处理状态').selectOption('contacted');
+    await detail.getByRole('button',{name:'保存',exact:true}).click();
+    await detail.getByText('跟进中',{exact:true}).waitFor();
+    await detail.locator('footer summary').click();
+    await detail.getByRole('button',{name:'完成',exact:true}).click();
+    await detail.getByText('业务员已完成',{exact:true}).waitFor();
+    assert.equal(await detail.locator('[data-edit-inquiry], [data-quote-inquiry], [data-open-inquiry-quote], [data-inquiry-status]').count(),0);
+    assert.deepEqual(changes.map(x=>[x.version,x.status]),[[7,'assigned'],[8,'assigned'],[9,'contacted'],[10,'closed']]);
+    await detail.getByRole('button',{name:'返回上一级'}).click();
+    assert(await inquiryLink.evaluate(el => el === document.activeElement));
+    const other = {id:'other-quote',own:false,display_name:'另一位业务员',lifecycle_status:'sent'};
+    record.quote_links = [{id:quote.id,own:true,lifecycle_status:'archived'},other];
+    await page.route('**/staff/quotes/quote-fixture/history', route => route.fulfill({json:{
+      quote,revisions:[{id:'revision-fixture',revision_number:1,event:'created'}],deliveries:[]
+    }}));
+    await page.route('**/staff/quotes/quote-fixture/history/revision-fixture', route => route.fulfill({json:{
+      quote:{...published,revision:{revision_number:1}},can_apply:true
+    }}));
+    await inquiryLink.click();
+    const historyButton = detail.getByRole('button',{name:'查看报价历史',exact:true});
+    await historyButton.waitFor();
+    assert.equal(await detail.locator('[data-inquiry-quote-history="other-quote"]').count(),role==='admin'?1:0);
+    await historyButton.click();
+    await page.locator('dialog.quote-history-dialog[open]').getByRole('button',{name:'预览',exact:true}).click();
+    const preview = page.locator('dialog.quote-history-preview[open]');
+    await preview.getByRole('heading',{name:/快照 R1/}).waitFor();
+    assert.equal(await preview.locator('[data-apply-revision], [data-export-revision]').count(),0);
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Escape');
+    await detail.getByRole('button',{name:'返回上一级'}).click();
+    Object.assign(record,{stage:'delivered',status:'quoted',customer_owner_id:'other-staff',quote_links:[other]});
+    await inquiryLink.click();
+    await detail.getByText('已报价',{exact:true}).waitFor();
+    assert.equal(await detail.locator('[data-view-quote="other-quote"]').count(),role==='admin'?1:0);
+    assert.equal(await detail.locator('[data-quote-inquiry], [data-open-inquiry-quote]').count(),0);
+    if (role==='admin') {
+      await page.route('**/api/v1/quotes/other-quote', route => route.fulfill({json:{...quote,id:other.id,title:'同事的报价'}}));
+      await detail.getByRole('button',{name:'查看关联报价',exact:true}).click();
+      await detail.getByRole('heading',{name:'同事的报价',exact:true}).waitFor();
+      await detail.getByRole('button',{name:'返回上一级'}).click();
+    }
+    await detail.getByRole('button',{name:'返回上一级'}).click();
+    Object.assign(record,{stage:'working',status:'assigned',customer_owner_id:null,quote_links:[],version:13});
+    const converted = {...quote,id:'converted-quote',source_inquiry_id:record.id,
+      items:[{kind:'custom',name:'询价样品',quantity:1,price:25}],total_price:25,version:1};
+    await page.route('**/staff/inquiries/inquiry-fixture/convert-to-quote', route => {
+      assert.equal(route.request().postDataJSON().version,13);
+      Object.assign(record,{version:14,own_latest_quote_id:converted.id,quote_links:[{id:converted.id,own:true}]});
+      return route.fulfill({status:201,json:{quote:converted,inquiry:record}});
+    });
+    await inquiryLink.click();
+    await detail.getByRole('button',{name:'转报价',exact:true}).click();
+    await page.locator('dialog.quote-editor-dialog[open]').waitFor();
+    await page.keyboard.press('Escape');
+    const openOwn = detail.getByRole('button',{name:'打开我的报价',exact:true});
+    await openOwn.waitFor();
+    await page.route('**/api/v1/quotes/converted-quote', route => route.fulfill({json:converted}));
+    await openOwn.click();
+    await page.locator('dialog.quote-editor-dialog[open]').waitFor();
+    await page.keyboard.press('Escape');
+    Object.assign(record,{status:'closed',stage:'ended'});
+    await openOwn.click();
+    await page.locator('dialog.quote-history-dialog[open]').waitFor();
+    assert.equal(await page.locator('dialog.quote-editor-dialog[open]').count(),0);
+    await page.keyboard.press('Escape');
+    await detail.getByRole('button',{name:'返回上一级'}).click();
+    const transferred = {...converted,id:'transferred-quote',title:'交接后的另一份报价'};
+    const ownLinks = [converted,transferred].map(item=>({id:item.id,own:true,lifecycle_status:'draft'}));
+    Object.assign(record,{status:'quoted',stage:'working',own_quote_count:2,quote_links:ownLinks});
+    await page.route('**/api/v1/quotes/transferred-quote', route=>route.fulfill({json:transferred}));
+    await inquiryLink.click();
+    await detail.getByText('跟进中',{exact:true}).waitFor();
+    const chooseOwn = detail.getByRole('button',{name:/我的报价.*2/});
+    assert(await chooseOwn.isVisible(), 'Multiple active quotes must offer a choice');
+    Object.assign(record,{own_quote_count:1,own_latest_quote_id:transferred.id,quote_links:ownLinks.slice(1)});
+    await chooseOwn.click();
+    const currentEditor = page.locator('dialog.quote-editor-dialog[open]');
+    await currentEditor.waitFor();
+    assert.equal(await currentEditor.locator('[name=title]').inputValue(),transferred.title);
+    await page.keyboard.press('Escape');
+    await detail.getByRole('button',{name:'返回上一级'}).click();
+    Object.assign(record,{own_quote_count:2,quote_links:ownLinks});
+    await inquiryLink.click();
+    await page.route('**/api/v1/quotes?*', route=>{
+      const params = new URL(route.request().url()).searchParams;
+      const exact = params.get('source_type') === 'inquiry' && params.get('source_document_id') === inquiry.id && !params.has('query');
+      return route.fulfill({json:{items:exact?[converted,transferred]:[],total:exact?2:0}});
+    });
+    await chooseOwn.click();
+    await page.locator('#quotes-table').getByText(transferred.title,{exact:true}).waitFor();
+    assert.equal(await page.locator('#quote-query').inputValue(),'');
+    assert.match(await page.locator('#quote-scope-summary').innerText(), /BTI-FIXTURE.*我的有效报价/);
+    assert.equal(await page.locator('#quotes-table tr').count(),2);
+    assert.equal(await currentEditor.count(),0);
     assert.deepEqual(errors, []);
     assert.deepEqual(writes, []);
     console.log(`PASS ${role}: quote grouping and versions, same-drawer navigation, focus, four lists and six widths.`);
-  } finally { await browser.close(); }
+  } finally { await (browser || context).close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

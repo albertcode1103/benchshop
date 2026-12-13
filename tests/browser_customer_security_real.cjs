@@ -97,8 +97,7 @@ async function scenario(name, work) {
         }
         await customer.locator('button[value=apply]').click();
         await customer.waitFor({state:'detached'});
-        await editor.locator('[name=quote_add_kind]').selectOption('custom');
-        await editor.locator('.quote-add-item').click();
+        await editor.locator('[data-quote-custom]').click();
         await editor.locator('[data-q=name]').fill('Synthetic shipping');
         await editor.locator('[data-q=price]').fill('12.50');
         assert(await editor.evaluate(el => el.getBoundingClientRect().right <= innerWidth && el.scrollWidth <= el.clientWidth + 1));
@@ -253,7 +252,7 @@ async function scenario(name, work) {
     await page.locator('[data-view=customer-profiles]').click();
     const source = page.getByLabel('客户来源');
     const ownership = page.getByLabel('认领状态');
-    assert.deepEqual(await page.locator('#customer-profile-filter > label > span').allTextContents(), ['搜索客户','认领状态','客户来源']);
+    assert.deepEqual(await page.locator('#customer-profile-filter > label > span').allTextContents(), ['搜索','认领状态','客户来源']);
     await textContains(page.locator('#customer-profiles-table'), 'Private Alpha');
     await source.selectOption('all');
     await ownership.selectOption('unclaimed');

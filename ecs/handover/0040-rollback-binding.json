@@ -1,0 +1,80 @@
+{
+  "schema": "benchshop-rollback-binding/v1",
+  "generated_at": "2026-11-23T11:59:08.193159Z",
+  "plan_id": "20261123T111044Z",
+  "status": "supplemental_binding_for_completed_plan",
+  "issue": "Completed 0040 plan auto-recorded previous_compose as 0038 default and previous_web as old 0039 Web; actual 0039 rollback baseline uses the independent 0039 template and the fixed 0039 Web.",
+  "superseded_plan_fields": {
+    "previous_compose_ecs_path": "/opt/benchshop-production/releases/compose.ecs.yml",
+    "previous_compose_ecs_sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "previous_web_image": "sha256:698244c1e5a4f29cc1d363ed08ad7c353b57c205a60f048e0a25a2df0d09a46e"
+  },
+  "actual_rollback_baseline": {
+    "revision": "20261118_0039",
+    "compose": {
+      "path": "/opt/benchshop-production/releases/templates/compose.ecs.0039.yml",
+      "sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+      "owner": "root",
+      "mode": "0600",
+      "note": "actual 0039 independent template; not the active 0038 default compose"
+    },
+    "api": {
+      "image_ref": "benchshop-candidate:api-0039-nasr20261120b",
+      "image_id": "sha256:710d726e1f36570b67910b2df1c68cfba01ab42b753d035e0f6386edc90f8110"
+    },
+    "web": {
+      "image_ref": "benchshop-candidate:web-0039-nasr20261123",
+      "image_id": "sha256:896f95faead9ecd630719448e543f45cf4fdb46af69c259e2a185f27839f9084",
+      "source_image_id": "sha256:eb50ad275e2ce777113df51b06507af9f86388d81a24e2982ab90d0b9858532e",
+      "import_receipt": "/opt/benchshop-production/releases/imports/20261123T110816645921Z-web.json",
+      "import_receipt_sha256": "75d5e2f6d4e0f191b83a9858c5daf58e3b01f85d9870c1d36b4f6b73d1772d1b",
+      "scan_findings": 0,
+      "note": "fixed rollback Web; do not use old 698244c1 which contains CVE-2026-86144"
+    },
+    "tls": {
+      "image": "sha256:8cfe98c84ba454200af26cf1912b1435be936d9944d47c3246c5da848a5c8af7",
+      "config_sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+      "old_container": "benchshop-tls-0039-live",
+      "old_container_state": "exited",
+      "certificate_expires_at": "2027-01-03T11:56:23Z"
+    },
+    "final_backup": {
+      "id": "20261123T113201360163Z",
+      "snapshot_at": "2026-11-23T11:32:01.360163Z",
+      "sha256": "819824e93a82a3f9680e3995e9cc011c45ad18645541d5fcbd90da0cfc021869",
+      "bytes": 102700269,
+      "revision": "20261118_0039",
+      "verified": true,
+      "acknowledged": true,
+      "files_verified": 806,
+      "referenced_uploads": 113
+    }
+  },
+  "evidence": {
+    "plan_0039": {
+      "path": "/opt/benchshop-production/releases/plans/20261120T043125Z.json",
+      "sha256": "1a568c53324ae100fd482d0e3311540200fb15b169cd80cb537fafa97a9852ce",
+      "compose_ecs_path": [
+        {
+          "path": "/opt/benchshop-production/releases/templates/compose.ecs.0039.yml",
+          "sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34"
+        }
+      ]
+    },
+    "plan_0040": {
+      "path": "/opt/benchshop-production/releases/plans/20261123T111044Z.json",
+      "sha256": "94fb10411558e0c71b0f09f6522e95222f8ee348077c058ba9d74613c06c4bf5"
+    },
+    "deployment_receipt": {
+      "path": "/opt/benchshop-handover/verification/0040-deployment-result.json",
+      "sha256": "44d3b8d9692198df079fc9d55e0791617cd9002196dd5819542fe378c5830b4a"
+    },
+    "scan_summary": "NAS web-libxml-fix/summary.json: 0040 API/Web and fixed 0039 Web findings=[]"
+  },
+  "rollback_procedure": [
+    "Protect and export any post-0040 business writes before rollback; restoring the final 0039 snapshot loses later writes unless separately authorized.",
+    "Use /opt/benchshop-production/releases/templates/compose.ecs.0039.yml (a5778b6a) with API 710d726e and fixed Web 896f95fa; do not use active 0038 compose 89aa3dac or old Web 698244c1.",
+    "TLS config remains fea980; old TLS container benchshop-tls-0039-live is preserved; verify routes web:8080/api:8001, public 200 and WeChat false.",
+    "The completed 0040 plan and six-stage ledger remain immutable; this receipt is the binding supplement for rollback target selection."
+  ]
+}

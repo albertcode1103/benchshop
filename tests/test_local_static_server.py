@@ -18,14 +18,20 @@ def test_nas_bridge_guard_failure_and_banner():
         with patch('deploy.local_dev_server.MODE', 'nas'):
             status, body, cache = request('GET', '/')
             assert status == 200 and b'NAS DEBUG' in body and b'WRITABLE' in body and b'NAS LIVE' not in body and cache == 'no-store'
-        with patch('deploy.local_dev_server.HTTPConnection') as upstream:
+        with patch('deploy.local_dev_server.MODE', 'nas'), patch('deploy.local_dev_server.HTTPConnection') as upstream:
             assert request('POST', '/not-api')[0] == 404
             assert request('POST', '/api/v1/test', {'Origin':'http://evil.example'})[0] == 403
             upstream.assert_not_called()
             upstream.return_value.request.side_effect = OSError('offline')
-            status, body, _ = request('GET', '/api/v1/ready')
+            status, body, _ = request('GET', '/api/v1/ready', {
+                'x-benchshop-session': 'staff',
+                'Cookie': '__Host-benchshop_session=local1; __Host-benchshop_staff_session=local2; separate=value',
+            })
             assert status == 502 and b'no fallback' in body
             assert upstream.call_count == 1
+            forwarded = upstream.return_value.request.call_args.kwargs['headers']
+            assert 'x-benchshop-session' not in {name.lower() for name in forwarded}
+            assert forwarded['Cookie'] == 'separate=value'
     finally:
         server.shutdown(); server.server_close(); thread.join()
 

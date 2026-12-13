@@ -1,21 +1,31 @@
 # Python 3.12 依赖验证
 
-当前依赖最低运行环境按 Python 3.12 验证。不要再用旧 Python 3.8 环境安装新依赖。
+本机开发使用 Python 3.12，从仓库根目录执行。Windows 开发依赖与 Linux 镜像构建分别验证。[API 快速启动](../services/api/backend/README.md#快速启动) · [镜像 wheel 哈希清单](../deploy/api-wheels.lock.txt)
 
 ## 重现本机验证环境
 
 ```powershell
-python -m venv backend/.venv312
-backend/.venv312/Scripts/python -m pip install pip==26.2.1
-backend/.venv312/Scripts/python -m pip install -r backend/requirements-dev.txt -c backend/constraints-py312.txt
-backend/.venv312/Scripts/python -m pip check
-backend/.venv312/Scripts/python -m pytest -q
-backend/.venv312/Scripts/python -m pip_audit
+py -3.12 -m venv services/api/backend/.venv312
+.\services\api\backend\.venv312\Scripts\python.exe -m pip install -r services/api/backend/requirements-dev.txt -c services/api/backend/constraints-py312.txt
+.\services\api\backend\.venv312\Scripts\python.exe -m pip check
+.\services\api\backend\.venv312\Scripts\python.exe -m pytest -q tests
+.\services\api\backend\.venv312\Scripts\python.exe -m pip_audit
 ```
 
 审计失败返回非零退出码，不应自动忽略漏洞或执行自动修复。审计只覆盖已知 Python 包漏洞，不证明应用、操作系统或容器镜像安全。
 
-## 当前记录
+## 开发静态检查
+
+用项目虚拟环境安装 Ruff 0.14.7，然后从仓库根运行以下命令。检查语法、非法控制流和未定义名称，供本机回归前执行。
+
+```powershell
+.\services\api\backend\.venv312\Scripts\python.exe -m pip install ruff==0.14.7
+.\services\api\backend\.venv312\Scripts\ruff.exe check --isolated --no-cache --select E9,F63,F7,F82 services/api/backend tests deploy
+```
+
+## 历次验证记录
+
+以下为早期 Windows 验证结果。0039 镜像、复扫和隔离演练的实际范围见[发布当日记录](CHANGELOG.md#2026-11-20)。
 
 - API Dockerfile 已接入 constraints-py312.txt、固定 pip 26.2.1，并在安装后执行 pip check。约束只限制被 requirements 引入的包，不会额外安装开发依赖。静态契约测试通过；Linux 专属 extras 尚不在 Windows 约束文件内，仍需实际镜像构建验证，不能视为完整跨平台锁文件。
 - Python 3.12.14，Windows 隔离环境。

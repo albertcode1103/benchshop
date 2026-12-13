@@ -14,6 +14,37 @@ from backend.seed import seed
 from backend.user_repository import create_user
 
 
+def test_customer_inquiry_list_batches_only_own_visible_page(tmp_path, monkeypatch):
+    for module in (database, database_upgrade):
+        monkeypatch.setattr(module, "DATABASE_PATH", tmp_path / "profile-inquiries.db")
+    monkeypatch.setenv("BOTEN_ENV", "development")
+    seed()
+    first = create_user("profile-first@example.invalid", "+12025550131", "password123", "customer", "First", phone_country="US")
+    other = create_user("profile-other@example.invalid", "+12025550132", "password123", "customer", "Other", phone_country="US")
+    product = get_public_product_snapshot("cr1016")
+    selections = {"voltage": next(group for group in product["base_option_groups"] if group["type"] == "power")["options"][0]["id"]}
+    for customer in (first, other):
+        inquiry = create_current_device_inquiry(customer["id"], "cr1016", product["colors"][0]["code"], selections, "en", "", "list-inquiry", contact={
+            "phone_country": "US", "display_name": customer["display_name"], "phone": "2025550186",
+        })
+        with database.get_connection() as db:
+            db.execute("PRAGMA ignore_check_constraints=ON")  # Simulate older imported zero-quantity data.
+            first_item = db.execute("SELECT snapshot_json FROM customer_inquiry_items WHERE inquiry_id=?", (inquiry["id"],)).fetchone()
+            db.executemany(
+                "INSERT INTO customer_inquiry_items (id, inquiry_id, item_type, quantity, sort_order, snapshot_json) VALUES (?, ?, 'device_config', ?, ?, ?)",
+                [(inquiry["id"] + suffix, inquiry["id"], qty, order, snapshot) for order, (suffix, qty, snapshot) in enumerate((
+                    ("bad", 1, "[]"), ("duplicate", 1, first_item["snapshot_json"]),
+                    ("zero", 0, '{"en":{"product":{"name":"Invalid zero quantity"}}}'),
+                ), 1)],
+            )
+    result = config_routes.customer_own_inquiries(page=9, page_size=1, query="", lang="en", user=first)
+    assert result["total"] == result["page"] == 1
+    row, = result["items"]
+    assert row["created_by"] == first["id"]
+    assert row["product_models"] == ["BOTEN CR1016"]
+    assert "items" not in row
+
+
 @pytest.mark.parametrize("source", ("current_device", "cart"))
 @pytest.mark.parametrize("language", ("zh", "en"))
 @pytest.mark.parametrize("currency", ("CNY", "USD"))
@@ -39,7 +70,9 @@ def test_inquiry_quote_uses_captured_currency_through_customer_pdf(tmp_path, mon
         db.execute("UPDATE product_base_options SET price_cny_minor=0, price_usd_minor=7325 WHERE id=?", (power["id"],))
         db.execute("UPDATE product_options SET price_override=245.55 WHERE product_id=? AND option_id=?", (product_id, option["id"]))
         db.execute("UPDATE options SET price_usd=91.45 WHERE id=?", (option["id"],))
-    contact = {"phone_country": "US", "display_name": "Inquiry contact", "phone": "2025550186"}
+    short_regional_phone = language == "en" and source == "cart"
+    contact = {"phone_country": "AT" if short_regional_phone else "US", "display_name": "Inquiry contact",
+               "phone": "1234" if short_regional_phone else "2025550186"}
     if language == "en":
         contact["email"] = "inquiry-contact@example.invalid"
     if source == "cart":
@@ -50,11 +83,12 @@ def test_inquiry_quote_uses_captured_currency_through_customer_pdf(tmp_path, mon
                                                "matrix-device", contact=contact)
     assert inquiry["source_type"] == source
     assert inquiry["customer_email_snapshot"] == contact.get("email", "")
-    assert inquiry["customer_phone_snapshot"] == "+12025550186"
-    for query in ("(202) 555-0186", contact.get("email") or customer["email"]):
+    assert inquiry["customer_phone_snapshot"] == ("+431234" if short_regional_phone else "+12025550186")
+    for query in ("+43 1234" if short_regional_phone else "(202) 555-0186", contact.get("email") or customer["email"]):
         found = list_staff_inquiries(sales["id"], "sales", query=query, language=language)
         assert [item["id"] for item in found["items"]] == [inquiry["id"]]
-        assert found["items"][0]["customer_country_name"] == ("United States" if language == "en" else "美国")
+        expected_country_name = "Austria" if short_regional_phone else ("United States" if language == "en" else "美国")
+        assert found["items"][0]["customer_country_name"] == expected_country_name
     # Changing reference prices after capture must not reprice an existing inquiry.
     with database.get_connection() as db:
         db.execute("UPDATE product_price_variants SET price_cny_minor=1, price_usd_minor=2 WHERE product_id=?", (product_id,))

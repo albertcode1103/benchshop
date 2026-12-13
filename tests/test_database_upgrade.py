@@ -9,6 +9,33 @@ from alembic.config import Config
 from alembic.script import ScriptDirectory
 
 
+def test_catalog_home_image_migration_round_trip(tmp_path):
+    from alembic import command
+
+    root = Path(__file__).resolve().parents[1] / "services/api"
+    path = tmp_path / "catalog.db"
+    config = Config(str(root / "alembic.ini"))
+    config.set_main_option("script_location", str(root / "backend/migrations"))
+    config.attributes["database_path"] = path
+    command.upgrade(config, "20261118_0039")
+    with closing(sqlite3.connect(path)) as db:
+        original = db.execute("SELECT id, name, version FROM categories ORDER BY id").fetchall()
+    assert original
+
+    command.upgrade(config, "20261122_0040")
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("UPDATE categories SET home_image_path = ? WHERE id = ?", ("/api/v1/media/" + "a" * 32 + ".png", original[0][0]))
+    command.downgrade(config, "20261118_0039")
+    with closing(sqlite3.connect(path)) as db:
+        assert "home_image_path" not in {row[1] for row in db.execute("PRAGMA table_info(categories)")}
+        assert db.execute("SELECT id, name, version FROM categories ORDER BY id").fetchall() == original
+    command.upgrade(config, "20261122_0040")
+    with closing(sqlite3.connect(path)) as db:
+        assert db.execute("SELECT COUNT(*) FROM categories WHERE home_image_path IS NOT NULL").fetchone() == (0,)
+        assert db.execute("PRAGMA integrity_check").fetchone() == ("ok",)
+        assert not db.execute("PRAGMA foreign_key_check").fetchall()
+
+
 def test_existing_database_is_required_and_head_is_rechecked(tmp_path):
     path = tmp_path / "startup.db"
     env = dict(os.environ, BOTEN_DATABASE_PATH=str(path), BOTEN_ENV="development")

@@ -14,7 +14,14 @@ const rootFixtures = ['optional','tools','accessories'].map(type => ({id:`catalo
   ]},
   {id:`${type}-two`,parent_id:`catalog-${type}`,catalog_type:type,name:'超长分类名称'.repeat(6),name_en:'Long category name '.repeat(6),enabled:true,version:1,options:[]}
 ]}));
-const inquiry = {id:'inquiry',inquiry_number:'BTI-QA-001',customer_name_snapshot:'合成发送人',customer_email_snapshot:'qa@example.invalid',created_at:'2026-11-16T02:00:00Z',status:'new',source_type:'cart',message:'第一行备注\n第二行完整备注',content_summary:{products:1,tools:2},items:[]};
+const inquiry = {id:'inquiry',inquiry_number:'BTI-QA-001',customer_name_snapshot:'合成询价联系人',
+  customer_email_snapshot:`${'longaddress'.repeat(8)}@example.invalid`,customer_country_name:'美国',customer_phone_snapshot:'+12025550186',
+  created_at:'2026-11-16T02:00:00Z',status:'new',source_type:'cart',message:'第一行备注\n第二行完整备注\n第三行在详情查看',
+  item_summary:[{item_type:'device_config',item_count:1},{item_type:'tool',item_count:2,quantity:2}],
+  product_models:['BOTEN CR1016'],items:[]};
+const legacyInquiry = {...inquiry,id:'legacy-inquiry',inquiry_number:'BTI-QA-OLD',customer_name_snapshot:'',
+  customer_email_snapshot:' ',customer_country_name:'',customer_phone_snapshot:'',message:' ',
+  customer_display_name:'当前账号姓名',customer_phone_current:'+12025550199'};
 const longName = 'InternationalCustomerName'.repeat(6);
 const contact = {display_name:longName,email:`${'longaddress'.repeat(8)}@example.invalid`,phone:'12345678901',enabled:true};
 const listFixtures = {
@@ -59,7 +66,7 @@ const results = [];
           if (url.pathname.endsWith('/admin/products')) return route.fulfill({json:{items:[product]}});
           if (url.pathname.endsWith('/device/editor')) return route.fulfill({json:{id:'device',version:1,model:'QA-DEVICE',product_name_zh:product.title_name,product_name_en:product.title_name_en,overview_zh:'设备描述',overview_en:'Device overview',enabled:true,colors:[],base_option_groups:[],images:[],specifications:[],price_variants:[]}});
           if (url.pathname.endsWith('/catalog-tree')) return route.fulfill({json:{items:roots}});
-          if (/\/inquiries$/.test(url.pathname)) return route.fulfill(failedList ? {status:500,json:{detail:'Synthetic list failure'}} : {json:{items:[inquiry],total:21,page:Number(url.searchParams.get('page')||1)}});
+          if (/\/inquiries$/.test(url.pathname)) return route.fulfill(failedList ? {status:500,json:{detail:'Synthetic list failure'}} : {json:{items:[inquiry,legacyInquiry],total:21,page:Number(url.searchParams.get('page')||1)}});
           if (url.pathname.endsWith('/inquiries/inquiry')) return route.fulfill({json:inquiry});
           if (url.pathname.endsWith('/staff/dashboard')) return route.fulfill({status:404,json:{detail:'No synthetic dashboard'}});
           const row = listFixtures[url.pathname.replace('/api/v1', '')];
@@ -173,16 +180,25 @@ const results = [];
       await view('inquiries');
       assert.deepEqual(await page.locator('.inquiries-business-table th').allTextContents(),['询价','询价联系人','询价备注','询价内容','业务进度','操作']);
       assert.deepEqual(await page.locator('#inquiries-table tr').first().locator('td[data-label]').evaluateAll(els=>els.map(e=>e.dataset.label)),['询价联系人','询价备注','询价内容','业务进度']);
+      const contactCells = page.locator('#inquiries-table [data-label="询价联系人"]');
+      assert.deepEqual(await contactCells.first().locator('.business-customer-lines > span').allTextContents(),
+        [inquiry.customer_name_snapshot,'美国 · +12025550186',inquiry.customer_email_snapshot]);
+      const noteCells = page.locator('#inquiries-table [data-label="询价备注"]');
+      assert.equal(await noteCells.first().textContent(), inquiry.message);
+      assert.equal(await noteCells.first().locator('.inquiry-list-note').evaluate(el=>getComputedStyle(el).webkitLineClamp),'4');
+      assert.equal(await contactCells.last().innerText(), '未填写');
+      assert.equal(await noteCells.last().textContent(), '');
       await page.locator('#inquiry-query').fill('QA'); await page.locator('#inquiry-query').press('Enter');
       await page.waitForFunction(()=>state.inquiryQuery==='QA');
-      const queueFilter = page.locator('#inquiry-queue-filter');
-      assert(await queueFilter.isVisible());
+      const inquiryFilter = page.locator('#inquiry-status-filter');
+      assert(await inquiryFilter.isVisible());
       assert.equal(await page.locator('#inquiry-filter-form details').count(), 0);
-      await queueFilter.selectOption('stale');
-      await page.waitForFunction(()=>document.querySelector('#inquiry-scope-summary')?.textContent.includes('3天'));
-      assert.match(await page.locator('#inquiry-scope-summary').innerText(),/3天/);
+      await inquiryFilter.selectOption('stale');
+      await page.waitForFunction(()=>state.inquiryQueue === 'stale' && state.inquiryStatus === 'all');
+      await inquiryFilter.selectOption('working');
+      await page.waitForFunction(()=>state.inquiryQueue === 'all' && state.inquiryStatus === 'working');
       await page.locator('#inquiry-filter-reset').click();
-      assert.equal(await queueFilter.inputValue(),'all');
+      assert.equal(await inquiryFilter.inputValue(),'all');
       assert.equal(await page.locator('#inquiry-query').inputValue(),'');
       await page.locator('#inquiry-page-next').click(); await page.waitForFunction(()=>state.inquiryPage===2);
       await page.locator('#inquiry-page-prev').click(); await page.waitForFunction(()=>state.inquiryPage===1);

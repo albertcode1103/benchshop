@@ -7,6 +7,7 @@ assert(start >= 0, 'automatic adapter pricing must exist');
 // HTTP NAS pages have getRandomValues, but no secure-context randomUUID.
 const context = vm.createContext({crypto:{getRandomValues:array=>require('node:crypto').webcrypto.getRandomValues(array)}});
 vm.runInContext(source.slice(source.indexOf('function toFiniteNumber('), source.indexOf('function toPositiveInteger(')), context);
+vm.runInContext(source.slice(source.indexOf('function isBaseQuoteLine('), source.indexOf('\n}', source.indexOf('function isBaseQuoteLine(')) + 2), context);
 vm.runInContext(source.slice(start, source.indexOf('\nasync function openQuoteEditor(', start)), context);
 const price = (items, currency='CNY', catalog={products:[],options:[]}) =>
   JSON.parse(JSON.stringify(context.autoPriceQuoteItems(items, catalog, currency)));
@@ -17,6 +18,15 @@ if(process.argv.includes('--json')) {
 }
 const device = (model='CR1016', key='d1') => ({kind:'product',code:model,device_key:key,line_id:key,quantity:1,price:1000,price_cny:1000,price_usd:100});
 const option = (id, qty, cny, category='heui', parent='d1') => ({kind:'option',source_id:id,line_id:id,parent_device_key:parent,category_id:category,quantity:qty,price:cny,reference_price:cny,price_cny:cny,price_usd:cny/10});
+const blank = {...option('pending',3,10),price:0,quoted_price:0,price_pending:true,price_overridden:false};
+const auto = price([device(),blank]);
+assert.deepEqual(auto.items.slice(1).map(x=>[x.quantity,x.price,x.price_pending]), [[2,0,false],[1,10,false]]);
+const missingReference = {...blank,kind:'tool',price_cny:0,price_usd:3.75};
+assert.equal(price([missingReference]).items[0].price_pending,true);
+const repricedBlank = context.repriceQuoteItems([missingReference],{options:[{id:'pending',price_usd:8}]},'USD').items[0];
+assert.deepEqual([repricedBlank.price,repricedBlank.reference_price,repricedBlank.price_pending],[0,3.75,true]);
+const explicitZero = {...blank,price_pending:false,price_overridden:true,zero_price_confirmed:true};
+assert.deepEqual(price([explicitZero]).items,[explicitZero]);
 const sum = items => items.reduce((a,x)=>a+x.price*x.quantity,0);
 for (const [category,model,cap] of [['heui','CR318S',2],['heui','CR318H',2],['heui','CR1016',2],['eui-eup','CR1016',10],['eui-eup','CR518',10],['eui-eup','BT618',10]]) {
   for (const qty of [cap-1,cap,cap+1]) {
@@ -73,6 +83,17 @@ const backInCny = context.repriceQuoteItems(inUsd,changedCatalog,'CNY').items;
 assert.equal(backInCny[0].price,1000);
 assert.equal(backInCny[1].price,0,'the explicit free CNY surcharge must replace the USD surcharge');
 assert.equal(context.repriceQuoteItems([{...inUsd[1],price_cny:null}],changedCatalog,'CNY').items[0].price,73.25);
+const capturedTool = {...option('a',1,0), kind:'tool', catalog_price_snapshot:true,
+  price:0, price_cny:0, price_usd:null, price_pending:false};
+const unavailableUsd = context.repriceQuoteItems([capturedTool],changedCatalog,'USD').items[0];
+assert.equal(unavailableUsd.price_pending,true,'missing USD on a new snapshot must stay pending');
+assert.equal(unavailableUsd.reference_price,null);
+assert.equal(price([unavailableUsd],'USD',changedCatalog).missing,1,'missing snapshot price must not fall back to the current catalog');
+const capturedFree = context.repriceQuoteItems([unavailableUsd],changedCatalog,'CNY').items[0];
+assert.deepEqual([capturedFree.price,capturedFree.price_pending],[0,false],'captured zero can be restored across currencies');
+assert.equal(price([capturedFree],'CNY',changedCatalog).matched,1);
+const deliberatelyCleared = {...capturedTool, price_cny:10, price_usd:2, price_pending:true};
+assert.equal(context.repriceQuoteItems([deliberatelyCleared],changedCatalog,'USD').items[0].price_pending,true);
 const missingUsd=price([device(),{...option('a',2,10),price_usd:null},option('b',2,20)]).items;
 assert.deepEqual(price(missingUsd,'USD').items.slice(1),missingUsd.slice(1),'missing currency reference must not grant a second allowance beside retained gifts');
 const frozen=price([device(),option('a',3,20)]).items;

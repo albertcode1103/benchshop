@@ -1,10 +1,10 @@
 ac4bbe5dc4913e3284a6eebfb2ba119f02aba5b821677beb39d1b5bae2746cb9 *./0039-release-plan-draft.json
-1527331138286186558225ae91f34260224aeb713d5af6fdac189b5d183e2ebc *./COMMUNICATION.md
+13ea3d2c6802f6282c56270f79fbbe9aaf4803e40b503d124a195dfc0870930f *./COMMUNICATION.md
 507bd6328f0387e8b750616e1f9021585af6e962405fca50c5cc79d324e885be *./PERMISSION-HANDOVER.md
 aa8428fc77b67fa5f96614838a22676fe8b0276df42ffaae2c08ce64e6a50730 *./PROJECT-NEEDS.md
 c70e3e10284f9f22921156a238a05c8c30638fc07e65c742812c363a51d3831c *./README.md
 0e361be96fb89aa1e9041dd0cc66326c9abfe300ebad6397a285ab2cb01b57a9 *./SCAN-LOG.md
-4155a196f33f207b7e86c908ab309cc93238de4dcd1db3736aad5cd62c0f73ff *./STATUS.md
+e5400d932caceaabd31f5602a87d82bc0517dff1993c61ef61f5db1c91217cd8 *./STATUS.md
 c4eef398c8cd53c39a9e68893893ac9897953733d3939c9e35dbd2df31c132a7 *./handover/0039-apply-extension-candidate.json
 23a9dc967053f57ca12ca845c0eef5b5caf6995488e02ed44a7cb0df3b2960b2 *./handover/0039-apply-extension-v2-installed.json
 8adf1ad2188211cc05912e8ba53c25d1f5acb6936c4ad7d1fa16081e63e00770 *./handover/0039-apply-extension-v2-review.json
@@ -46,3 +46,5 @@ ab1b840f656b02054858a4074a44935de580ea81240ef322b49aa36a1f0dbf27 *./requirements
 fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f *./requirements/2026-11-20-tls-0039-states/rollback.conf
 675e204323f943f0797cce75a557cdd556961a5697a99fa1fe4e90bda84dc6a5 *./requirements/2026-11-20-tls-import-plan.md
 a5c9c5a6cb7b5b54afa51065ce88d79634ea32a88cd154104b0a78b65af76d5d *./requirements/README.md
+f3c4dfa2599d924815d3c18410b681e2e80b45e5a84ed33cde948db4b4d750c0 *./handover/0040-rollback-binding.json
+a38bbce7a90812bfb1d538c88e323f32180b72b2cf3320bab16474d826fb3f7a *./handover/20261208-rollback-binding.json

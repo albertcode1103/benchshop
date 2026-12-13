@@ -106,3 +106,23 @@ def test_readiness_logs_corrupt_database_separately(tmp_path, monkeypatch, caplo
                                    code=sqlite3.SQLITE_NOTADB, name="SQLITE_NOTADB")
     assert original.decode() not in message
     assert path.read_bytes() == original
+
+
+def test_readiness_caches_only_the_expected_revision(tmp_path, monkeypatch):
+    path = tmp_path / "ready.db"
+    monkeypatch.setattr(readiness, "DATABASE_PATH", path)
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE alembic_version (version_num TEXT)")
+        db.execute("INSERT INTO alembic_version VALUES ('test-head')")
+        db.execute("CREATE TABLE products (id INTEGER)")
+    with patch.object(readiness.ScriptDirectory, "from_config") as script:
+        script.return_value.get_heads.return_value = ["test-head"]
+        readiness.expected_database_heads.cache_clear()
+        try:
+            assert all(readiness.database_ready() for _ in range(50))
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("UPDATE alembic_version SET version_num='old-head'")
+            assert not readiness.database_ready()
+            assert script.call_count == 1
+        finally:
+            readiness.expected_database_heads.cache_clear()

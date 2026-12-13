@@ -47,7 +47,7 @@ def wait_ready(url, process):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--suite", choices=("quote", "customer", "journey", "matrix", "compat", "catalog", "kit", "kit-recovery", "seed-catalog"), default="quote")
+    parser.add_argument("--suite", choices=("quote", "customer", "customer-history", "journey", "delivery", "matrix", "compat", "catalog", "kit", "kit-recovery", "seed-catalog", "direct-quote", "session"), default="quote")
     parser.add_argument("--legacy-web", type=Path, help="Verified 0033 web files, required for compat")
     args = parser.parse_args()
     if args.suite == 'compat' and not args.legacy_web:
@@ -73,8 +73,11 @@ def main():
         password = "IsolatedBrowser123"
         users = {name: create_user(f"browser-{name}@example.invalid", None, password, "sales", "Browser " + name)
                  for name in ("a", "b")}
-        if args.suite in ("customer", "journey", "matrix", "compat", "catalog", "kit"):
+        if args.suite in ("customer", "journey", "delivery", "matrix", "compat", "catalog", "kit", "direct-quote", "session"):
             users["customer"] = create_user("registered@example.invalid", None, password, "customer", "Registered Customer")
+        if args.suite == "direct-quote":
+            from browser_direct_quote_fixtures import seed_direct_catalog
+            seed_direct_catalog()
         if args.suite in ("journey", "compat", "catalog", "kit"):
             from backend.database import get_connection
             from backend.catalog_cart_repository import save_catalog_item
@@ -107,7 +110,7 @@ def main():
                     db.execute("INSERT INTO options(id,category_id,code,name,name_en,price,price_usd,enabled) VALUES ('kit-second','kit-second-category','KIT-2','其他套件','Other kit',50,8,1)")
                     db.execute("INSERT INTO product_options(product_id,option_id,mapping_id,enabled) VALUES ('catalog-device','kit-second','kit-second-mapping',1)")
         quotes = {}
-        seed_names = () if args.suite == "matrix" else ("conflict", "committed", "uncommitted", "edited", "inflight", "account")
+        seed_names = () if args.suite in ("matrix", "direct-quote") else ("conflict", "committed", "uncommitted", "edited", "inflight", "account")
         for name in seed_names:
             seed_item = {"kind": "standalone_kit", "line_id": "test-kit", "source_id": "synthetic-kit", "device_key": "synthetic-device", "device_label": "Synthetic Device", "category_id": "synthetic-category", "category_name": "Synthetic kits", "code": "TEST-KIT", "name": "Synthetic kit", "quantity": 2, "price": 20} if args.suite == 'kit-recovery' else {"kind": "tool", "line_id": "test-tool", "code": "TEST", "name": "Synthetic tool", "quantity": 2, "price": 20}
             quotes[name] = save_quote(None, users["a"]["id"], "Browser " + name,
@@ -117,14 +120,21 @@ def main():
             from browser_mixed_fixtures import seed_mixed_quotes
             quotes = seed_mixed_quotes(users, data / "uploads")
         fixture = {"users": users, "quotes": quotes, "password": password, "kit_recovery": args.suite == 'kit-recovery'}
+        if args.suite == "delivery":
+            fixture["delivery_only"] = True
+        if args.suite == "customer-history":
+            from customer_history_fixtures import seed_history
+            fixture["history_profile_id"] = seed_history(password)
         fixture_path = data / "fixture.json"
         fixture_path.write_text(json.dumps(fixture), encoding="utf-8")
         api_port, site_port = free_port(), free_port()
         while site_port == api_port:
             site_port = free_port()
-        env = dict(os.environ, PYTHONPATH=str(ROOT / "services/api"),
+        python_path = os.pathsep.join(filter(None, (str(ROOT / "services/api"), os.environ.get("PYTHONPATH"))))
+        env = dict(os.environ, PYTHONPATH=python_path,
                    BOTEN_CORS_ORIGINS=f"http://127.0.0.1:{site_port}", BOTEN_E2E_SITE_ORIGIN=f"http://127.0.0.1:{site_port}",
-                   BOTEN_E2E_FIXTURE=str(fixture_path), BOTEN_E2E_OUTPUT=str(output))
+                   BOTEN_E2E_FIXTURE=str(fixture_path), BOTEN_E2E_OUTPUT=str(output),
+                   BOTEN_WECHAT_WEB_ENABLED="0", BOTEN_E2E_PYTHON=sys.executable)
         if args.legacy_web:
             env['BOTEN_E2E_LEGACY_WEB'] = str(args.legacy_web.resolve())
         flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
@@ -138,10 +148,15 @@ def main():
             wait_ready(f"http://127.0.0.1:{api_port}/api/v1/ready", processes[0])
             wait_ready(f"http://127.0.0.1:{site_port}/admin/", processes[1])
             with (output / "browser.log").open("w", encoding="utf-8") as log:
-                script = {"quote": "browser_quote_recovery_real.cjs", "kit-recovery": "browser_quote_recovery_real.cjs", "customer": "browser_customer_security_real.cjs", "journey": "browser_commerce_journey_real.cjs", "matrix": "browser_mobile_mixed_real.cjs", "compat": "browser_legacy_transition_real.cjs", "catalog": "browser_catalog_real.cjs", "kit": "browser_standalone_kit_real.cjs", "seed-catalog": "browser_seed_catalog_real.cjs"}[args.suite]
+                script = {"quote": "browser_quote_recovery_real.cjs", "kit-recovery": "browser_quote_recovery_real.cjs", "customer": "browser_customer_security_real.cjs", "customer-history": "browser_customer_history_real.cjs", "journey": "browser_commerce_journey_real.cjs", "delivery": "browser_commerce_journey_real.cjs", "matrix": "browser_mobile_mixed_real.cjs", "compat": "browser_legacy_transition_real.cjs", "catalog": "browser_catalog_real.cjs", "kit": "browser_standalone_kit_real.cjs", "seed-catalog": "browser_seed_catalog_real.cjs", "direct-quote": "browser_direct_quote_real.cjs", "session": "browser_session_real.cjs"}[args.suite]
                 run = subprocess.run(["node", "tests/" + script], cwd=ROOT, env=env,
                                      stdout=log, stderr=subprocess.STDOUT, timeout=480 if args.suite == "matrix" else 240, creationflags=flags)
             result = run.returncode
+            if result == 0 and args.suite == "direct-quote":
+                from browser_direct_quote_fixtures import verify_customer_pdfs
+                result = 1
+                verify_customer_pdfs(output)
+                result = 0
             if result == 0 and args.suite == "journey":
                 from pypdf import PdfReader
                 pdf = PdfReader(output / "customer-delivered-quote.pdf")

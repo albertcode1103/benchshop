@@ -38,6 +38,35 @@ def quote(**kwargs):
     )
 
 
+def test_delivery_review_is_read_only_and_describes_the_claim(isolated):
+    from backend import config_routes
+    from backend.account_errors import AccountError
+
+    sales = {"id": "sales", "role": "sales"}
+    saved = quote(recipient_user_id="customer", customer_email="customer@example.invalid",
+                  customer_phone="13900000000")
+    review = config_routes.quote(saved["id"], user=sales, for_delivery=True)["delivery_review"]
+    assert review["contact_matches"] is True
+    assert review["claim"] == {"owner_name": "Sales", "inquiry_count": 0}
+    with database.get_connection() as db:
+        assert db.execute("SELECT count(*) FROM customer_claims").fetchone()[0] == 0
+        db.execute("""INSERT INTO customer_inquiries
+            (id,inquiry_number,source_type,created_by,idempotency_key,item_count)
+            VALUES ('affected','BTI-AUDIT','cart','customer','audit-claim',1)""")
+    with pytest.raises(AccountError) as conflict:
+        deliver_quote(saved["id"], "sales", expected_version=saved["version"], claim_token=review["claim_token"])
+    assert conflict.value.code == "QUOTE_CLAIM_CHANGED"
+    updated = config_routes.quote(saved["id"], user=sales, for_delivery=True)["delivery_review"]
+    assert updated["claim"]["inquiry_count"] == 1
+    deliver_quote(saved["id"], "sales", expected_version=saved["version"], claim_token=updated["claim_token"])
+    with database.get_connection() as db:
+        assert db.execute("SELECT assigned_to FROM customer_inquiries WHERE id='affected'").fetchone()[0] == "sales"
+        db.execute("UPDATE users SET phone='13900000001' WHERE id='customer'")
+    after = config_routes.quote(saved["id"], user=sales, for_delivery=True)["delivery_review"]
+    assert after["contact_matches"] is False
+    assert after["claim"] is None
+
+
 def test_shared_customer_profile_preserves_account_and_revisions(isolated):
     profile = create_customer_profile(
         created_by="sales",

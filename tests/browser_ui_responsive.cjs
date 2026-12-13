@@ -26,7 +26,10 @@ const out=path.resolve('tmp/ui-responsive-20260912'+(process.env.UI_TOUCH==='1'?
 const page=await context.newPage();const errors=[],results=[];
 page.on('pageerror',e=>errors.push(e.message));
 const sizes=[[1440,900],[1280,600],[1024,768],[768,600],[640,720],[390,844],[360,740],[320,568],[844,390],[390,350]];
-const settle=()=>page.waitForTimeout(40);
+const waitMotion=locator=>locator.evaluate(async element=>{
+ element.getBoundingClientRect();
+ await Promise.allSettled(element.getAnimations().filter(animation=>animation.effect.getTiming().iterations!==Infinity).map(animation=>animation.finished));
+});
 async function bounded(locator,label,footerSelector){
  const result=await locator.evaluate((d,selector)=>{
   const r=d.getBoundingClientRect(),footer=selector?d.querySelector(selector):null;
@@ -39,8 +42,8 @@ async function bounded(locator,label,footerSelector){
  if(result.footer)assert(result.footer.y>=result.y&&result.footer.bottom<=result.bottom+1&&result.footer.right<=result.right+1,label+' footer clipped '+JSON.stringify(result));
  results.push({label,...result});
 }
-async function closeTop(){await page.locator('dialog[open]').last().evaluate(d=>d.close());await settle();}
-async function load(url){await page.goto('http://ui-audit.local'+url);await page.waitForTimeout(120);await page.evaluate(()=>document.fonts.ready);}
+async function closeTop(){await page.locator('dialog[open]').last().evaluate(d=>d.close());}
+async function load(url){await page.goto('http://ui-audit.local'+url);await page.evaluate(()=>document.fonts.ready);}
 try {
 for(const lang of ['zh','en']){
  await load('/');
@@ -56,7 +59,7 @@ for(const lang of ['zh','en']){
    await bounded(page.locator('#auth-dialog'),'auth error '+label,'#auth-submit');
    await page.locator('#auth-password').focus();
    assert(await page.locator('#auth-password').evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest('.auth-fields').getBoundingClientRect();return r.top>=p.top-1&&r.bottom<=p.bottom+1}),'auth focused field obscured '+label);
-   await page.keyboard.press('Escape');await settle();
+   await page.keyboard.press('Escape');await page.locator('#auth-dialog').waitFor({state:'hidden'});
   }
   for(const [id,footer] of [['share-dialog','#share-copy'],['sales-contact-dialog','#sales-contact-done']]){
    await page.evaluate(id=>document.getElementById(id).showModal(),id);
@@ -66,43 +69,45 @@ for(const lang of ['zh','en']){
   await bounded(page.locator('#customer-share-dialog'),'share import '+label,'.customer-share-actions');await closeTop();
   await page.evaluate(()=>{window.removeResult='pending';confirmCartRemoval('Selected configurations / 已选配置 '.repeat(15)).then(r=>window.removeResult=r)});
   await bounded(page.locator('.cart-confirm-dialog'),'cart confirm '+label,'.cart-confirm-actions');
-  await page.keyboard.press('Escape');await settle();assert.equal(await page.evaluate(()=>window.removeResult),false);
+  await page.keyboard.press('Escape');await page.waitForFunction(()=>window.removeResult===false);
   await page.evaluate(()=>{document.querySelector('#cart-toggle').focus();window.noteResult='pending';requestCartShareExport().then(r=>window.noteResult=r)});
   await bounded(page.locator('.cart-share-note-dialog'),'share note '+label,'.cart-share-note-actions');
   await page.locator('.cart-share-note-dialog textarea').fill('布局核对 Note');
   if(width===844||width===320)await page.screenshot({path:path.join(out,'share-'+lang+'-'+width+'x'+height+'.png')});
-  await page.locator('.cart-share-note-dialog header button').click();await settle();
-  assert.equal(await page.evaluate(()=>window.noteResult),null,'cancel share creates no note');
+  await page.locator('.cart-share-note-dialog header button').click();
+  await page.waitForFunction(()=>window.noteResult===null);
   await page.evaluate(()=>{window.noteResult='pending';requestCartShareExport().then(r=>window.noteResult=r)});
   await page.locator('.cart-share-note-dialog textarea').fill('同样备注');
-  await page.locator('.cart-share-note-dialog [value=pdf]').click();await settle();
+  await page.locator('.cart-share-note-dialog [value=pdf]').click();
+  await page.waitForFunction(()=>window.noteResult?.action==='pdf');
   assert.deepEqual(await page.evaluate(()=>window.noteResult),{action:'pdf',note:'同样备注'});
   await page.evaluate(()=>{
    serverCart=[1,2].map(n=>({id:'fixture-'+n,itemType:'device_config',modelName:'BOTEN CR1016',productTitle:'Equipment',groups:[{id:'optional',type:'multi',category:'Test kits',count:20,value:['Selected'],detailItems:Array.from({length:20},(_,i)=>({code:'CODE-'+n+'-'+i,name:'Configuration name '.repeat(5)}))}]}));
    serverCart.push(...Array.from({length:12},(_,i)=>({id:'tool-'+i,itemType:'tool',catalogType:'tools',code:'TOOL-'+i,name:'Long tool name '.repeat(5),quantity:2,version:1})));
-   renderCartPanel();openCartPanel();
+   renderCartPanel();openCartPanel({refresh:false});
   });
-  await page.waitForTimeout(350);
+  await waitMotion(page.locator('#cart-panel'));
   await bounded(page.locator('#cart-panel'),'cart '+label,'.cart-panel-footer');
   const trigger=page.locator('[data-cart-category][data-id="fixture-2"]');await trigger.click();
   await bounded(page.locator('.cart-detail-dialog'),'cart category '+label);
   assert((await page.locator('.cart-detail-dialog').textContent()).includes('CODE-2-0'));
   assert(!(await page.locator('.cart-detail-dialog').textContent()).includes('CODE-1-0'));
-  await page.keyboard.press('Escape');await settle();assert(await trigger.evaluate(e=>e===document.activeElement));
+  await page.keyboard.press('Escape');await page.waitForFunction(()=>document.activeElement?.dataset.id==='fixture-2');
+  assert(await trigger.evaluate(e=>e===document.activeElement));
   await page.evaluate(()=>showCatalogGroupDialog('tools'));
   await bounded(page.locator('.catalog-group-dialog'),'tool group '+label,'footer');await closeTop();
   await page.evaluate(()=>openInquiryDialog('cart'));
   await bounded(page.locator('.inquiry-dialog'),'cart inquiry '+label,'footer');
   await page.locator('.inquiry-dialog-status').evaluate(e=>{e.hidden=false;e.textContent='Please retry. '.repeat(30)});
   await bounded(page.locator('.inquiry-dialog'),'cart inquiry error '+label,'footer');await closeTop();
-  await page.evaluate(()=>closeCartPanel());await page.waitForTimeout(350);
+  await page.evaluate(()=>closeCartPanel());await waitMotion(page.locator('#cart-panel'));
  }
  console.log('Public layouts passed:',lang);
  await load('/admin/');
  await page.evaluate(()=>{state.configCatalog=[{id:'catalog-tools',name:'维修工具',catalog_type:'tools',enabled:true,children:[{id:'tools-repair',name:'维修工具',name_en:'Repair Tools',catalog_type:'tools',parent_id:'catalog-tools',enabled:true,options:[]}]}];state.catalogRootId='catalog-tools'});
  for(const [width,height] of sizes){
   await page.setViewportSize({width,height});const label=lang+' '+width+'x'+height;
-  await page.evaluate(()=>document.querySelector('.sidebar').classList.add('open'));await page.waitForTimeout(210);
+  await page.evaluate(()=>document.querySelector('.sidebar').classList.add('open'));await waitMotion(page.locator('.sidebar'));
   await bounded(page.locator('.sidebar'),'sidebar '+label,'.sidebar-footer');
   const lastNav=page.locator('.sidebar-navigation button').last();await lastNav.evaluate(e=>e.blur());await lastNav.focus();
   const navRect=await lastNav.evaluate(e=>{const r=e.getBoundingClientRect(),p=e.closest('.sidebar-navigation').getBoundingClientRect();return {top:r.top,bottom:r.bottom,containerTop:p.top,containerBottom:p.bottom}});
@@ -110,9 +115,9 @@ for(const lang of ['zh','en']){
   await page.evaluate(()=>document.querySelector('.sidebar').classList.remove('open'));
   await page.evaluate(()=>{window.pdfLanguageResult='pending';choosePdfOptions().then(r=>window.pdfLanguageResult=r)});
   await bounded(page.locator('.pdf-language-dialog'),'pdf language '+label,'footer');
-  await page.keyboard.press('Escape');await settle();assert.equal(await page.evaluate(()=>window.pdfLanguageResult),null);
+  await page.keyboard.press('Escape');await page.waitForFunction(()=>window.pdfLanguageResult===null);
   await page.evaluate(()=>{window.confirmResult='pending';confirmAction('确认操作 / Confirm','Long explanation / 操作说明 '.repeat(40)).then(r=>window.confirmResult=r)});
-  await bounded(page.locator('.confirm-dialog'),'admin confirm '+label,'footer');await page.keyboard.press('Escape');await settle();assert.equal(await page.evaluate(()=>window.confirmResult),false);
+  await bounded(page.locator('.confirm-dialog'),'admin confirm '+label,'footer');await page.keyboard.press('Escape');await page.waitForFunction(()=>window.confirmResult===false);
   for(const id of ['product-dialog','user-dialog','user-role-dialog','user-password-dialog','user-archive-dialog']){
    await page.evaluate(id=>document.getElementById(id).showModal(),id);
    await bounded(page.locator('#'+id),id+' '+label,'footer');await closeTop();

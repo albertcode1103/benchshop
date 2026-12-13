@@ -3,6 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { replayBrowserRequest } = require('./replay_browser_request.cjs');
 const origin = process.env.BOTEN_E2E_SITE_ORIGIN;
 const parsed = new URL(origin);
 assert(parsed.protocol === 'http:' && parsed.hostname === '127.0.0.1' && parsed.port,
@@ -75,7 +76,7 @@ async function dropSave(page, committed) {
     payload = route.request().postDataJSON();
     try {
       if (committed) {
-        const response = await route.fetch();
+        const response = await replayBrowserRequest(route);
         assert.equal(response.status(), 201);
       }
     } catch (error) {
@@ -101,7 +102,9 @@ async function scenario(name, work) {
     page.on('pageerror', error => report.pageErrors.push(error.message));
     page.on('dialog', dialog => { if (dialog.type() === 'beforeunload') void dialog.accept(); else void dialog.dismiss(); });
     await page.goto(origin + '/admin/#quotes');
-    await login(page);
+    if ((await context.cookies()).some(cookie => cookie.name === '__Host-benchshop_staff_session')) {
+      await page.locator('#admin-app').waitFor({ state: 'visible' });
+    } else await login(page);
     return page;
   };
   const started = Date.now();
@@ -186,7 +189,7 @@ async function scenario(name, work) {
       if (route.request().method() !== 'POST' || handled) return route.fallback();
       handled = true;
       try {
-        const response = await route.fetch();
+        const response = await replayBrowserRequest(route);
         assert.equal(response.status(), 201);
         seen(); await gate; await route.fulfill({ response });
       } catch (error) {

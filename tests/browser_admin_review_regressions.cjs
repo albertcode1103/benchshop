@@ -122,7 +122,7 @@ const results = [];
       await page.locator('dialog[open] [data-search]').fill('keyboard-linked-customer');
       const beforeLink=requests.length;
       await page.locator('dialog[open] [data-search]').press('Enter');
-      await page.waitForFunction(()=>document.querySelector('dialog[open] [data-results]').textContent.includes('匹配账号'));
+      await page.waitForFunction(()=>document.querySelector('dialog[open] [data-feedback]').textContent.includes('没有找到注册账号'));
       audit.enterLinkSearch={open:await page.locator('dialog[open]').count(),requests:requests.slice(beforeLink)};
       assert.equal(audit.enterLinkSearch.open,1);assert(audit.enterLinkSearch.requests.some(r=>r.query.query==='keyboard-linked-customer'));
       await page.keyboard.press('Escape');

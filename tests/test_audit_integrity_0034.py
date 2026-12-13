@@ -36,6 +36,32 @@ def counts():
                      for table in ("commerce_quotes", "quote_revisions", "quote_save_requests"))
 
 
+def test_generic_audit_failure_warns_without_repeating_business_write(monkeypatch, caplog):
+    import asyncio
+    import sqlite3
+    from fastapi import Request, Response
+    from backend import main
+
+    monkeypatch.setattr(main.logger, "disabled", False)
+    request = Request({"type": "http", "method": "POST", "path": "/api/v1/quotes", "headers": []})
+    request.state.request_id = "synthetic-audit-failure"
+    request.state.current_user = {"id": "staff-id", "role": "sales"}
+    writes = []
+
+    async def write_business_record(_):
+        writes.append(1)
+        return Response(status_code=201)
+
+    def fail_audit(*_):
+        raise sqlite3.OperationalError("private-data")
+
+    monkeypatch.setattr(main, "write_audit", fail_audit)
+    response = asyncio.run(main.audit_mutations(request, write_business_record))
+    assert response.status_code == 201 and writes == [1]
+    assert "synthetic-audit-failure" in caplog.text and "OperationalError" in caplog.text
+    assert "private-data" not in caplog.text
+
+
 def test_save_replay_conflict_and_receipt_are_user_scoped(isolated):
     actor()
     original = isolated.post("/api/v1/quotes", json=quote_payload())

@@ -53,7 +53,8 @@ async function bounds(page, selector) {
       const dialog = page.locator('#profile-business-dialog');
       await dialog.waitFor({ state: 'visible' });
       await dialog.locator('.profile-detail-row').first().waitFor();
-      assert.equal(await dialog.locator('.profile-detail-row').count(), quote.items.length);
+      const itemGroup = dialog.locator('.profile-detail-group').filter({has:page.locator('.profile-quote-total')});
+      assert.equal(await itemGroup.locator('.profile-detail-row').count(), quote.items.length);
       await contains(dialog, '3,060.00');
       await bounds(page, '#profile-business-dialog');
       await page.screenshot({ path: path.join(output, `customer-${name}.png`), fullPage: true });

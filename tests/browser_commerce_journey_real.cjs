@@ -3,6 +3,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
+const { selectInquiryCountry } = require('./inquiry_browser_helpers.cjs');
+const { replayBrowserRequest } = require('./replay_browser_request.cjs');
 const origin = process.env.BOTEN_E2E_SITE_ORIGIN;
 const target = new URL(origin);
 assert(target.hostname === '127.0.0.1' && target.protocol === 'http:' && target.port);
@@ -20,17 +22,105 @@ async function admin(page, name) {
   await page.locator('#login-form button[type=submit]').click();
   await page.locator('#admin-app').waitFor({ state: 'visible' });
 }
-async function get(name, endpoint) {
+async function get(name, endpoint, data, expected = data ? 201 : 200) {
   const login = await context.request.post(origin + '/api/v1/auth/login', { data: { identifier: fixture.users[name].email, password: fixture.password } });
   assert.equal(login.status(), 200);
-  const response = await context.request.get(origin + '/api/v1' + endpoint, { headers: { Authorization: 'Bearer ' + (await login.json()).session.token } });
-  assert.equal(response.status(), 200, endpoint);
+  const response = await context.request.fetch(origin + '/api/v1' + endpoint, {
+    method: data ? 'POST' : 'GET', data,
+    headers: { Authorization: 'Bearer ' + (await login.json()).session.token },
+  });
+  assert.equal(response.status(), expected, endpoint);
   return response.json();
 }
 async function menu(page, quoteId, attribute) {
   const row = page.locator('#quotes-table tr').filter({ has: page.locator(`[data-quote-history="${quoteId}"]`) });
   if (!await row.locator('details').evaluate(el => el.open)) await row.locator('summary').click();
   await row.locator(`[${attribute}="${quoteId}"]`).click();
+}
+async function verifyDeliveryRecovery(sales, width) {
+  await sales.setViewportSize({width, height: 850});
+  const quote = await get('a', '/quotes', {
+    title: 'Receipt recovery ' + width, customer_mode: 'search', recipient_user_id: fixture.users.customer.id,
+    customer_email: fixture.users.customer.email, supports_custom_items: true, total_price: 15,
+    items: [{kind: 'custom', name: 'Delivery test', quantity: 1, price: 15}],
+  });
+  const base = '/staff/quotes/' + quote.id;
+  const matches = url => url.pathname === '/api/v1' + base + '/deliver';
+  const payloads = [];
+  let committed;
+  await sales.route(matches, async route => {
+    payloads.push(route.request().postDataJSON());
+    if (payloads.length === 1) {
+      const response = await replayBrowserRequest(route);
+      assert.equal(response.status(), 200);
+      committed = await response.json();
+      return route.abort('connectionreset');
+    }
+    if ([2, 4].includes(payloads.length)) return route.abort('connectionreset');
+    return route.continue();
+  });
+  const confirm = sales.locator('.confirm-dialog[open]');
+  const send = () => menu(sales, quote.id, 'data-quote-deliver');
+  const button = sales.locator(`[data-quote-deliver="${quote.id}"]`);
+  try {
+    await sales.reload();
+    await send();
+    await confirm.getByRole('button', {name:'确认发送', exact:true}).click();
+    await sales.getByText(/发送结果待核对/).waitFor();
+    const read = await get('customer', '/customer/me/quotes/' + quote.id);
+    assert.equal(read.delivery.revision_id, committed.revision_id);
+    await sales.reload();
+    assert.equal(await button.textContent(), '核对上次发送');
+    const receipt = sales.waitForResponse(r => r.url().includes(base + '/deliveries/requests/'));
+    await send();
+    const recovered = await (await receipt).json();
+    assert.equal(recovered.revision_id, committed.revision_id);
+    assert.equal(recovered.recipient_user_id, fixture.users.customer.id);
+    assert.equal(recovered.notification_state, 'read');
+    assert.equal(payloads.length, 1);
+    const history = await get('a', base + '/history');
+    assert.equal(history.revisions.filter(item => item.event === 'sent').length, 1);
+    await button.filter({hasText:'重新发送'}).waitFor({state:'attached'});
+    await send();
+    await confirm.getByRole('button', {name:'确认发送', exact:true}).click();
+    await sales.getByText(/发送结果待核对/).waitFor();
+    await sales.reload();
+    await send();
+    await confirm.getByRole('button', {name:'重试上次发送', exact:true}).click();
+    await button.filter({hasText:'重新发送'}).waitFor({state:'attached'});
+    assert.equal(payloads.length, 3);
+    assert.deepEqual(payloads[2], payloads[1]);
+    assert.notEqual(payloads[1].idempotency_key, payloads[0].idempotency_key);
+    const after = await get('a', base + '/history');
+    assert.equal(after.revisions.filter(item => item.event === 'sent').length, 2);
+    assert.equal(after.deliveries.length, 1);
+    assert.equal(after.deliveries[0].notification_state, 'unread');
+    const resentRevision = after.revisions.find(item => item.event === 'sent' && item.id !== committed.revision_id).id;
+    (report.deliveryReceipts ||= []).push({width, quoteId: quote.id, recipient: recovered.recipient_user_id,
+      originalRevision: committed.revision_id, recoveredRevision: recovered.revision_id,
+      recoveredReadState: recovered.notification_state, resentRevision,
+      resentReadState: after.deliveries[0].notification_state});
+    passed(`lost-delivery-read-receipt-and-uncommitted-resend-retry-${width}px`);
+
+    await send();
+    await confirm.getByRole('button', {name:'确认发送', exact:true}).click();
+    await sales.getByText(/发送结果待核对/).waitFor();
+    const latest = await get('a', '/quotes/' + quote.id);
+    await get('a', base + '/archive', {version: latest.version}, 200);
+    await sales.reload();
+    assert.equal(await button.textContent(), '核对上次发送');
+    await send();
+    const declined = sales.waitForResponse(r => matches(new URL(r.url())) && r.status() === 409);
+    await confirm.getByRole('button', {name:'重试上次发送', exact:true}).click();
+    assert.equal((await (await declined).json()).error.code, 'QUOTE_ARCHIVED');
+    await button.waitFor({state:'detached'});
+    await sales.reload();
+    await sales.locator(`[data-restore-quote="${quote.id}"]`).waitFor({state:'attached'});
+    assert.equal(await button.count(), 0);
+    assert.deepEqual(payloads[4], payloads[3]);
+    assert.equal((await get('a', base + '/history')).revisions.filter(item => item.event === 'sent').length, 2);
+    passed(`stale-delivery-declined-and-cleared-${width}px`);
+  } finally { await sales.unroute(matches); }
 }
 (async () => {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
@@ -40,15 +130,26 @@ async function menu(page, quoteId, attribute) {
   const wechat = await context.request.get(origin + '/api/v1/auth/wechat/available');
   assert(wechat.ok());
   assert.equal((await wechat.json()).enabled, false);
-  await context.route('**/*', route => {
+  const guardRoute = route => {
     if (new URL(route.request().url()).origin === origin) return route.continue();
     report.externalRequests.push(route.request().url()); return route.abort();
-  });
-  async function page() {
-    const result = await context.newPage();
+  };
+  await context.route('**/*', guardRoute);
+  async function page(browserContext = context) {
+    const result = await browserContext.newPage();
     result.on('pageerror', error => report.pageErrors.push(error.message));
     result.on('dialog', dialog => void dialog.accept());
     return result;
+  }
+  if (fixture.delivery_only) {
+    const sales = await page();
+    await admin(sales, 'a');
+    await sales.locator('[data-view=quotes]').click();
+    for (const width of [1440, 393]) await verifyDeliveryRecovery(sales, width);
+    assert.deepEqual(report.pageErrors, []);
+    assert.deepEqual(report.externalRequests, []);
+    report.passed = true;
+    return;
   }
   const customer = await page();
   await customer.goto(origin + '/?auth=login');
@@ -70,7 +171,7 @@ async function menu(page, quoteId, attribute) {
   const inquiryResponse = customer.waitForResponse(r => r.url().endsWith('/customer/inquiries/cart') && r.request().method() === 'POST');
   const inquiryContact = customer.locator('.inquiry-dialog[open]');
   await inquiryContact.locator('[name=display_name]').fill('Journey inquiry contact');
-  await inquiryContact.locator('[name=phone_country]').selectOption('US');
+  await selectInquiryCountry(inquiryContact, 'US');
   await inquiryContact.locator('[name=phone]').fill('2025550186');
   await inquiryContact.locator('[name=email]').fill('');
   await customer.locator('.inquiry-dialog button[value=submit]').click();
@@ -85,12 +186,15 @@ async function menu(page, quoteId, attribute) {
   await sales.locator('#inquiry-query').fill('(202) 555-0186');
   await sales.locator('#inquiry-filter-form button[type=submit]').click();
   const inquiryRow = sales.locator('#inquiries-table tr').filter({ hasText: inquiry.inquiry_number });
-  await inquiryRow.locator('[data-label="询价联系人"]').waitFor();
+  const contactCell = inquiryRow.locator('[data-label="询价联系人"]');
+  await contactCell.waitFor();
   for (const width of [1440, 393]) {
     await sales.setViewportSize({width, height:850});
+    await contains(inquiryRow.locator('.inquiry-business-status'), '待接单');
     assert.match(await inquiryRow.locator('.inquiry-list-submitted').innerText(), /^购物车 · \d{4}\/\d{2}\/\d{2} \d{2}:\d{2}$/);
-    assert.match(await inquiryRow.locator('[data-label="询价联系人"]').innerText(), /Journey inquiry contact\s+美国 · \+12025550186/);
-    assert.equal(await inquiryRow.locator('.inquiry-list-note').innerText(), '—');
+    assert.deepEqual(await contactCell.locator('.business-customer-lines > span').allTextContents(),
+      ['Journey inquiry contact', '美国 · +12025550186']);
+    assert.equal(await inquiryRow.locator('[data-label="询价备注"]').textContent(), '');
     await inquiryRow.getByRole('button',{name:'查看',exact:true}).click();
     const detail = sales.locator('dialog.business-detail-drawer[open]');
     await detail.getByRole('heading',{name:'本次询价联系方式'}).waitFor();
@@ -105,26 +209,27 @@ async function menu(page, quoteId, attribute) {
   passed('staff-inquiry-contact-search-and-responsive-display');
   await sales.setViewportSize({width:1440,height:1000});
   await inquiryRow.getByRole('button',{name:'查看',exact:true}).click();
-  await sales.locator(`dialog[open] [data-edit-inquiry="${inquiry.id}"]`).click();
-  const inquiryEditor = sales.locator('#inquiry-processing-form');
-  await inquiryEditor.locator('[name=assigned_to]').selectOption(fixture.users.a.id);
-  await sales.locator('button[form=inquiry-processing-form]').click();
-  await inquiryEditor.waitFor({state:"detached"});
+  const inquiryDrawer = sales.locator('dialog[open] [data-detail-kind=inquiry]');
+  await inquiryDrawer.getByRole('button',{name:'接单',exact:true}).click();
+  await inquiryDrawer.getByText('跟进中',{exact:true}).waitFor();
   await contains(sales.locator('#inquiries-table'), 'Browser a');
   const assigned = await get('a', '/staff/inquiries/' + inquiry.id);
   assert.equal(assigned.assigned_to, fixture.users.a.id);
-  await inquiryRow.locator('summary').click();
+  assert.equal(assigned.stage, 'working');
   const convertedResponse = sales.waitForResponse(r => r.url().endsWith('/convert-to-quote'));
-  await sales.locator(`[data-quote-inquiry="${inquiry.id}"]`).click();
+  await inquiryDrawer.getByRole('button',{name:'转报价',exact:true}).click();
   const quote = (await (await convertedResponse).json()).quote;
   report.quoteId = quote.id;
   await editor(sales).locator('[name=title]').fill('Journey version one');
   await editor(sales).locator('[data-q=price]').fill('125');
   await editor(sales).locator('button[value=save]').click();
   await editor(sales).waitFor({ state: 'detached' });
+  await inquiryDrawer.getByRole('button',{name:'打开我的报价',exact:true}).waitFor();
+  await inquiryDrawer.locator('[data-detail-close]').click();
   const first = await get('a', '/quotes/' + quote.id);
   assert.equal(first.total_price, 250); assert.equal(first.recipient_user_id, fixture.users.customer.id);
   assert.equal(first.source_inquiry_id, inquiry.id);
+  assert.equal((await get('customer', '/customer/me/inquiries/' + inquiry.id)).stage, 'working');
   const initialHistory = await get('a', '/staff/quotes/' + quote.id + '/history');
   const firstRevision = initialHistory.revisions.find(r => r.record_version === first.version);
   assert(firstRevision);
@@ -132,12 +237,50 @@ async function menu(page, quoteId, attribute) {
 
   await sales.locator('[data-view=quotes]').click();
   await menu(sales, quote.id, 'data-quote-deliver');
+  const review = sales.locator('.confirm-dialog[open] dl');
+  await contains(review, '实际收件账号');
+  await contains(review, 'CNY 250.00');
+  await contains(review, 'Journey inquiry contact');
   const deliveryResponse = sales.waitForResponse(r => r.url().endsWith('/deliver'));
   await sales.locator('.confirm-dialog button[value=confirm]').click();
   const delivered = await deliveryResponse;
   assert(delivered.ok());
   const {revision_id: revisionId} = await delivered.json();
   assert(revisionId);
+  const draft = { supports_custom_items: true, customer_name: 'Synthetic contact', total_price: 0 };
+  const bound = { ...draft, customer_mode: 'search', recipient_user_id: fixture.users.customer.id };
+  const item = { kind: 'custom', name: 'Synthetic freight', quantity: 1, price: 0 };
+  await get('a', '/quotes', { ...draft, title: 'REQ022 Manual', customer_mode: 'manual', items: [{ ...item, price_pending: false }] });
+  await get('a', '/quotes', { ...bound, title: 'REQ022 Pending', items: [{ ...item, price_pending: true }] });
+  const zero = await get('a', '/quotes', { ...bound, title: 'REQ022 Zero', items: [{ ...item, price_pending: false }] });
+  await sales.reload();
+  for (const width of [1440, 393]) {
+    await sales.setViewportSize({ width, height: 850 });
+    for (const [title, status] of [['REQ022 Manual', '未绑定账号 · 仅导出'], ['REQ022 Pending', '已绑定账号 · 待定价']]) {
+      const row = sales.locator('#quotes-table tr').filter({ hasText: title });
+      await contains(row, status);
+      assert.equal(await row.locator('[data-quote-deliver]').count(), 0);
+    }
+    await menu(sales, zero.id, 'data-quote-deliver');
+    const confirmation = sales.locator('.confirm-dialog[open]');
+    await contains(confirmation, '0.00');
+    const recipient = confirmation.getByText('实际收件账号', {exact: true});
+    assert(await recipient.evaluate(label => {
+      const body = label.closest('.confirm-card-body');
+      return label.parentElement.getBoundingClientRect().bottom <= body.getBoundingClientRect().bottom;
+    }));
+    await sales.screenshot({path: path.join(output, `quote-delivery-${width}.png`)});
+    await confirmation.getByRole('button', {name:'取消', exact:true}).click();
+    await menu(sales, quote.id, 'data-copy-quote');
+    const copy = editor(sales);
+    await copy.waitFor();
+    assert.equal(await copy.locator('[name=recipient_user_id]').inputValue(), '');
+    assert.equal(await copy.locator('[data-q=price]').first().inputValue(), '125');
+    await copy.getByRole('button', {name:'取消', exact:true}).click();
+    await copy.waitFor({state:'detached'});
+    passed(`quote-delivery-eligibility-and-copy-${width}px`);
+  }
+  await sales.setViewportSize({ width: 1440, height: 1000 });
   const previousViewport = customer.viewportSize();
   for (const [viewport, endpoint] of [
     [{width: 1651, height: 955}, '/auth/profile'],
@@ -207,6 +350,7 @@ async function menu(page, quoteId, attribute) {
   await sales.locator(`.business-row-actions [data-view-quote="${quote.id}"]`).click();
   const detail = sales.locator('.business-detail-drawer[open]');
   await contains(detail, 'CNY 400.00');
+  assert.deepEqual(await detail.locator('.quote-version-amounts dd').allTextContents(), ['CNY 400.00','CNY 250.00']);
   await detail.locator('summary').click();
   await detail.locator('[data-business-published]').click();
   await contains(detail, 'CNY 250.00');
@@ -228,11 +372,77 @@ async function menu(page, quoteId, attribute) {
   assert.equal((await get('a', '/staff/quotes/' + quote.id + '/history')).deliveries.length, 1);
   passed('historical-preview-apply-and-save-preserve-delivered-snapshot');
 
-  const manager = await page(); await admin(manager, 'admin');
+  await sales.locator('[data-view=shares]').click();
+  await sales.locator(`[data-lookup-share="${share.code}"].share-code-button`).click();
+  await sales.locator('[data-share-quote]').click();
+  await editor(sales).locator('[name=title]').fill('Unsaved competing quote');
+  const shareQuote = {...bound, title:'Existing share quotation', source_type:'share',
+    source_share_id:share.id, source_document_id:share.id, source_document_version:2, source_code:share.code,
+    items:[{kind:'custom',name:'Delivery',quantity:1,price:12}],total_price:12};
+  const competing = await get('a', '/quotes', shareQuote);
+  await editor(sales).locator('button[value=save]').click();
+  await editor(sales).getByRole('button',{name:'打开已有报价'}).click();
+  await sales.locator('.confirm-dialog button[value=cancel]').last().click();
+  assert.equal(await editor(sales).locator('[name=title]').inputValue(),'Unsaved competing quote');
+  await editor(sales).getByRole('button',{name:'打开已有报价'}).click();
+  await sales.locator('.confirm-dialog button[value=confirm]').click();
+  await sales.waitForFunction(() => document.querySelector('.quote-editor-dialog[open] input[name=title]')?.value === 'Existing share quotation');
+  await sales.keyboard.press('Escape');
+  await editor(sales).waitFor({state:'detached'});
+  // A fresh customer workspace has never loaded the shares list.
+  await sales.goto(origin + '/admin/?customerScope=all&customerQuery=' + encodeURIComponent(fixture.users.customer.email) + '#customer-profiles');
+  await sales.locator('#customer-profiles-table [data-customer-action=account]').click();
+  await sales.locator(`[data-customer-action=share][data-customer-id="${share.code}"]`).click();
+  await sales.getByRole('button',{name:'打开我的报价',exact:true}).waitFor();
+  await get('a', '/staff/quotes/'+competing.id+'/archive', {version:competing.version}, 200);
+  const prefill = await get('a','/staff/shares/'+share.code+'/preview?lang=zh&quote_currency=CNY');
+  assert.equal(prefill.quote_items.length,1);
+  assert.equal(prefill.quote_items[0].kind,'tool');
+  const replacement = await get('a','/quotes',{...shareQuote,title:'Replacement share quotation',total_price:0,
+    items:[{...prefill.quote_items[0],price:0,price_pending:true}]});
+  await sales.getByRole('button',{name:'打开我的报价',exact:true}).click();
+  assert.equal(await editor(sales).locator('[name=title]').inputValue(),replacement.title);
+  const zeroInput = editor(sales).locator('[data-q=price]');
+  assert.equal(await zeroInput.inputValue(),'');
+  await zeroInput.fill('0');
+  await editor(sales).locator('button[value=save]').click();
+  await editor(sales).waitFor({state:'detached'});
+  const explicitlyPriced = await get('a','/quotes/'+replacement.id);
+  assert.equal(explicitlyPriced.price_pending,false);
+  assert.equal(explicitlyPriced.items[0].zero_price_confirmed,true);
+  await sales.locator('[data-view=quotes]').click();
+  passed('concurrent-share-draft-and-cross-page-own-quote-recovery');
+  await menu(sales,replacement.id,'data-quote-deliver');
+  const correction = sales.locator('.confirm-dialog[open]');
+  await correction.getByRole('button',{name:'核对客户信息',exact:true}).click();
+  const contactPicker = sales.locator('.quote-customer-picker[open]');
+  await contactPicker.locator('input[name=customer_query]').fill(fixture.users.customer.email);
+  await contactPicker.locator(`[data-customer-id="account:${fixture.users.customer.id}"]`).click();
+  const keepAccount = sales.locator('dialog[open] button[value=keep]');
+  await keepAccount.or(contactPicker.locator('button[value=apply]:enabled')).first().waitFor();
+  if (await keepAccount.isVisible()) await keepAccount.click();
+  await contactPicker.locator('button[value=apply]').click();
+  await editor(sales).locator('button[value=save]').click();
+  await editor(sales).waitFor({state:'detached'});
+  await menu(sales,replacement.id,'data-quote-deliver');
+  await sales.getByRole('button',{name:'确认发送',exact:true}).waitFor();
+  const zeroSent = sales.waitForResponse(r => r.url().endsWith('/deliver') && r.request().method()==='POST');
+  await sales.locator('.confirm-dialog button[value=confirm]').click();
+  assert((await zeroSent).ok());
+  const zeroSnapshot = await get('customer','/customer/me/quotes/'+replacement.id);
+  assert.equal(zeroSnapshot.total_price,0);
+  assert.equal(zeroSnapshot.items[0].zero_price_confirmed,true);
+  passed('explicit-zero-source-tool-saved-and-delivered-to-bound-customer');
+
+  // Two workbench identities in parallel use separate browser profiles.
+  const managerContext = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
+  await managerContext.route('**/*', guardRoute);
+  const manager = await page(managerContext); await admin(manager, 'admin');
   await manager.locator('[data-view=inquiries]').click();
   await contains(manager.locator('#inquiries-table'), inquiry.inquiry_number);
   await manager.locator(`.business-row-actions [data-view-inquiry="${inquiry.id}"]`).click();
   await contains(manager.locator('[data-detail-kind=inquiry] .share-drawer-body'), 'Browser a');
+  await contains(manager.locator('[data-detail-kind=inquiry] .share-drawer-body'), '已报价');
   await manager.locator('[data-detail-close]').first().click();
   await manager.locator('[data-view=customer-profiles]').click();
   await contains(manager.locator('[data-view-panel=customer-profiles] .panel-header'), '管理我创建且尚未认领的客户资料');
@@ -251,8 +461,10 @@ async function menu(page, quoteId, attribute) {
   await sales.screenshot({ path: path.join(output, 'archived-history-readonly.png'), fullPage: true });
   await customer.reload();
   await contains(customer.locator('#profile-quotes-list'), '已撤回');
+  assert.equal((await get('customer', '/customer/me/inquiries/' + inquiry.id)).stage, 'working');
   assert.equal(await customer.locator(`[data-open-quote="${quote.id}"]`).count(), 0);
   passed('archived-quote-is-readonly-and-customer-delivery-withdrawn');
+  for (const width of [1440, 393]) await verifyDeliveryRecovery(sales, width);
   assert.deepEqual(report.pageErrors, []); assert.deepEqual(report.externalRequests, []);
   report.passed = true;
 })().catch(async error => {

@@ -1,0 +1,88 @@
+{
+  "schema": "benchshop-rollback-binding/v1",
+  "generated_at": "2026-12-10T09:07:19.355102Z",
+  "plan_id": "20261208T125335Z",
+  "status": "supplemental_binding_for_completed_plan",
+  "issue": "Completed 0040-app plan auto-recorded previous_compose as the active 0038 default. The actual 0040-app rollback baseline uses the independent 0040 template and the previous 0040 images; no database migration is involved.",
+  "superseded_plan_fields": {
+    "previous_compose_ecs_path": "/opt/benchshop-production/releases/compose.ecs.yml",
+    "previous_compose_ecs_sha256": "89aa3dacd545e81f8896548bd709ffcd9d7b400dc0adc90322675108c6a2d7ae",
+    "note": "The plan's previous_api_image/previous_web_image are correct; only the previous Compose path/digest is superseded for rollback selection."
+  },
+  "actual_rollback_baseline": {
+    "revision": "20261122_0040",
+    "compose": {
+      "path": "/opt/benchshop-production/releases/templates/compose.ecs.0040.yml",
+      "sha256": "a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34",
+      "owner": "root",
+      "mode": "0600",
+      "note": "actual 0040 independent template; not the active 0038 default compose"
+    },
+    "api": {
+      "image_ref": "benchshop-candidate:api-0040-nasr20261123",
+      "image_id": "sha256:d9c7a7f201d18f009b48081e33a0764d82d53218a25a2255dc84eeb5c5d2f51a"
+    },
+    "web": {
+      "image_ref": "benchshop-candidate:web-0040-nasr20261123",
+      "image_id": "sha256:6d05c2e10b20fcff79b66029a80299aba2cc08f6aed1e53b56760235daa62a66"
+    },
+    "tls": {
+      "image": "sha256:8cfe98c84ba454200af26cf1912b1435be936d9944d47c3246c5da848a5c8af7",
+      "config_sha256": "fea980becff8cc4856998cbb54aa078093257d05fdfd0d6cb461c4a202c31c0f",
+      "old_container": "benchshop-tls-0039-live",
+      "old_container_state": "exited",
+      "note": "TLS was unchanged by the application increment; live config remains fea980."
+    },
+    "final_backup": {
+      "id": "20261208T140125662076Z",
+      "snapshot_at": "2026-12-08T14:01:25.662076Z",
+      "sha256": "ada25283b0297b7d72607f2034d75c7ce4f7fbb60ea2e729cfc4839a40a0da73",
+      "bytes": 122506354,
+      "revision": "20261122_0040",
+      "verified": true,
+      "acknowledged": true,
+      "files_verified": 878,
+      "referenced_uploads": 118
+    }
+  },
+  "evidence": {
+    "plan": {
+      "path": "/opt/benchshop-production/releases/plans/20261208T125335Z.json",
+      "sha256": "595774f95a4a8666b2864506d09b774b7feed78032da6efec0ee3c1fa9d6c127"
+    },
+    "bundle": {
+      "path": "/opt/benchshop-handover/20261208T125335Z",
+      "sha256": "4bdec9d47f6a8144046e68edb288872af6a79774b3c94980d1f2cf04859a50ab",
+      "anchor_sha256": "8abfe22f37e0eec20d1c5819be82b83e0bba1788d9bb77104275831cb267e562"
+    },
+    "ledger": {
+      "path": "/opt/benchshop-handover/20261208T125335Z/ledger.json",
+      "sha256": "df00e1198ea4d25c7b86284de805fd2dc729944f2c991063759dcc2dd57a6be4"
+    },
+    "source_verification": {
+      "path": "/opt/benchshop-production/releases/verification/20261208-0040-app-equivalence.json",
+      "sha256": "731d057cb3d4d7e3108f2c9ce34422a50c657e85622c963ae77802b5a12cb302"
+    },
+    "drill": {
+      "snapshot": "20261208T122759945202Z",
+      "sha256": "c3f119ce7b36b5aa4a8ad831cda8aef4576330ab5d2334c09864f960f7ec3d57",
+      "status": "passed",
+      "log_on_nas": "/vol1/1000/Docker/benchshop-ecs-backup/drill-kit-0040-app-20261208/drill4.log"
+    },
+    "scan": {
+      "database_updated_at": "2026-11-23T07:04:04Z",
+      "new_api_findings": 0,
+      "new_web_findings": 0,
+      "rollback_0040_findings": 0,
+      "rollback_0039_api_findings": 0,
+      "rollback_0039_web_fixed_findings": 0
+    }
+  },
+  "rollback_procedure": [
+    "Protect and export any post-20261208 business writes before rollback; restoring the final snapshot loses later writes unless separately authorized.",
+    "Use /opt/benchshop-production/releases/templates/compose.ecs.0040.yml (a5778b6a) with API d9c7a7f2 and Web 6d05c2e1; do not use the active 0038 compose 89aa3dac.",
+    "TLS config remains fea980; the old benchshop-tls-0039-live container is preserved. Verify routes web:8080/api:8001, public 200 and WeChat false.",
+    "The completed 20261208T125335Z plan and six-stage ledger remain immutable; this receipt is the binding supplement for rollback target selection.",
+    "Old wrapper/helper backups remain at releases/entry-backups/benchshop-release.f3557cfc.bak and release_handover.18b96379.bak; use only through the reviewed full-stack procedure."
+  ]
+}

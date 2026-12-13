@@ -17,6 +17,34 @@ let browser, context;
 const passed = name => { report.checks.push(name); console.log('PASS', name); };
 const contains = (locator, text) => locator.filter({ hasText: text }).waitFor();
 const editor = page => page.locator('.quote-editor-dialog[open]');
+
+async function checkCatalogCard(card) {
+  const bounds = await card.evaluate(element => {
+    const rect = selector => element.querySelector(selector).getBoundingClientRect();
+    const image = rect('.catalog-product-media');
+    const name = rect('h3');
+    const quantity = rect('.catalog-quantity-control');
+    const grid = element.closest('.catalog-product-grid');
+    const cols = getComputedStyle(grid).gridTemplateColumns.split(' ').length;
+    return {
+      imageOnLeft: image.width > 0 && image.right <= name.left && image.right <= quantity.left,
+      controlsBelowName: name.bottom <= quantity.top && quantity.right <= element.getBoundingClientRect().right,
+      columns: cols,
+      overflows: element.scrollWidth > element.clientWidth + 1 || document.documentElement.scrollWidth > innerWidth,
+    };
+  });
+  assert.deepEqual(bounds, { imageOnLeft: true, controlsBelowName: true, columns: width === 1440 ? 2 : 1, overflows: false });
+  assert.doesNotMatch(await card.innerText(), /(?:CNY|USD|[¥￥$]|参考价|Reference price)/i);
+  assert(await card.locator('.catalog-quantity-label').isHidden());
+  assert(await card.getByRole('spinbutton', {name: language === 'en' ? 'Quantity' : '数量', exact: true}).isVisible());
+  const touch = await card.evaluate(() => matchMedia('(pointer: coarse)').matches);
+  for (const step of await card.locator('[data-quantity-step]').all()) {
+    const size = await step.boundingBox();
+    assert.equal(size.width, touch ? 44 : 30);
+    assert.equal(size.height, touch ? 44 : 32);
+  }
+}
+
 async function admin(page, name) {
   await page.goto(origin + '/admin/');
   await page.locator('#login-identifier').fill(fixture.users[name].email);
@@ -36,10 +64,40 @@ async function menu(page, quoteId, attribute) {
   if (!await row.locator('details').evaluate(el => el.open)) await row.locator('summary').click();
   await row.locator(`[${attribute}="${quoteId}"]`).click();
 }
+
+async function editHomeImage(page, type, png = null) {
+  const section = type === 'tools' ? 'tool-catalog' : 'accessory-catalog';
+  if (await page.locator('#menu-button').isVisible()) await page.locator('#menu-button').click();
+  await page.locator(`[data-view=${section}]`).click();
+  await page.locator('#catalog-home-image-action').waitFor();
+  if (await page.locator('#menu-button').isVisible()) await page.locator('#menu-button').click();
+  await page.locator(`[data-view=${section}]`).click();
+  await page.locator('#catalog-home-image-action').click();
+  const dialog = page.locator('#catalog-home-image-dialog[open]');
+  assert.match(await dialog.locator('h2').innerText(), type === 'tools' ? /工具目录/ : /附件目录/);
+  assert(await dialog.evaluate(d => d.querySelector('.catalog-home-image-body').scrollWidth <= d.querySelector('.catalog-home-image-body').clientWidth));
+  if (png) {
+    const upload = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith('/admin/media'));
+    await dialog.locator('[type=file]').setInputFiles({ name: `${type}.png`, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+    const response = await upload;
+    assert.equal(response.status(), 201, await response.text());
+    await dialog.locator('[data-catalog-image-preview] img').waitFor();
+    await dialog.screenshot({ path: path.join(output, `settings-${type}.png`) });
+  } else {
+    await dialog.locator('[data-reset-home-image]').click();
+    assert.match(await dialog.locator('[data-catalog-image-preview]').innerText(), /默认图片/);
+  }
+  const save = page.waitForResponse(r => r.request().method() === 'PATCH' && new URL(r.url()).pathname.endsWith(`/catalog-${type}/home-image`));
+  await dialog.getByRole('button', { name: '保存主图' }).click();
+  const response = await save;
+  assert.equal(response.status(), 200, await response.text());
+  await dialog.waitFor({ state: 'hidden' });
+  return (await response.json()).home_image_path;
+}
 (async () => {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
   report.browserVersion = browser.version();
-  context = await browser.newContext({ viewport: { width, height: 1000 }, serviceWorkers: 'block', acceptDownloads: true });
+  context = await browser.newContext({ viewport: { width, height: 1000 }, hasTouch: width < 768, serviceWorkers: 'block', acceptDownloads: true });
   context.setDefaultTimeout(15000);
   await context.addInitScript(value => localStorage.setItem('boten-language', value), language);
   await context.route('**/*', route => {
@@ -51,6 +109,33 @@ async function menu(page, quoteId, attribute) {
     result.on('pageerror', error => report.pageErrors.push(error.message));
     result.on('dialog', dialog => void dialog.accept());
     return result;
+  }
+  if (process.env.BOTEN_CATALOG_HOME_IMAGES_ONLY === '1') {
+    const staff = await page();
+    await admin(staff, 'a');
+    const covers = {
+      tools: await editHomeImage(staff, 'tools', 'iVBORw0KGgoAAAANSUhEUgAAAEgAAAA4CAIAAADRrSnRAAAAyElEQVR4nO3awQ3CMBAF0WFEWTRGBTSWYjgh0QEtxChOyIh3Tnb3y44PVi7P15siiZIoiZIoiZIoiZIoiZIoiZKo6xfv3B4Pdrfc70PPe4pUX/R1avVtDXX3LKlGZ3DzirPd1k3yPxUnHFxTt4ZESZRESZRESZRESZRESZRESZRESZRESZRESdR1w1q/c+FDeMXc86JmE8u6SQZW7BeyLatnGNuKx2Yb6j78jR2VbbTv5f8v1clIlERJlERJlERJlERJlEcPMMsHcW4lTVMKxMkAAAAASUVORK5CYII='),
+      accessories: await editHomeImage(staff, 'accessories', 'iVBORw0KGgoAAAANSUhEUgAAAEgAAAA4CAIAAADRrSnRAAAAzUlEQVR4nO3awa3CMBAG4WFEebnRA0W9Ht6NWqiADmiAFmIUEzLiOye7+8uOD1ZOz8edIomSKImSKImSKImSKImSKImSqPMb79yuFz5u+fsfet5DpHqjr1Orb2uou0dJNTqDm1ec7bZukt+pOOHgmro1JEqiJEqiJEqiJEqiJEqiJEqiJEqiJEqiJEqizhvW+p4LH8Ir5icvajaxrJtkYMW+IduyeoaxrbhvtqHuw9/YXtlG+55+/1IdjERJlERJlERJlERJlES59wCzvADGUSU8Cbk5AQAAAABJRU5ErkJggg=='),
+    };
+    const customer = await page();
+    const showCovers = async (expected) => {
+      await customer.goto(origin + '/');
+      for (const [type, image] of Object.entries(expected)) {
+        const imageCard = customer.locator(`[data-home-type="${type}"] img`);
+        await customer.waitForFunction(({ type, image }) => {
+          const card = document.querySelector(`[data-home-type="${type}"] img`);
+          return card?.dataset.imageOriginal?.endsWith(image) && card.complete && card.naturalWidth > 0;
+        }, { type, image });
+        assert(await imageCard.isVisible());
+      }
+    };
+    await showCovers(covers);
+    await customer.locator('.home-directories').screenshot({ path: path.join(output, 'homepage-custom-covers.png') });
+    assert.equal(await editHomeImage(staff, 'tools'), null);
+    await showCovers({ ...covers, tools: 'assets/images/placeholder-option.svg' });
+    passed('independent-home-catalog-cover-upload-and-reset');
+    assert.deepEqual(report.pageErrors, []); assert.deepEqual(report.externalRequests, []);
+    return;
   }
   const customer = await page();
   await customer.goto(origin + '/?auth=login');
@@ -74,6 +159,7 @@ async function menu(page, quoteId, attribute) {
   customer.on('request', r => { if (r.method() === 'PUT' && r.url().includes('/cart/catalog-options/')) writes++; });
   const item = customer.locator('[data-catalog-item="journey-tool"]');
   await item.waitFor();
+  await checkCatalogCard(item);
   assert.equal(await item.locator('input').inputValue(), '0');
   await item.locator('[data-quantity-step="1"]').click();
   assert.equal(writes, 0, 'selection remains a draft');
@@ -101,6 +187,7 @@ async function menu(page, quoteId, attribute) {
     await otherTab.locator('[data-home-catalog="tools"]').click();
     const otherItem = otherTab.locator('[data-catalog-item="journey-tool"]');
     await otherItem.waitFor();
+    await otherTab.waitForFunction(() => document.querySelector('[data-catalog-item="journey-tool"] input')?.value === '2');
     await otherItem.locator('input').fill('4'); await otherItem.locator('input').dispatchEvent('change');
     const concurrent = otherTab.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/cart/catalog-options/journey-tool'));
     await otherTab.locator('#catalog-summary-update').click();
@@ -121,11 +208,13 @@ async function menu(page, quoteId, attribute) {
   await customer.evaluate(() => window.selectMarketplaceCatalog('accessories'));
   const accessory = customer.locator('[data-catalog-item="journey-accessory"]');
   await accessory.waitFor();
+  await checkCatalogCard(accessory);
+  passed('tool-and-accessory-horizontal-cards-quantity-only');
   await accessory.locator('[data-quantity-step="1"]').click();
   if (width < 1024) await customer.locator('#catalog-summary-toggle').click();
   const accessoryAdd = customer.waitForResponse(r => r.request().method() === 'PUT' && r.url().includes('/cart/catalog-options/journey-accessory'));
   await customer.locator('#catalog-summary-update').click(); assert((await accessoryAdd).ok());
-  await customer.locator('#catalog-summary-status').filter({hasText: language === 'en' ? 'Cart updated' : '购物车已更新'}).waitFor();
+  await customer.locator('#catalog-summary-update').filter({hasText: language === 'en' ? 'Cart updated' : '购物车已更新'}).waitFor();
   if (width < 1024) await customer.locator('#catalog-summary-close').click();
   await accessory.locator('[data-quantity-step="-1"]').click();
   await customer.locator('.cart-confirm-dialog[open] button[value=confirm]').click();

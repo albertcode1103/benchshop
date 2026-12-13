@@ -20,18 +20,20 @@ const {chromium}=require('playwright');
     }
     await r.fulfill({json:result});
    });
-   await page.goto('http://127.0.0.1:8082/');await page.waitForLoadState('networkidle');
+   await page.goto(process.env.BENCHSHOP_TEST_ORIGIN || 'http://127.0.0.1:8082/');
    await page.locator('#home-device:not([disabled])').click();
+   await page.locator('#options-panel .option-card-config').first().waitFor();
    await page.evaluate(()=>{window.getCatalogCartSnapshot=()=>[{optionId:'item0',quantity:3}];state.selectOption('cri','opt0',true);});
    const selected=await page.evaluate(()=>JSON.stringify(state.selections));
    for(const target of ['catalog:tools','catalog:accessories','device:second','device:first']){
     await page.evaluate(()=>window.scrollTo({top:650,behavior:'instant'}));
-    assert(await page.evaluate(()=>scrollY>100),'start below the top: '+JSON.stringify(await page.evaluate(()=>({y:scrollY,height:document.documentElement.scrollHeight,overflow:document.body.style.overflow,dialogs:document.querySelectorAll('dialog[open]').length,view:document.body.dataset.selectionView,items:catalogMarketplaceState.items.length,status:document.getElementById('catalog-marketplace-status').textContent}))));
+    await page.waitForFunction(() => scrollY > 100);
     await page.locator('#catalog-drawer-toggle').click();
     if(target.startsWith('device:'))await page.locator('#catalog-device-entry').click();
     await page.locator(`[data-catalog-drawer-select="${target}"]`).click();
     if(target.startsWith('catalog:'))await page.waitForFunction(()=>!catalogMarketplaceState.loading&&catalogMarketplaceState.items.length===20);
-    await page.waitForLoadState('networkidle');await page.waitForTimeout(100);
+    else await page.locator('#options-panel .option-card-config').first().waitFor();
+    await page.waitForFunction(() => scrollY === 0 && document.querySelector('#catalog-navigation-drawer').getAttribute('aria-hidden') === 'true');
     assert.equal(await page.evaluate(()=>scrollY),0,target+' starts at page top');
     assert.equal(await page.locator('#catalog-navigation-drawer').getAttribute('aria-hidden'),'true');
     assert.equal(await page.evaluate(()=>window.getCatalogCartSnapshot()[0].quantity),3,'cart state retained');
@@ -44,15 +46,15 @@ const {chromium}=require('playwright');
     }
     else {
      assert.equal(await page.evaluate(()=>state.currentModelId),target.slice(7));
-     assert.equal(await page.locator('#catalog-stage-toggle-label').textContent(),lang==='en'?'Catalog':'目录');
-     await page.locator('#catalog-stage-toggle').click();
+     await page.locator('#catalog-drawer-toggle').click();
      assert.equal(await page.locator('#catalog-navigation-drawer').getAttribute('aria-hidden'),'false');
      await page.keyboard.press('Escape');
     }
    }
    await page.evaluate(()=>window.scrollTo({top:650,behavior:'instant'}));
    const before=await page.evaluate(()=>scrollY);
-   await page.locator('#catalog-drawer-toggle').click();await page.keyboard.press('Escape');await page.waitForTimeout(100);
+   await page.locator('#catalog-drawer-toggle').click();await page.keyboard.press('Escape');
+   await page.waitForFunction(() => document.activeElement?.id === 'catalog-drawer-toggle' && document.body.style.overflow !== 'hidden');
    assert.equal(await page.evaluate(()=>scrollY),before,'cancel does not reset scroll');
    assert.deepEqual(errors,[]);await page.close();
   }

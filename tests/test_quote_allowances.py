@@ -69,7 +69,7 @@ def test_allowance_http_roundtrip_history_customer_and_pdf(isolated, currency, t
     items[0].update(price_cny=1000, price_usd=100)
     items = auto(items)
     expected = 1020 if currency == 'CNY' else 102
-    payload = dict(title='Adapter allowance', items=items, currency=currency, customer_email='customer@example.invalid')
+    payload = dict(title='Adapter allowance', items=items, currency=currency, customer_email='customer@example.invalid', recipient_user_id='customer')
     response = isolated.post('/api/v1/quotes', json=payload)
     assert response.status_code == 201, response.text
     saved = response.json()

@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
 const webRoot = path.resolve(__dirname, '../apps/web');
 
 async function checkInquiry(browser, { lang, width, source }) {
-  const page = await browser.newPage({ viewport: { width, height: 852 } });
+  const page = await browser.newPage({ viewport: { width, height: 852 }, hasTouch: width < 1024 });
   const errors = [], submissions = [];
   let countryReads = 0;
   const countryResponse = Promise.withResolvers();
@@ -15,6 +15,7 @@ async function checkInquiry(browser, { lang, width, source }) {
   const countries = [
     { code: 'CN', name: lang === 'en' ? 'China' : '中国', calling_code: '+86' },
     { code: 'DE', name: lang === 'en' ? 'Germany' : '德国', calling_code: '+49' },
+    { code: 'JM', name: lang === 'en' ? 'Jamaica' : '牙买加', name_en: 'Jamaica', name_zh: '牙买加', calling_code: '+1' },
   ];
   const account = { id: 'fixture', role: 'customer', display_name: 'Fixture', phone_country: 'DE', phone: '15123456789' };
   page.setDefaultTimeout(8000);
@@ -61,11 +62,13 @@ async function checkInquiry(browser, { lang, width, source }) {
     await page.goto('http://benchshop.test/');
     await page.waitForFunction(() => Boolean(currentUser));
     assert.equal(await page.locator('#auth-country').inputValue(), 'CN');
+    assert.equal(await page.locator('#auth-country option[value=CN]').textContent(), `${countries[0].name} (+86)`);
     if (source === 'cart') {
       await page.locator('#cart-toggle').click();
       await page.locator('#cart-inquiry').click();
     } else {
       await page.locator('#home-device').click();
+      if (width < 1024) await page.locator('#summary-toggle').click();
       await page.locator('#sales-contact-open').click();
       await page.locator('.cart-confirm-actions [value=confirm]').click();
     }
@@ -97,13 +100,40 @@ async function checkInquiry(browser, { lang, width, source }) {
     countryResponse.resolve();
     await page.waitForFunction(() => !document.querySelector('#inquiry-country').disabled);
     assert.equal(await country.inputValue(), 'DE');
+    assert.equal(await country.locator('option[value=JM]').textContent(), `${countries[2].name} (+1)`);
     assert.equal(await dialog.locator('#inquiry-calling-code').innerText(), '+49');
     for (const [name, value] of Object.entries(fields)) assert.equal(await dialog.locator('[name=' + name + ']').inputValue(), value);
-    await country.selectOption('');
+    const picker = dialog.getByRole('combobox');
+    const list = dialog.getByRole('listbox');
+    await picker.click();
+    assert.equal(await list.getByRole('option').count(), countries.length);
+    await picker.press('Enter');
+    assert.equal(await country.inputValue(), 'DE');
+    await picker.click();
+    const currentOption = list.locator('[data-country-code="DE"]');
+    if (width < 1024) await currentOption.tap();
+    else await currentOption.click();
+    assert.equal(await picker.getAttribute('aria-expanded'), 'false');
+    await picker.fill('wrong-country');
+    assert.equal(await list.getByRole('option').count(), 0);
+    await picker.press('Enter');
+    assert.equal(submissions.length, 0);
+    await picker.press('Escape');
+    assert(await dialog.isVisible());
+    assert.equal(await country.inputValue(), 'DE');
+    assert.equal(await picker.inputValue(), `${countries[1].name} (+49)`);
+    await country.evaluate(select => { select.value = ''; select.dispatchEvent(new Event('change', { bubbles: true })); });
     await submit.click();
     assert.equal(submissions.length, 0);
-    await country.selectOption('CN');
-    assert.equal(await dialog.locator('#inquiry-calling-code').innerText(), '+86');
+    assert(await picker.evaluate(input => input === document.activeElement));
+    await picker.fill(lang === 'en' ? '牙买' : 'jama');
+    assert.equal(await list.getByRole('option').count(), 1);
+    await picker.press('ArrowDown');
+    await picker.press('Enter');
+    assert.equal(await country.inputValue(), 'JM');
+    assert.equal(await dialog.locator('#inquiry-calling-code').innerText(), '+1');
+    fields.phone = '8765550100';
+    await dialog.locator('[name=phone]').fill(fields.phone);
     const result = dialog.locator('.inquiry-dialog-status');
     await submit.click();
     await result.filter({ hasText: lang === 'en' ? 'invalid' : '校验失败' }).waitFor();
@@ -118,7 +148,7 @@ async function checkInquiry(browser, { lang, width, source }) {
     assert.equal(submissions.length, 3);
     const keys = source === 'cart' ? [] : ['color', 'product_id', 'selections'];
     assert.deepEqual(Object.keys(submissions[0]).sort(), [...keys, 'contact', 'idempotency_key', 'lang', 'message'].sort());
-    assert.deepEqual(submissions[0].contact, { phone_country: 'CN', display_name: fields.display_name, email: fields.email, phone: fields.phone });
+    assert.deepEqual(submissions[0].contact, { phone_country: 'JM', display_name: fields.display_name, email: fields.email, phone: fields.phone });
     assert.equal(submissions[0].message, fields.message);
     assert.notEqual(submissions[0].idempotency_key, submissions[1].idempotency_key);
     assert.deepEqual(submissions[1], submissions[2]);
@@ -136,6 +166,8 @@ async function checkInquiry(browser, { lang, width, source }) {
   const browser = await chromium.launch({ channel: 'msedge', headless: true });
   try {
     await checkInquiry(browser, { lang: 'en', width: 1440, source: 'current-configuration' });
+    await checkInquiry(browser, { lang: 'zh', width: 393, source: 'current-configuration' });
+    await checkInquiry(browser, { lang: 'en', width: 1440, source: 'cart' });
     await checkInquiry(browser, { lang: 'zh', width: 393, source: 'cart' });
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode = 1; });

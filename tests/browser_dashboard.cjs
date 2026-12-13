@@ -9,15 +9,15 @@ const root = process.cwd();
 const output = path.join(root, 'tmp/dashboard');
 fs.mkdirSync(output, {recursive: true});
 function fixture(role = 'admin', days = 30) {
-  const inquiry = {id: 'i1', inquiry_number: 'RFQ-20260913-0001', customer_name: '中文客户 / International customer '.repeat(3), assignee_name: '业务员 A', status: 'assigned', business_status: 'assigned', created_at: '2026-09-13 00:00:00', updated_at: '2026-09-09 00:00:00'};
+  const inquiry = {id: 'i1', inquiry_number: 'RFQ-20260913-0001', customer_name: '中文客户 / International customer '.repeat(3), assignee_name: '业务员 A', status: 'assigned', stage: 'working', created_at: '2026-09-13 00:00:00', updated_at: '2026-09-09 00:00:00'};
   const draft = {id: 'q1', quote_number: '', title: '待处理报价 / Quotation '.repeat(3), customer_name: 'Example customer', lifecycle_status: 'draft', updated_at: '2026-09-13 00:00:00'};
-  const due = {...draft, id: 'q2', quote_number: 'QUOTA-20260913-0002', lifecycle_status: 'sent', valid_until: '2026-09-16'};
+  const sent = {...draft, id: 'q2', quote_number: 'QUOTA-20260913-0002', lifecycle_status: 'sent', valid_until: '2026-09-16'};
   const dates = Array.from({length: days}, (_, i) => new Date(Date.UTC(2026, 8, 13 - days + i + 1)).toISOString().slice(0, 10));
   return {generated_at: '2026-09-13T04:00:00Z', days, timezone: 'Asia/Shanghai', scopes: {inquiries: role === 'admin' ? '全部询价' : '我的询价', shares: '公共分享', quotes: role === 'admin' ? '全部报价' : '我的报价', tasks: role === 'admin' ? '全部待跟进询价' : '分配给我的询价'},
-    counts: {followup: 26, stale: 21, drafts: 4, due: 2}, tasks: {inquiries: [inquiry], drafts: [draft], due: [due]},
-    recent: {inquiries: [inquiry], quotes: [draft, due], shares: [{id: 's1', code: '123456', name: '长名称分享 '.repeat(12), status: 'active', created_at: '2026-09-13 00:00:00'}, {id: 's2', code: '234567', name: 'Closed share', status: 'closed', created_at: '2026-09-13 00:00:00'}, {id: 's3', code: '345678', name: 'Expired share', status: 'expired', created_at: '2026-09-13 00:00:00'}]},
+    counts: {followup: 26, stale: 21, drafts: 4, due: 0}, tasks: {inquiries: [inquiry], drafts: [draft], due: []},
+    recent: {inquiries: [inquiry], quotes: [draft, sent], shares: [{id: 's1', code: '123456', name: '长名称分享 '.repeat(12), status: 'active', created_at: '2026-09-13 00:00:00'}, {id: 's2', code: '234567', name: 'Closed share', status: 'closed', created_at: '2026-09-13 00:00:00'}, {id: 's3', code: '345678', name: 'Expired share', status: 'expired', created_at: '2026-09-13 00:00:00'}]},
     trend: {dates, inquiries: dates.map((_, i) => i % 6), quotes: dates.map((_, i) => i % 3), shares: dates.map((_, i) => i % 9)},
-    distribution: {inquiries: {assigned: 26}, quotes: {draft: 4, sent: 2}},
+    distribution: {inquiries: {working: 26}, quotes: {draft: 4, sent: 2}},
     customers: {mine: 3, unclaimed: 2, ...(role === 'admin' ? {all: 17} : {})},
     catalog: ['products', 'config-catalog', 'tool-catalog', 'accessory-catalog'].map((view, i) => ({view, label: ['设备', '配置', '工具', '附件'][i], enabled: i + 7, total: i + 12})), shares: {active: 123, views: 567},
     ...(role === 'admin' ? {admin: {customers: 17, staff: 4, audits: [{id: 'log1', actor: '管理员', action: '更新', entity_type: '产品', entity_id: 'cr1016', created_at: '2026-09-13 00:00:00'}]}} : {})};
@@ -108,18 +108,36 @@ function fixture(role = 'admin', days = 30) {
     assert.equal(await page.locator('[data-dashboard-count=followup]').innerText(), '26');
     await page.locator('[data-dashboard-queue=stale]').click();
     await page.waitForFunction(() => document.querySelector('[data-view-panel=inquiries]').classList.contains('active'));
-    assert.equal(await page.locator('#inquiry-queue-filter').inputValue(), 'stale');
+    assert.equal(await page.locator('#inquiry-status-filter').inputValue(), 'stale');
     assert(requests.some(r => r.includes('/staff/inquiries?') && r.includes('queue=stale') && r.includes('page=1')));
+    for (const width of [1440, 393]) {
+      await page.setViewportSize({width, height:850});
+      await page.goto(base + '/admin/?inquiryStatus=business_assigned&inquiryQueue=stale#inquiries');
+      const filter = page.locator('#inquiry-status-filter');
+      await page.getByRole('button', {name:'清除待办范围'}).click();
+      assert.equal(await filter.inputValue(), 'business_assigned');
+      const requested = page.waitForRequest(req => {
+        const url = new URL(req.url());
+        return url.pathname.endsWith('/staff/inquiries') && url.searchParams.get('queue') === 'followup' && url.searchParams.get('status') === 'all';
+      });
+      await filter.selectOption('followup');
+      await requested;
+      await page.reload();
+      await page.waitForFunction(() => document.querySelector('#inquiry-status-filter').value === 'followup');
+    }
+    await page.setViewportSize({width:1440,height:900});
     await page.locator('#inquiry-filter-reset').click();
     assert.equal(await page.evaluate(() => state.inquiryQueue), 'all');
     await page.evaluate(() => switchView('dashboard'));
     await page.waitForFunction(() => !dashboardState.loading);
-    await page.locator('[data-dashboard-queue=due]').click();
+    assert.equal(await page.locator('[data-dashboard-queue=due], [data-dashboard-work=due]').count(), 0);
+    await page.locator('#dashboard-quotes-all').click();
     await page.waitForFunction(() => document.querySelector('[data-view-panel=quotes]').classList.contains('active'));
-    assert.equal(await page.locator('#quote-due-filter').inputValue(), 'due');
-    assert(requests.some(r => r.includes('/quotes?') && r.includes('status=sent') && r.includes('due=true')));
+    assert.equal(await page.locator('#quote-due-filter').count(), 0);
+    assert.equal(await page.locator('#quote-status-filter').inputValue(), 'draft');
+    assert(requests.some(r => r.includes('/quotes?') && r.includes('status=draft')));
     await page.locator('#quote-filter-reset').click();
-    assert.equal(await page.evaluate(() => state.quoteDue), false);
+    assert.equal(await page.locator('#quote-status-filter').inputValue(), 'all');
     await page.evaluate(() => switchView('dashboard'));
     await page.waitForFunction(() => !dashboardState.loading);
     mode = 'failure';

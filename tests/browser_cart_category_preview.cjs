@@ -20,7 +20,7 @@ const { chromium } = require('playwright');
           ] }));
           document.getElementById('cart-items').innerHTML = serverCart.map((item, i) => renderDeviceCartCard(item, i + 1)).join('');
           document.querySelectorAll('[data-cart-category]').forEach(button => button.onclick = () => showCartDetails(button.dataset.id, button.dataset.cartCategory));
-          openCartPanel();
+          openCartPanel({refresh:false});
         }, lang);
         const trigger = page.locator('[data-cart-category][data-id="fixture-2"]');
         await trigger.click();

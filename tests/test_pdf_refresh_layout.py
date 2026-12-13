@@ -102,10 +102,10 @@ def test_unavailable_color_and_model_image_fallbacks(image_catalog):
 
 def test_color_survives_save_revision_copy_and_delivery(isolated):
     items = sample_quote()["items"][:1]
-    first = save_quote(None, "a", "Original", items, 100, customer_email="customer@example.invalid")
+    first = save_quote(None, "a", "Original", items, 100, customer_email="customer@example.invalid", recipient_user_id="customer")
     revision = quote_history(first["id"])["revisions"][0]["id"]
     items[0]["color_code"] = "green"
-    second = save_quote(None, "a", "Edited", items, 100, quote_id=first["id"], expected_version=first["version"], customer_email="customer@example.invalid")
+    second = save_quote(None, "a", "Edited", items, 100, quote_id=first["id"], expected_version=first["version"], customer_email="customer@example.invalid", recipient_user_id="customer")
     assert get_quote_revision(revision)["items"][0]["color_code"] == "red"
     assert get_quote(first["id"])["items"][0]["color_code"] == "green"
     copied = save_quote(None, "a", "Copy", second["items"], 100)
@@ -133,8 +133,16 @@ def test_layout_amounts_and_long_tables(tmp_path, image_catalog, language, layou
     updated = quote_export_language.enrich_quote_export_images(quote) if layout == "illustrated" else quote
     pdf = pdf_service.quote_pdf(updated, layout=layout, price_mode=price_mode)
     (tmp_path / f"quote-{language}-{layout}-{price_mode}.pdf").write_bytes(pdf)
-    pages = PdfReader(BytesIO(pdf)).pages
+    reader = PdfReader(BytesIO(pdf))
+    pages = reader.pages
     text = "\n".join(p.extract_text() for p in pages)
+    if price_mode == "unpriced":
+        title = "配置清单" if language == "zh" else "Configuration List"
+    else:
+        title = "报价单" if language == "zh" else "Price List"
+    assert reader.metadata.title == title
+    assert title in [line.strip() for line in pages[0].extract_text().splitlines()]
+    assert "无价格版" not in text and "Prices omitted" not in text
     assert len(pages) > 1 and "TOOL-039" in text and "Shipping" in text
     assert text.count("380V") == 1
     assert text.count("设备基础配置" if language == "zh" else "Base Device Configuration") == 1
@@ -201,18 +209,63 @@ def test_two_devices_and_mixed_export_modules(tmp_path, image_catalog, language)
     assert ("设备 2" if language == "zh" else "Device 2") in text
     assert "300.00" in text
     entries = []
-    for code in ("red", "green"):
-        entries.append({"item_type": "device_config", "quantity": 1, "snapshot": {
-            "product": {"id": "d", "name": "Device"}, "color": {"code": code, "label": code},
+    for quantity, code, color_image in [(3, "red", "tb/old.png"), (2, "green", "tb/missing.png")]:
+        entries.append({"item_type": "device_config", "quantity": quantity, "snapshot": {
+            "product": {"id": "d", "name": "Model-A", "image_path": "tb/override.png"},
+            "color": {"code": code, "label": code, "image_path": color_image},
             "categories": [{"id": "power", "name": "Power", "options": [{"name": "380V"}]},
                            {"id": "test", "name": "Test Kits", "options": [{"name": "Kit", "quantity": 1}]}]}})
     entries += [{"item_type": kind, "source_id": kind, "quantity": 2,
                  "snapshot": {"option_id": kind, "code": "ITEM", "name": kind, "product_id": "d", "product_model": "Device", "category_name": "Test Kits", "category_id": "test"}}
                 for kind in ("standalone_kit", "tool", "accessory")]
     for document_kind in ("configuration", "inquiry"):
-        pdf = pdf_service.commerce_bundle_pdf(entries, {}, lang=language, document_kind=document_kind, layout="illustrated", document_code="CFG-20261116-TEST")
-        (tmp_path / f"mixed-{document_kind}-{language}.pdf").write_bytes(pdf)
-        text = "\n".join(p.extract_text() for p in PdfReader(BytesIO(pdf)).pages)
-        assert text.count("380V") == 2
-        assert ("设备基本信息" if language == "zh" else "Basic Device Information") in text
-        assert "CNY" not in text
+        for layout in ("text", "illustrated"):
+            pdf = pdf_service.commerce_bundle_pdf(entries, {}, lang=language, document_kind=document_kind,
+                                                  layout=layout, is_share=document_kind == "configuration",
+                                                  document_code="CFG-20261116-TEST")
+            pages = PdfReader(BytesIO(pdf)).pages
+            text = "\n".join(p.extract_text() for p in pages)
+            base = "设备基础配置" if language == "zh" else "Base Device Configuration"
+            qty = "数量" if language == "zh" else "Qty"
+            assert text.count(base) == text.count("Model-A") == text.count("380V") == 2
+            for block, count in zip(text.split(base)[1:], (3, 2)):
+                assert f"{qty} {count}" in " ".join(block.split())
+            assert ("设备基本信息" if language == "zh" else "Basic Device Information") not in text
+            assert "CNY" not in text and ("单价" if language == "zh" else "Unit Price") not in text
+            pixels = {img.image.convert("RGB").getpixel((0, 0)) for p in pages for img in p.images}
+            for color in ((255, 0, 0), (0, 128, 0)):
+                assert (color in pixels) == (layout == "illustrated")
+
+
+@pytest.mark.parametrize(("kind", "lang"), [("configuration", "zh"), ("inquiry", "en")])
+def test_paged_device_options_without_device_image(kind, lang):
+    options = [{"name": f"Adapter {i}", "code": f"KIT-{i:03}", "sort_order": i} for i in range(90)]
+    snapshot = {"product": {"name": "Model-A", "image_path": "tb/missing-device.png"},
+                "categories": [{"id": "kits", "name": "Kits", "options": options}]}
+    entry = {"item_type": "device_config", "quantity": 4, "snapshot": snapshot}
+    data = pdf_service.commerce_bundle_pdf([entry], {}, lang=lang, document_kind=kind, layout="illustrated",
+                                           is_share=kind == "configuration")
+    pages = PdfReader(BytesIO(data)).pages
+    texts = [page.extract_text() for page in pages]
+    assert len(texts) > 1
+    assert ("数量 4" if lang == "zh" else "Qty 4") in " ".join(texts[0].split())
+    assert all("Kits" in text and ("编号" if lang == "zh" else "Part No.") in text for text in texts)
+    assert [line.strip() for text in texts for line in text.splitlines() if line.strip().startswith("KIT-")] == [
+        option["code"] for option in options
+    ]
+
+
+@pytest.mark.parametrize("language", ["zh", "en"])
+def test_quote_pdf_orders_independent_kit_models_before_category_rank(language):
+    items = [
+        {"kind": "standalone_kit", "device_key": "model-b", "device_label": "Model B",
+         "category_id": "early", "category_sort_order": 0, "code": "BTK-B01",
+         "name": "Kit B", "quantity": 1, "price": 20, "catalog_order_version": 1},
+        {"kind": "standalone_kit", "device_key": "model-a", "device_label": "Model A",
+         "category_id": "late", "category_sort_order": 10, "code": "BTK-A01",
+         "name": "Kit A", "quantity": 1, "price": 30, "catalog_order_version": 1},
+    ]
+    quote = {"quote_number": "BTQ-20261208-0001", "language": language, "currency": "CNY", "items": items}
+    pdf = PdfReader(BytesIO(pdf_service.quote_pdf(quote)))
+    text = "\n".join(page.extract_text() for page in pdf.pages)
+    assert text.index("BTK-A01") < text.index("BTK-B01")

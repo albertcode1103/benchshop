@@ -68,12 +68,12 @@ class DashboardTests(unittest.TestCase):
                                (revision_id, quote_id, json.dumps({'quote': {'valid_until': valid}}), owner))
                     db.execute("INSERT INTO quote_deliveries(id,quote_id,recipient_user_id,delivered_by,revision_id,delivered_at) VALUES (?,?,'customer',?,?,'2026-09-12 17:00:00')",
                                ('delivery-' + quote_id, quote_id, owner, revision_id))
-            # The next recipient expiry is counted once, regardless of deliveries.
+            # Historical deliveries may carry different expiry dates.
             db.execute("INSERT INTO quote_revisions(id,quote_id,revision_number,snapshot_json,created_by) VALUES ('second-validity','today_valid',2,?,'a')",
                        (json.dumps({'quote': {'valid_until': '2026-09-16'}}),))
             db.execute("INSERT INTO quote_deliveries(id,quote_id,recipient_user_id,delivered_by,revision_id) VALUES ('second-delivery','today_valid','customer2','a','second-validity')")
             db.execute("UPDATE quote_deliveries SET status='withdrawn' WHERE quote_id='withdrawn'")
-            # Editing a sent quote must not change the validity of its published revision.
+            # The current draft may also have a different historical date.
             db.execute("UPDATE commerce_quotes SET valid_until='2026-09-27' WHERE id='today_valid'")
             db.execute("INSERT INTO quotes(id,config_id,user_id,items_json,created_at) VALUES ('legacy_quote','config','a','[]','2026-09-13 00:00:00')")
             for n, (active, expires) in enumerate([(1, '2026-09-14'), (0, '2026-09-14'), (1, '2026-09-13T04:00:00Z')]):
@@ -117,16 +117,16 @@ class DashboardTests(unittest.TestCase):
                     self.assertEqual([row['id'] for row in result['tasks']['inquiries']], [row['id'] for row in first['items'][:5]])
         self.assertEqual(8, len(list_staff_inquiries('a', 'sales', page=2, queue='followup')['items']))
 
-    def test_quote_scope_lifecycle_and_expiry_boundaries(self):
+    def test_quote_scope_and_lifecycle_ignore_legacy_expiry(self):
         for owner, role in [('a', 'sales'), ('b', 'sales'), ('admin', 'admin')]:
             result = dashboard({'id': owner, 'role': role})
-            due = list_quotes(None if role == 'admin' else owner, due=True)
-            self.assertEqual(result['counts']['due'], len(due))
-            self.assertEqual([r['id'] for r in result['tasks']['due']], [r['id'] for r in due[:5]])
+            self.assertEqual(result['counts']['due'], 0)
+            self.assertEqual(result['tasks']['due'], [])
             self.assertEqual(result['counts']['drafts'], len(list_quotes(None if role == 'admin' else owner, status_filter='draft')))
         a = dashboard({'id': 'a', 'role': 'sales'})
-        self.assertEqual({'today_valid', 'sent_a', 'exact_7d'}, {r['id'] for r in a['tasks']['due']})
-        self.assertEqual('2026-09-13', next(r['valid_until'] for r in a['tasks']['due'] if r['id'] == 'today_valid'))
+        sent = {r['id'] for r in list_quotes('a', status_filter='sent')}
+        self.assertTrue({'expired', 'yesterday_expired', 'exact_7d', 'outside_7d', 'no_validity'} <= sent)
+        self.assertNotIn('sent_b', sent)
         self.assertEqual(2, a['counts']['drafts'])  # Includes legacy document once.
 
     def test_time_range_assigned_inquiries_and_public_shares(self):
@@ -143,13 +143,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(a['counts'], dashboard({'id': 'a', 'role': 'sales'}, 30)['counts'])
         self.assertEqual(11, a['trend']['quotes'][-1])
         self.assertEqual({'draft': 2, 'sent': 8, 'archived': 1}, a['distribution']['quotes'])
-        self.assertEqual(1, a['distribution']['inquiries']['pending'])
+        self.assertEqual(a['counts']['followup'], a['distribution']['inquiries']['working'])
         for user_id in ('a', 'b'):
             scoped = dashboard({'id': user_id, 'role': 'sales'}, 7)
             rows = list_staff_inquiries(user_id, 'sales', scope='assigned', created_from='2026-09-13', created_to='2026-09-13')
             self.assertEqual(scoped['trend']['inquiries'][-1], rows['total'])
-            rows = list_staff_inquiries(user_id, 'sales', scope='assigned', status='business_assigned')
-            self.assertEqual(scoped['distribution']['inquiries']['assigned'], rows['total'])
+            rows = list_staff_inquiries(user_id, 'sales', scope='assigned', status='working')
+            self.assertEqual(scoped['distribution']['inquiries']['working'], rows['total'])
         for item in a['catalog']:
             self.assertEqual((1, 2), (item['enabled'], item['total']))
 

@@ -111,7 +111,7 @@ def test_kit_inquiry_and_quote_preserve_model_category_and_price():
 
     from fastapi import Response
     from backend.config_routes import InquiryQuoteRequest, convert_inquiry_to_quote
-    from backend.quote_repository import deliver_quote
+    from backend.quote_repository import deliver_quote, save_quote
 
     with get_connection() as db:
         db.execute("INSERT INTO users(id,role,email) VALUES ('kit-inquiry-admin','admin','kit-admin@example.invalid')")
@@ -121,20 +121,31 @@ def test_kit_inquiry_and_quote_preserve_model_category_and_price():
     quote = converted["quote"]
     assert quote["customer_email"] == "kit-inquiry@example.invalid"
     assert not quote["customer_phone"]
-    delivered = deliver_quote(quote["id"], "kit-inquiry-admin", "kit-inquiry-user", expected_version=quote["version"])
+    with pytest.raises(ValueError, match="Quote prices pending"):
+        deliver_quote(quote["id"], "kit-inquiry-admin", expected_version=quote["version"])
+    items = [{**item, "price_pending": False, "zero_price_confirmed": True} for item in quote["items"]]
+    priced = save_quote(None, "kit-inquiry-admin", quote["title"], items, quote["total_price"],
+                        quote_id=quote["id"], expected_version=quote["version"],
+                        recipient_user_id="kit-inquiry-user", customer_email=quote["customer_email"],
+                        source_type="inquiry", source_inquiry_id=inquiry["id"])
+    delivered = deliver_quote(quote["id"], "kit-inquiry-admin", expected_version=priced["version"])
     assert delivered["recipient_user_id"] == "kit-inquiry-user"
 
 
-def test_staff_assignment_and_customer_cancellation_compete_for_one_version():
+@pytest.mark.parametrize("competitor", ["cancel", "take"])
+def test_staff_assignment_competes_for_one_inquiry_version(competitor):
     seed()
-    customer = "cancel-race-customer"
-    staff = "cancel-race-staff"
-    inquiry = "cancel-race-inquiry"
+    customer = f"{competitor}-race-customer"
+    staff = f"{competitor}-race-staff"
+    second_staff = f"{competitor}-race-second"
+    inquiry = f"{competitor}-race-inquiry"
     with get_connection() as db:
-        db.execute("INSERT INTO users(id,role,email) VALUES (?, 'customer', 'cancel-race-customer@example.invalid')", (customer,))
-        db.execute("INSERT INTO users(id,role,email) VALUES (?, 'sales', 'cancel-race-staff@example.invalid')", (staff,))
+        db.executemany("INSERT INTO users(id,role,email) VALUES (?,?,?)", [
+            (account, role, f"{account}@example.invalid") for account, role in
+            [(customer, "customer"), (staff, "sales"), (second_staff, "sales")]
+        ])
         db.execute("""INSERT INTO customer_inquiries(id,inquiry_number,created_by,source_type,language,idempotency_key,item_count)
-                      VALUES (?, 'BTI-20261118-9001', ?, 'cart', 'zh', 'cancel-race-key', 1)""", (inquiry, customer))
+                      VALUES (?, ?, ?, 'cart', 'zh', ?, 1)""", (inquiry, inquiry, customer, inquiry))
         version = db.execute("SELECT version FROM customer_inquiries WHERE id=?", (inquiry,)).fetchone()[0]
 
     ready = Barrier(2)
@@ -147,8 +158,18 @@ def test_staff_assignment_and_customer_cancellation_compete_for_one_version():
             return str(error)
 
     with ThreadPoolExecutor(max_workers=2) as workers:
-        cancel = workers.submit(compete, lambda: cancel_customer_inquiry(inquiry, customer, version))
+        if competitor == "cancel":
+            rival = workers.submit(compete, lambda: cancel_customer_inquiry(inquiry, customer, version))
+        else:
+            rival = workers.submit(compete, lambda: update_staff_inquiry(inquiry, second_staff, "sales", version, "assigned", second_staff))
         assign = workers.submit(compete, lambda: update_staff_inquiry(inquiry, staff, "sales", version, "assigned", staff))
-    results = {cancel.result(), assign.result()}
-    assert "INQUIRY_STATUS_CONFLICT" in results
-    assert len(results & {"cancelled", "assigned"}) == 1
+    results = [rival.result(), assign.result()]
+    assert sum(value in {"cancelled", "assigned"} for value in results) == 1
+    if competitor == "cancel":
+        assert "INQUIRY_STATUS_CONFLICT" in results
+    else:
+        assert any(value in {"INQUIRY_ACCESS_DENIED", "INQUIRY_STATUS_CONFLICT"} for value in results)
+    stored = get_staff_inquiry(inquiry, staff, "sales")
+    assert stored["version"] == version + 1
+    if competitor == "take":
+        assert stored["assigned_to"] == (second_staff if results[0] == "assigned" else staff)

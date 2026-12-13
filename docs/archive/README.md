@@ -1,6 +1,6 @@
 # 历史文档归档
 
-整理日期：2026-11-01。原日期文档保留证据，移出当前管理目录；不再承担当前进度、待办或部署指导职责。
+最近整理于 2026-11-20。此处保存按日期形成的实施记录、验证证据和已被取代的计划。下次开发从现行规范和有效待办进入。
 
 当前长期入口：[更新日志](../CHANGELOG.md)、[问题记录](../issues.md)、[需求记录](../requirements.md)、[执行规则](../project-execution-rules.md)。现行专题规范仍位于 docs/。
 
@@ -8,6 +8,8 @@
 
 ## 2026 年 9 月
 
+- [早期 NAS 部署、同步与公网接入流程](2026-09/nas-deployment-procedures.md)
+- [主页实施、轮播与分阶段验证](2026-09/homepage-implementation-20260913.md)
 - [2026-09-01-progress-plan.md](2026-09/2026-09-01-progress-plan.md)
 - [2026-09-02-plan.md](2026-09/2026-09-02-plan.md)
 - [2026-09-03-account-management-plan.md](2026-09/2026-09-03-account-management-plan.md)

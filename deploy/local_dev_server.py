@@ -97,7 +97,17 @@ class DevelopmentHandler(SimpleHTTPRequestHandler):
             for name, value in self.headers.items()
             if name.lower() not in HOP_BY_HOP_HEADERS
             and name.lower() not in {'host', 'forwarded', 'x-forwarded-for', 'x-forwarded-proto', 'x-real-ip', 'x-forwarded-host'}
+            and not (MODE == 'nas' and name.lower() == 'x-benchshop-session')
         }
+        if MODE == 'nas':
+            # Browsers send host-only cookies across loopback ports. Keep local test sessions off NAS.
+            cookie_header = next((name for name in headers if name.lower() == 'cookie'), None)
+            if cookie_header:
+                local_sessions = {'__Host-benchshop_session', '__Host-benchshop_staff_session'}
+                cookies = (entry.strip() for entry in headers.pop(cookie_header).split(';'))
+                retained = '; '.join(entry for entry in cookies if entry and entry.partition('=')[0] not in local_sessions)
+                if retained:
+                    headers[cookie_header] = retained
         headers["Host"] = f"{API_HOST}:{API_PORT}"
         headers['X-Forwarded-For'] = self.client_address[0]
         headers['X-Forwarded-Proto'] = 'http'

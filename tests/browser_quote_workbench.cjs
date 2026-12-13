@@ -76,12 +76,10 @@ const { chromium } = require("playwright");
     await page.keyboard.press("Escape");
     await drawer.waitFor({ state: "hidden" });
     await page.waitForFunction(() => document.activeElement.id === "account-toggle");
-    await page.goto(origin + "/admin/#quotes");
+    await page.goto(origin + "/admin/?quoteDue=due#quotes");
     await page.locator('#admin-app:not([hidden])').waitFor();
-    assert(await page.getByLabel("到期提醒").isVisible());
-    await page.getByLabel("到期提醒").selectOption("due");
-    await page.getByRole("button", { name: "重置", exact: true }).click();
-    assert.equal(await page.getByLabel("到期提醒").inputValue(), "all");
+    await page.waitForURL(url => !url.searchParams.has("quoteDue"));
+    assert.equal(await page.getByLabel("到期提醒").count(), 0);
     const statusSelect = page.locator("#quote-status-filter");
     await statusSelect.selectOption({ label: "已导出" });
     await page.waitForURL(url => url.searchParams.get("quoteStatus") === "exported");
@@ -132,11 +130,15 @@ const { chromium } = require("playwright");
         await page.screenshot({ path: path.join(process.env.BOTEN_E2E_OUTPUT, `editor-${width}.png`) });
       }
     }
-    await editor.locator('[name="quote_add_kind"]').selectOption("custom");
-    await editor.locator(".quote-add-item").click();
+    await editor.locator('[data-quote-custom]').click();
     assert.equal(await editor.getByRole("spinbutton", { name: "单价" }).inputValue(), "0");
     assert.equal(await editor.locator(".quote-pending-label").count(), 0);
     assert.equal(await editor.locator(".quote-total").innerText(), "CNY 0.00");
+    const customPrice = editor.getByRole("spinbutton", { name: "单价" });
+    await customPrice.fill("");
+    assert(await editor.locator(".quote-pending-label").isVisible());
+    await customPrice.fill("0");
+    assert(!(await editor.locator(".quote-pending-label").isVisible()));
     await editor.getByRole("textbox", { name: "自定义项目名称" }).fill("运费");
     for (const viewport of [{ width: 1440, height: 900 }, { width: 320, height: 740 }, { width: 740, height: 390 }]) {
       await page.setViewportSize(viewport);
@@ -151,7 +153,7 @@ const { chromium } = require("playwright");
         return rect.left >= 0 && rect.right <= innerWidth;
       })));
       if (process.env.BOTEN_E2E_OUTPUT) await page.screenshot({ path: path.join(process.env.BOTEN_E2E_OUTPUT, `fullscreen-${viewport.width}.png`) });
-      assert(await editor.locator(".quote-add-item").isVisible());
+      assert(await editor.locator("[data-add-quote-products]").isVisible());
       assert(await editor.getByRole("button", { name: "保存报价" }).isVisible());
       assert.equal(await editor.getByRole("textbox", { name: "自定义项目名称" }).inputValue(), "运费");
       assert.equal(Math.round((await editor.boundingBox()).width), viewport.width);
@@ -231,10 +233,14 @@ const { chromium } = require("playwright");
         await editor.waitFor();
         const quantity = editor.getByRole('spinbutton', { name: '数量', exact: true });
         if (edit) await quantity.fill('2');
+        const price = editor.getByRole('spinbutton', { name: '单价', exact: true });
+        await price.focus();
         completeCatalog();
         releaseCatalog = null;
         assert((await catalogResponse).ok());
         await editor.getByText('仅历史快照', { exact: true }).waitFor();
+        assert(await price.evaluate(input => input === document.activeElement),
+          `${width}px: catalog arrival must preserve the active price field`);
         await editor.getByRole('button', { name: '全屏填写', exact: true }).click();
         await page.keyboard.press('Escape');
         assert(await editor.getByLabel('报价单名称').isVisible());
@@ -272,8 +278,7 @@ const { chromium } = require("playwright");
       title: "Zoomed quotation",
       items: Array.from({ length: 8 }, (_, index) => ({ ...line, line_id: `zoom-${index}` })),
     }), bilingualLine);
-    await page.waitForFunction(() =>
-      document.querySelector(".quote-editor-dialog[open] [name=quote_add_source] option")?.textContent === "暂无可添加项目");
+    await editor.locator("[data-add-quote-products]").waitFor();
     await editor.locator(".quote-fullscreen").click();
     const zoomedBody = editor.locator(".quote-editor-body.is-quote-scroll-compact");
     const lastQuantity = editor.locator('[data-q="qty"]').last();

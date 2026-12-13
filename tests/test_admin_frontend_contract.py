@@ -185,9 +185,9 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertNotIn('state.products = [];\n      state.users = [];\n      state.configCatalog = [];', ADMIN_JS)
 
     def test_catalog_roots_use_separate_sidebar_routes(self) -> None:
-        self.assertIn('"tool-catalog": { rootId: "catalog-tools"', ADMIN_JS)
-        self.assertIn('"accessory-catalog": { rootId: "catalog-accessories"', ADMIN_JS)
-        self.assertIn('window.selectCatalogRootFromNavigation?.(catalogView.rootId)', ADMIN_JS)
+        self.assertIn('"tool-catalog": "catalog-tools"', ADMIN_JS)
+        self.assertIn('"accessory-catalog": "catalog-accessories"', ADMIN_JS)
+        self.assertIn('window.selectCatalogRootFromNavigation?.(catalogRootsByView[view])', ADMIN_JS)
         self.assertIn('window.selectCatalogRootFromNavigation = function', ADMIN_CATALOG_V2)
         self.assertNotIn('class="catalog-root-tabs"', ADMIN_CATALOG_V2)
         self.assertNotIn('class="catalog-root-toolbar"', ADMIN_CATALOG_V2)
@@ -209,8 +209,10 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('target.tagName !== "BUTTON"', ADMIN_JS)
 
     def test_admin_initial_load_is_independently_fault_tolerant(self) -> None:
-        self.assertIn('Promise.allSettled(Object.values(requests))', ADMIN_JS)
-        self.assertIn('部分数据加载失败', ADMIN_JS)
+        self.assertIn('const [selector, columns, load] = loaders[key];', ADMIN_JS)
+        self.assertIn('await load();', ADMIN_JS)
+        self.assertIn('generation !== viewGeneration || session !== sessionGeneration', ADMIN_JS)
+        self.assertIn('无法加载数据', ADMIN_JS)
         self.assertIn('[502, 503, 504].includes(failure.status)', ADMIN_JS)
 
     def test_product_editor_uses_atomic_save_endpoint(self) -> None:
@@ -222,8 +224,11 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('translation_status: product.translation_status', ADMIN_CATALOG_V2)
 
     def test_quote_and_share_pdf_downloads_use_dom_links(self) -> None:
-        self.assertIn('exportQuote(quote)', ADMIN_JS)
-        self.assertIn('document.body.appendChild(link);', ADMIN_JS)
+        self.assertIn('exportQuote(quote, "", exportQuoteButton)', ADMIN_JS)
+        self.assertIn('window.downloadBenchShopPdf', ADMIN_JS)
+        download = (WEB_ROOT / "js" / "pdf-download.js").read_text(encoding="utf-8")
+        self.assertIn('document.body.append(link);', download)
+        self.assertIn('link.click();', download)
         self.assertNotIn('printWindow.document.write', ADMIN_JS)
 
     def test_business_details_use_native_modal_and_restore_focus(self) -> None:
@@ -231,11 +236,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('root.setAttribute("aria-labelledby", "business-detail-title")', ADMIN_JS)
         self.assertIn('opener.focus({ preventScroll: true })', ADMIN_JS)
 
-    def test_quote_prefill_uses_selected_motor_snapshot_price(self) -> None:
-        self.assertIn('const cnyPricing = pricing.CNY || {}', ADMIN_JS)
-        self.assertIn('const usdPricing = pricing.USD || {}', ADMIN_JS)
-        self.assertIn('price_cny: baseCny', ADMIN_JS)
-        self.assertIn('price_usd: baseUsd', ADMIN_JS)
+    def test_new_catalog_line_uses_the_selected_currency(self) -> None:
         self.assertIn('const referencePrice = Math.max(0, toFiniteNumber(selectedCurrency === "USD"', ADMIN_JS)
 
     def test_toast_is_promoted_above_open_dialogs(self) -> None:
@@ -334,7 +335,9 @@ class AdminFrontendContractTests(unittest.TestCase):
         customer_cart = (WEB_ROOT / "js" / "cart.js").read_text(encoding="utf-8")
         customer_price = (WEB_ROOT / "js" / "price.js").read_text(encoding="utf-8")
         self.assertIn('/configs?lang=${cartLanguage()}', customer_cart)
-        self.assertIn('/cart/catalog-items?lang=${cartLanguage()}', customer_cart)
+        self.assertIn('const language = cartLanguage()', customer_cart)
+        self.assertIn('/cart/catalog-items?lang=${language}', customer_cart)
+        self.assertIn('/configs?lang=${language}', customer_cart)
         self.assertIn('/cart/share', customer_cart)
         self.assertIn('/api/v1/cart/export/pdf', customer_cart)
         self.assertIn('idempotency_key: createPdfRequestKey()', customer_cart)
@@ -404,7 +407,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('class="profile-detail-group profile-share-note"', ACCOUNT_JS)
         self.assertIn('class="profile-business-card-note"', ACCOUNT_JS)
         self.assertIn('data-download-share=', ACCOUNT_JS)
-        self.assertIn('/api/v1/shares/${encodeURIComponent(shareCode)}/pdf?lang=', ACCOUNT_JS)
+        self.assertIn('/shares/${encodeURIComponent(shareCode)}/pdf?lang=', ACCOUNT_JS)
+        self.assertIn('function downloadProfilePdf(', ACCOUNT_JS)
         self.assertIn('Object.prototype.hasOwnProperty.call(share, "note")', ACCOUNT_JS)
         self.assertIn('class="share-note-block"', ADMIN_JS)
         self.assertIn('share.note ? escapeHtml(share.note) : "无备注"', ADMIN_JS)
@@ -494,9 +498,10 @@ class AdminFrontendContractTests(unittest.TestCase):
     def test_business_lists_use_table_and_narrow_card_layouts(self) -> None:
         inquiry_filter = ADMIN_HTML.split('id="inquiry-filter-form"', 1)[1].split("</form>", 1)[0]
         self.assertNotIn("<details", inquiry_filter)
-        self.assertIn('<label><span>待办范围</span><select id="inquiry-queue-filter">', inquiry_filter)
+        self.assertEqual(inquiry_filter.count("<select"), 1)
+        self.assertIn('<optgroup label="待办">', inquiry_filter)
         self.assertIn('class="table-wrap business-table-wrap inquiry-table-wrap"', ADMIN_HTML)
-        self.assertIn('aria-label="询价列表，可左右滑动"', ADMIN_HTML)
+        self.assertIn('aria-label="询价列表"', ADMIN_HTML)
         self.assertIn('class="business-table inquiries-business-table"', ADMIN_HTML)
         self.assertIn('.business-table tbody tr { display: grid;', ADMIN_CSS)
         self.assertIn('.business-table-wrap { max-width: 100%; overflow-x: auto;', ADMIN_CSS)
@@ -504,7 +509,7 @@ class AdminFrontendContractTests(unittest.TestCase):
         self.assertIn('colspan="6" class="empty">暂无分享记录', ADMIN_JS)
         self.assertIn('<th>发送人</th><th>分享备注</th><th>分享内容</th>', ADMIN_HTML)
         self.assertIn('<th>询价联系人</th><th>询价备注</th><th>询价内容</th>', ADMIN_HTML)
-        self.assertIn('<col class="inquiry-col-sender" /><col class="inquiry-col-note" /><col class="inquiry-col-content" />', ADMIN_HTML)
+        self.assertIn('<col class="inquiry-col-contact" /><col class="inquiry-col-note" /><col class="inquiry-col-content" />', ADMIN_HTML)
         inquiry_row = ADMIN_JS.split('function renderInquiries(', 1)[1].split('</tr>', 1)[0]
         self.assertEqual(re.findall(r'data-label="([^"]+)"', inquiry_row), ['询价联系人', '询价备注', '询价内容', '业务进度'])
         self.assertIn('<section class="share-note-block"><h3 class="share-meta-title">询价备注</h3>', ADMIN_JS)
@@ -635,7 +640,8 @@ class AdminFrontendContractTests(unittest.TestCase):
         inquiry_repository = (BACKEND_ROOT / "inquiry_repository.py").read_text(encoding="utf-8")
         self.assertIn('data-view="inquiries"', ADMIN_HTML)
         self.assertIn('data-view-panel="inquiries"', ADMIN_HTML)
-        self.assertIn('/api/v1/staff/inquiries?', ADMIN_JS)
+        self.assertIn('const STAFF_INQUIRY_API = "/api/v1/staff/inquiries"', ADMIN_JS)
+        self.assertIn('${STAFF_INQUIRY_API}?', ADMIN_JS)
         self.assertIn('convert-to-quote', ADMIN_JS)
         self.assertIn('/pdf?lang=', ADMIN_JS)
         self.assertIn('renderQuoteSourceStatus', ADMIN_JS)
@@ -707,7 +713,7 @@ class AdminFrontendContractTests(unittest.TestCase):
 
     def test_product_mapping_v2_supports_device_specific_notes(self) -> None:
         self.assertIn('state.mappingEditor.selected', ADMIN_CATALOG_V2)
-        self.assertIn('optionalCategories()', ADMIN_CATALOG_V2)
+        self.assertIn('optionalCategories(catalog.items || [])', ADMIN_CATALOG_V2)
         self.assertIn('data-edit-mapping-note', ADMIN_CATALOG_V2)
         self.assertIn('optional_config_overrides', ADMIN_CATALOG_V2)
         self.assertIn('mapping-option-code', ADMIN_CATALOG_V2)

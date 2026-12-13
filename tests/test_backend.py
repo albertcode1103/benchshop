@@ -4,9 +4,10 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 from io import BytesIO
 from pathlib import Path
+from unittest.mock import patch
 
 
 TEST_DIRECTORY = tempfile.TemporaryDirectory(prefix="boten-tests-")
@@ -512,6 +513,57 @@ class BackendWorkflowTests(unittest.TestCase):
         self.assertNotEqual(refreshed_last_seen, stale_last_seen)
         self.assertIsNone(authenticate("workflow@example.com", "wrong-password"))
 
+    def test_added_phone_region_can_register_and_login(self) -> None:
+        with TestClient(app) as client:
+            credentials = {"phone_country": "AT", "phone": "1234", "password": "password123"}
+            registered = client.post("/api/v1/auth/register", headers={"X-UI-Language": "en"}, json={
+                **credentials, "display_name": "Synthetic regional phone", "email": "regional-phone@example.invalid",
+            })
+            self.assertEqual(201, registered.status_code, registered.text)
+            logged_in = client.post("/api/v1/auth/login", json=credentials)
+            self.assertEqual(200, logged_in.status_code, logged_in.text)
+            user = logged_in.json()["user"]
+            self.assertEqual(registered.json()["user"]["id"], user["id"])
+            self.assertEqual(("AT", "+43", "1234"), (user["phone_country"], user["phone_calling_code"], user["phone"]))
+
+    def test_browser_session_cookie_expires_without_renewal(self) -> None:
+        email = "cookie-session@example.invalid"
+        user = create_user(email, None, "synthetic123", display_name="Cookie Session")
+        headers = {"X-BenchShop-Session": "browser", "Sec-Fetch-Site": "same-origin"}
+        with TestClient(app, base_url="https://testserver") as client:
+            credentials = {"identifier": email, "password": "synthetic123"}
+            rejected = client.post("/api/v1/auth/login", headers=headers, json={**credentials, "staff_only": True})
+            self.assertEqual(403, rejected.status_code)
+            self.assertNotIn("set-cookie", rejected.headers)
+            login = client.post("/api/v1/auth/login", headers=headers, json=credentials)
+            self.assertEqual(200, login.status_code, login.text)
+            cookie = login.headers["set-cookie"]
+            for attribute in ("HttpOnly", "Secure", "Max-Age=86400", "SameSite=lax", "Path=/"):
+                self.assertIn(attribute, cookie)
+            self.assertNotIn("token", login.json()["session"])
+            self.assertEqual(401, client.get("/api/v1/auth/me").status_code)
+            self.assertEqual(401, client.get("/api/v1/auth/me", headers={**headers, "Sec-Fetch-Site": "same-site"}).status_code)
+            self.assertEqual(401, client.get("/api/v1/auth/me", headers={**headers, "X-BenchShop-Account": "different"}).status_code)
+            self.assertEqual(401, client.post("/api/v1/auth/logout", headers={**headers, "X-BenchShop-Account": "different"}).status_code)
+            me = client.get("/api/v1/auth/me", headers=headers)
+            self.assertEqual(user["id"], me.json()["id"])
+            self.assertNotIn("set-cookie", me.headers)
+            expiry = datetime.fromisoformat(login.json()["session"]["expires_at"])
+            self.assertEqual(expiry.isoformat(), me.headers["x-benchshop-session-expires"])
+            with get_connection() as database:
+                database.execute("UPDATE sessions SET last_seen_at = '2000-01-01 00:00:00' WHERE user_id = ?", (user["id"],))
+            me = client.get("/api/v1/auth/me", headers=headers)
+            self.assertEqual(expiry.isoformat(), me.headers["x-benchshop-session-expires"])
+            with patch("backend.user_repository.utc_now", return_value=expiry - timedelta(seconds=1)):
+                self.assertEqual(200, client.get("/api/v1/auth/profile", headers=headers).status_code)
+            with patch("backend.user_repository.utc_now", return_value=expiry):
+                self.assertEqual(401, client.get("/api/v1/auth/me", headers=headers).status_code)
+            with get_connection() as database:
+                database.execute("UPDATE users SET enabled = 0 WHERE id = ?", (user["id"],))
+            self.assertEqual(401, client.get("/api/v1/auth/me", headers=headers).status_code)
+            self.assertEqual(204, client.post("/api/v1/auth/logout", headers=headers).status_code)
+            self.assertEqual(401, client.get("/api/v1/auth/me", headers=headers).status_code)
+
     def test_phone_registration_and_login_use_international_format(self) -> None:
         with TestClient(app) as client:
             registered = client.post("/api/v1/auth/register", json={"display_name": "Phone User", "email": "phone-user@example.com", "phone_country": "CN", "phone": "1590000000", "password": "password123"})
@@ -819,6 +871,46 @@ class BackendWorkflowTests(unittest.TestCase):
         self.assertTrue((upload_dir / Path(media_path).name).is_file())
         with self.assertRaises(ValueError):
             store_image(b"not-an-image", upload_dir)
+
+    def test_independent_home_catalog_image_uploads(self) -> None:
+        from backend.media_maintenance import referenced_media_names
+
+        staff = create_user("cover-sales@example.invalid", None, "password123", role="sales", display_name="Cover sales")
+        customer = create_user("cover-customer@example.invalid", None, "password123", role="customer", display_name="Cover customer")
+        headers = {"Authorization": f"Bearer {create_session(staff)['token']}"}
+        customer_headers = {"Authorization": f"Bearer {create_session(customer)['token']}"}
+        with TestClient(app) as client:
+            roots = {item["id"]: item for item in client.get("/api/v1/admin/catalog-tree", headers=headers).json()["items"]}
+            saved = {}
+            try:
+                for kind in ("tools", "accessories"):
+                    root = roots[f"catalog-{kind}"]
+                    endpoint = f"/api/v1/admin/catalog/categories/{root['id']}/home-image"
+                    media = client.post("/api/v1/admin/media?filename=cover.png", headers=headers, content=sample_png())
+                    self.assertEqual(201, media.status_code, media.text)
+                    path = media.json()["path"]
+                    payload = {"version": root["version"], "image_path": path}
+                    self.assertEqual(403, client.patch(endpoint, headers=customer_headers, json=payload).status_code)
+                    self.assertEqual(422, client.patch(endpoint, headers=headers, json={**payload, "image_path": "/api/v1/media/" + "0" * 32 + ".png"}).status_code)
+                    changed = client.patch(endpoint, headers=headers, json=payload)
+                    self.assertEqual(200, changed.status_code, changed.text)
+                    saved[kind] = (endpoint, changed.json())
+                    self.assertEqual(409, client.patch(endpoint, headers=headers, json=payload).status_code)
+                    self.assertEqual(200, client.get(path).status_code)
+                    self.assertIn(Path(path).name, referenced_media_names())
+                for language in ("zh", "en"):
+                    public = [client.get("/api/v1/catalog/items", params={"type": kind, "lang": language}).json()["home_image_path"]
+                              for kind in ("tools", "accessories")]
+                    self.assertEqual([value["home_image_path"] for _, value in saved.values()], public)
+                    self.assertNotEqual(*public)
+                protected = client.patch("/api/v1/admin/catalog/categories/catalog-optional/home-image", headers=headers,
+                                         json={"version": roots["catalog-optional"]["version"], "image_path": None})
+                self.assertEqual(404, protected.status_code)
+            finally:
+                for kind, (endpoint, value) in saved.items():
+                    cleared = client.patch(endpoint, headers=headers, json={"version": value["version"], "image_path": None})
+                    self.assertEqual(200, cleared.status_code, cleared.text)
+                    self.assertIsNone(client.get("/api/v1/catalog/items", params={"type": kind}).json()["home_image_path"])
 
     def test_admin_media_and_delete_api(self) -> None:
         admin = create_user("api-admin@example.com", None, "password123", role="admin", display_name="API Admin")
@@ -1657,6 +1749,7 @@ class BackendWorkflowTests(unittest.TestCase):
                         "config_id": config["id"], "source_share_id": share_id,
                         "title": "Mixed Quotation", "language": "en",
                         "customer_name": "Mixed Customer", "customer_email": "mixed-cart@example.com",
+                        "recipient_user_id": customer["id"],
                         "items": [
                             {"kind": "product", "code": "CR1016", "name": "Test Bench", "quantity": 1, "price": 1000},
                             {"kind": "tool", "code": "MIX-TOOL-001", "name": "Mixed Test Tool", "quantity": 2, "price": 18},
@@ -2091,7 +2184,7 @@ class BackendWorkflowTests(unittest.TestCase):
             with TestClient(app) as client:
                 created = client.post(
                     "/api/v1/quotes", headers=sales_headers,
-                    json={"title": "Lifecycle quote", "customer_email": "quote-history-customer@example.com", "items": [{"kind": "product", "code": "CR1016", "name": "Test bench", "quantity": 1, "price": 100}], "total_price": 0, "currency": "USD"},
+                    json={"title": "Lifecycle quote", "customer_email": "quote-history-customer@example.com", "recipient_user_id": customer["id"], "items": [{"kind": "product", "code": "CR1016", "name": "Test bench", "quantity": 1, "price": 100}], "total_price": 0, "currency": "USD"},
                 )
                 self.assertEqual(201, created.status_code, created.text)
                 quote_id = created.json()["id"]
@@ -2101,6 +2194,7 @@ class BackendWorkflowTests(unittest.TestCase):
                     json={
                         "quote_id": quote_id, "version": created.json()["version"],
                         "title": "Lifecycle quote updated", "customer_email": "quote-history-customer@example.com",
+                        "recipient_user_id": customer["id"],
                         "items": [{"kind": "product", "code": "CR1016", "name": "Test bench", "quantity": 1, "price": 101}],
                         "total_price": 0, "currency": "USD",
                     },
@@ -2210,7 +2304,7 @@ class BackendWorkflowTests(unittest.TestCase):
             with TestClient(app) as client:
                 payload = {"title": "Address snapshot", "customer_address": "Original address",
                            "customer_name": "Original customer", "customer_email": "address-customer@example.com",
-                           "customer_phone": "",
+                           "customer_phone": "", "recipient_user_id": customer["id"],
                            "items": [{"kind": "product", "name": "Device", "quantity": 1, "price": 100}],
                            "total_price": 100}
                 created = client.post("/api/v1/quotes", headers=staff_headers, json=payload)
@@ -2785,14 +2879,14 @@ class BackendWorkflowTests(unittest.TestCase):
             finally:
                 connection.close()
             self.assertIsNotNone(version_row, process.stdout + process.stderr)
-            self.assertEqual("20261118_0039", version_row[0])
+            self.assertEqual("20261122_0040", version_row[0])
             self.assertIn("address", user_columns)
             self.assertIn("customer_address", quote_columns)
             self.assertTrue({"products", "options", "users", "quotes", "audit_logs", "product_motor_prices", "product_specifications", "config_share_items", "product_base_option_groups", "product_base_options", "product_price_variants", "saved_catalog_items", "commerce_shares", "commerce_share_items", "commerce_quotes", "share_imports", "quote_deliveries"}.issubset(tables))
             self.assertIn("description_override_en", columns)
             self.assertTrue({"label_en", "display_color", "enabled", "version", "translation_status"}.issubset(color_columns))
             self.assertTrue({"deleted_at", "deleted_by", "delete_reason", "version", "gender", "birth_date", "signature"}.issubset(user_columns))
-            self.assertTrue({"parent_id", "catalog_type", "enabled", "version", "translation_status"}.issubset(category_columns))
+            self.assertTrue({"parent_id", "catalog_type", "enabled", "version", "translation_status", "home_image_path"}.issubset(category_columns))
             self.assertTrue({"note_en", "deleted_at", "version", "translation_status"}.issubset(option_columns))
             self.assertTrue({"image_width", "image_height"}.issubset(option_columns))
             self.assertTrue({"item_type", "source_id"}.issubset(share_item_columns))

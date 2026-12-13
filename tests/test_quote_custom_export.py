@@ -34,7 +34,7 @@ def test_unpriced_quote_keeps_custom_quantity_without_price_columns(layout):
 
     unpriced = extract("unpriced")
     assert "Shipping" in unpriced and "Custom Items" in unpriced
-    assert "Prices omitted" in unpriced
+    assert "Configuration List" in unpriced
     assert "4,321.25" not in unpriced and "8,642.50" not in unpriced
     assert "Unit Price" not in unpriced and "CNY" not in unpriced
     assert "4,321.25" in extract("priced")

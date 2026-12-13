@@ -12,20 +12,25 @@ function kit(id, model, category) {
 (async () => {
   const browser = await chromium.launch({channel:'msedge', headless:true});
   try {
-    for (const [width,lang] of [[1440,'en'],[393,'zh']]) {
+    for (const [width,lang] of [[1440,'en'],[1440,'zh'],[393,'en'],[393,'zh']]) {
       const base = process.env.BENCHSHOP_PREVIEW_ORIGIN || 'http://benchshop.test';
       const root = path.resolve(__dirname, '../apps/web');
       const context = await browser.newContext({viewport:{width,height:800}});
       const kits = [kit('BTK-1016','CR1016','CRI'), kit('BTK-1017','CR1016','Pump'), kit('BTK-1018','CR318C','CRI')];
+      kits[2].availability = 'inactive';
       const tool = {id:'tool-id',code:'BTC-0001',name:'Quick Hose Plug',category_id:'tools',category_name:'Tools'};
       let toolQuantity = 0;
       let toolFailure = false;
       let kitConflict = false;
       let conflictItem = null;
+      let failCartRefresh = false;
+      let cartReads = 0;
       const writes = [];
       await context.addInitScript(language => {
         sessionStorage.setItem('boten_user_token','fixture');
         localStorage.setItem('boten-language',language);
+        const realTimeout = window.setTimeout.bind(window);
+        window.setTimeout = (handler, delay, ...args) => realTimeout(handler, delay === 60000 ? 100 : delay, ...args);
       }, lang);
       await context.route('**/*', async route => {
         const request = route.request();
@@ -35,7 +40,18 @@ function kit(id, model, category) {
           const method = request.method();
           if (method !== 'GET') writes.push([match,request.postDataJSON()]);
           if (match.endsWith('/auth/me') || match.endsWith('/auth/profile')) return route.fulfill({json:{id:'fixture',role:'customer',display_name:'Fixture'}});
-          if (match.endsWith('/cart/kit-items')) return route.fulfill({json:{items:kits}});
+          if (match.endsWith('/cart/kit-items')) {
+            cartReads++;
+            return failCartRefresh
+              ? route.fulfill({status:503, json:{detail:'Simulated refresh failure'}})
+              : route.fulfill({json:{items:kits}});
+          }
+          if (match.endsWith('/cart/export/pdf')) {
+            if (writes.filter(([requestPath]) => requestPath === match).length === 1) {
+              await new Promise(resolve => setTimeout(resolve, 180));
+            }
+            return route.fulfill({contentType:'application/pdf', headers:{'Content-Disposition':'attachment; filename="KIT.pdf"'}, body:'%PDF-1.7 fixture'});
+          }
           if (match.includes('/cart/kit-items/') && method === 'PATCH') {
             const target = kits.find(item => item.id === match.split('/').pop());
             const payload = request.postDataJSON();
@@ -109,6 +125,86 @@ function kit(id, model, category) {
       await editor.locator('button[value=save]').click();
       await editor.waitFor({state:'hidden'});
       assert.match(await page.locator('#cart-operation-status').innerText(),/0\/1|0 of 1/);
+      assert.match(await page.locator('.cart-item-availability').innerText(), /已停用|Inactive/);
+      kitConflict = false;
+      const second = await context.newPage();
+      await second.goto(base+'/');
+      await second.locator('#cart-toggle').click();
+      await second.locator('[data-kit-model=CR318C] [data-edit-catalog-group]').click();
+      const secondEditor = second.locator('.catalog-group-dialog[open]');
+      await secondEditor.locator('input').fill('7');
+      await secondEditor.locator('button[value=save]').click();
+      await secondEditor.waitFor({state:'hidden'});
+      await second.close();
+      await group.locator('[data-edit-catalog-group]').click();
+      const readsBeforeVisibility = cartReads;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      assert.equal(cartReads, readsBeforeVisibility);
+      await editor.locator('button[value=cancel]').last().click();
+      await page.waitForFunction(() => document.querySelector('[data-kit-model=CR318C] .cart-catalog-group-row b')?.textContent === '× 7');
+
+      failCartRefresh = true;
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.locator('#cart-retry').waitFor();
+      assert(await group.isVisible());
+      assert(await group.locator('[data-edit-catalog-group]').isDisabled());
+      assert(await group.locator('[data-delete-catalog-group]').isDisabled());
+      for (const id of ['cart-share-export', 'cart-inquiry', 'cart-clear']) {
+        assert(await page.locator('#'+id).isDisabled());
+      }
+      failCartRefresh = false;
+      await page.locator('#cart-retry').click();
+      await page.locator('#cart-retry').waitFor({state:'hidden'});
+      assert(!(await group.locator('[data-edit-catalog-group]').isDisabled()));
+
+      await page.setViewportSize({width,height:400});
+      const initialScroll = await group.locator('[data-edit-catalog-group]').evaluate(button => {
+        const list = document.getElementById('cart-items');
+        list.scrollTop = 30;
+        button.focus({preventScroll:true});
+        return list.scrollTop;
+      });
+      assert(initialScroll > 0);
+      await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
+      await page.waitForFunction(() => {
+        const button = document.querySelector('[data-kit-model=CR1016] [data-edit-catalog-group]');
+        return document.activeElement === button && !button.disabled;
+      });
+      assert.equal(await page.locator('#cart-items').evaluate(list => list.scrollTop), initialScroll);
+      await page.setViewportSize({width,height:800});
+
+      await page.evaluate(() => {
+        const entries = ['High power', 'Low power'].map((name, index) => ({
+          id: 'private-configuration-' + index,
+          snapshot: {product:{name:'CR1016'},color:{label:'Blue'},categories:[
+            {id:'motor',name:'Motor',options:[{name}]},
+            {id:'voltage',name:'Power',options:[{name:'380V'}]},
+          ]},
+        }));
+        window.selectedCartFixture = chooseDuplicateConfiguration(entries);
+      });
+      const duplicate = page.locator('#duplicate-config-target');
+      assert.match(await duplicate.locator('option').nth(1).innerText(), /CR1016.*Blue.*High power.*380V/);
+      assert.match(await duplicate.locator('option').nth(2).innerText(), /Low power/);
+      assert.doesNotMatch(await duplicate.innerText(), /private-configuration/);
+      await duplicate.selectOption('private-configuration-1');
+      await duplicate.locator('xpath=ancestor::dialog').locator('button[value=replace]').click();
+      assert.equal(await page.evaluate(async () => (await window.selectedCartFixture).id), 'private-configuration-1');
+
+      const share = page.locator('#cart-share-export');
+      const openExport = async () => {
+        await share.click();
+        const modal = page.locator('.cart-share-note-dialog[open]');
+        await modal.locator('textarea').fill('Test PDF');
+        await modal.locator('button[value=pdf]').click();
+      };
+      await openExport();
+      await page.waitForFunction(() => /超时|timed out/.test(document.querySelector('#cart-operation-status').textContent));
+      assert.equal(writes.filter(([url]) => url.endsWith('/cart/export/pdf')).length, 1);
+      const download = page.waitForEvent('download');
+      await openExport();
+      assert.equal((await download).suggestedFilename(), 'KIT.pdf');
+      assert.equal(writes.filter(([url]) => url.endsWith('/cart/export/pdf')).length, 2);
       const output = process.env.BENCHSHOP_BROWSER_OUTPUT || 'tmp/cart-groups';
       fs.mkdirSync(output,{recursive:true});
       await page.screenshot({path:path.join(output,`cart-${lang}-${width}.png`)});
@@ -116,6 +212,11 @@ function kit(id, model, category) {
       await page.locator('.cart-confirm-dialog[open] button[value=confirm]').click();
       await group.waitFor({state:'detached'});
       assert.deepEqual(kits.map(item=>item.id),['BTK-1018']);
+      await page.waitForFunction(() => document.activeElement?.closest('[data-cart-unit]')?.getAttribute('data-kit-model') === 'CR318C');
+      await page.locator('#cart-clear').click();
+      await page.locator('.cart-confirm-dialog[open] button[value=confirm]').click();
+      await page.waitForFunction(() => document.activeElement?.id === 'cart-title');
+      await page.locator('#cart-empty').waitFor();
       await page.locator('#cart-close').click();
       await page.locator('[data-home-catalog=tools]').click();
       const product = page.locator('[data-catalog-item=tool-id]');
@@ -142,6 +243,6 @@ function kit(id, model, category) {
       assert.deepEqual(errors,[]);
       await context.close();
     }
-    console.log('PASS cart groups and marketplace feedback in desktop English and narrow Chinese.');
+    console.log('PASS cart groups, two-tab refresh, focus and PDF retry in English and Chinese at 1440px and 393px.');
   } finally { await browser.close(); }
 })().catch(error => { console.error(error); process.exitCode=1; });

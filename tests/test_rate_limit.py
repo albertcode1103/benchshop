@@ -40,3 +40,25 @@ def test_clear_releases_event_and_expiry(limiter):
     assert "a" not in rate_limit._events
     assert "a" not in rate_limit._expires
     rate_limit.enforce("a", 1, 30)
+
+
+def test_login_limits_rotating_accounts_per_source_without_counting_successes(limiter, monkeypatch):
+    from types import SimpleNamespace
+    from backend import auth_routes
+
+    monkeypatch.setattr(rate_limit, "MAX_KEYS", 10_000)
+    monkeypatch.setattr(auth_routes, "authenticate", lambda identifier, password: {"id": "known"} if password == "valid" else None)
+    client = SimpleNamespace(client=SimpleNamespace(host="127.0.0.2"))
+
+    def payload(identifier, password="wrong"):
+        return SimpleNamespace(identifier=identifier, password=password)
+
+    for attempt in range(20):
+        assert auth_routes.authenticate_login(payload("known", "valid"), client) == {"id": "known"}
+        with pytest.raises(AccountError) as failed:
+            auth_routes.authenticate_login(payload(f"invalid-{attempt}"), client)
+        assert failed.value.status_code == 401
+    with pytest.raises(AccountError) as blocked:
+        auth_routes.authenticate_login(payload("another"), client)
+    assert blocked.value.status_code == 429 and int(blocked.value.headers["Retry-After"]) > 0
+    assert auth_routes.authenticate_login(payload("known", "valid"), SimpleNamespace(client=SimpleNamespace(host="127.0.0.3"))) == {"id": "known"}
