@@ -16,7 +16,7 @@ tar --wildcards -xzf "$ARCHIVE" 'security/apks/libcrypto3-3.5.9-r1.apk' 'securit
 | --- | --- |
 | 本机隔离启动和数据库初始化 | [API 快速启动](../services/api/backend/README.md#快速启动) |
 | 更新 NAS 8080 | [NAS 发布顺序](../docs/project-execution-rules.md#5-每次-nas-发布的顺序现行)。沿用现有镜像和端口，核对实际差异、回退组合及合成验收。 |
-| ECS 发布、恢复中断的交接 | [六阶段回执](#下次受控发布如何使用阶段回执)和[正式数据与回退规则](../docs/project-execution-rules.md#5-失败处置)。0039 采用独立 TLS，页面回源 Web 8080，API 回源 8001。 |
+| ECS 发布、恢复中断的交接 | [六阶段回执](#下次受控发布如何使用阶段回执)和[正式数据与回退规则](../docs/project-execution-rules.md#5-失败处置)。ECS 采用独立 TLS，页面回源 Web 8080，API 回源 8001。 |
 | 查找旧 NAS 部署、首次安装及 Git 更新命令 | [历史 NAS 部署流程](../docs/archive/2026-09/nas-deployment-procedures.md) |
 
 ## 部署前准备
@@ -39,7 +39,7 @@ tar --wildcards -xzf "$ARCHIVE" 'security/apks/libcrypto3-3.5.9-r1.apk' 'securit
 
 工作区未清理、引用图片未跟踪/缺失、LFS 指针、非法路径、数据库损坏、源文件在归档中变化都会阻断。输出目录已存在时拒绝覆盖。失败输出保留供检查，重试使用新目录，不把失败包用于发布。
 
-该打包入口用于已授权的数据归档或隔离恢复。0039 应用发布使用冻结镜像、受控模板和六阶段回执。开发库或 NAS 调试副本不能随应用更新覆盖正式业务库。
+该打包入口用于已授权的数据归档或隔离恢复。应用发布使用冻结镜像、受控模板和六阶段回执。开发库或 NAS 调试副本不能随应用更新覆盖正式业务库。
 
 ## 数据备份、检查与恢复
 
