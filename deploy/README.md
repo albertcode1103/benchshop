@@ -2,6 +2,16 @@
 
 ECS 是正式业务环境，NAS 8080 是可写的调试副本。NAS 每日汇总运维问题，每 48 小时按原任务接收业务备份。调试库与备份归档分别保存。正式版本、回退凭证和用户验收以[更新日志](../docs/CHANGELOG.md)为准。
 
+### 0040 构建依赖准备（Linux amd64）
+
+从可信归档 `benchshop-0040-app-20261208-source.tar.gz` 恢复外部依赖。先核对整包 SHA-256 为 `82db8b9ea87d7017ebf27df811933c37ce09fcea0f614aa254e0d8033004d220`，不符则停止。在空的暂存目录执行以下命令，再将输出按相对路径放入候选构建上下文，避免覆盖开发源码。
+
+```sh
+tar --wildcards -xzf "$ARCHIVE" 'security/apks/libcrypto3-3.5.9-r1.apk' 'security/apks/libssl3-3.5.9-r1.apk' 'wheels/*.whl'
+```
+
+`ARCHIVE` 为已核验归档的绝对路径，命令使用 GNU tar。确认 32 个 wheel 和 2 个 APK 与归档逐字节一致。Web 构建会再次校验两个 APK，API 按自身清单下载并校验 SHA-256。Git 不包含这些外部依赖。下次升级时同时复核镜像摘要、包清单与 `tests/test_deployment_dependency_constraints.py`，在隔离环境重建和扫描。
+
 | 目的 | 从这里开始 |
 | --- | --- |
 | 本机隔离启动和数据库初始化 | [API 快速启动](../services/api/backend/README.md#快速启动) |
