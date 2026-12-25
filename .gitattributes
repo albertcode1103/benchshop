@@ -23,18 +23,3 @@ Dockerfile* text eol=lf
 
 # Operations receipts and patch copies have recorded byte-level checksums.
 ecs/** -text
-
-# 0040 R2 release checkout: preserve the verified build-context bytes on all platforms.
-/.dockerignore text eol=crlf
-/apps/web/css/layout.css text eol=crlf
-/apps/web/css/main.css text eol=crlf
-/apps/web/css/theme.css text eol=crlf
-/apps/web/js/renderer.js text eol=crlf
-/apps/web/js/standalone-kits.js text eol=crlf
-/deploy/api-wheels.lock.txt text eol=crlf
-/services/api/backend/config_routes.py text eol=crlf
-/services/api/backend/constraints-py312.txt text eol=crlf
-/services/api/backend/quote_export_language.py text eol=crlf
-/apps/web/assets/icons/translate.svg text eol=lf
-/apps/web/assets/images/placeholder-option.svg text eol=lf
-/services/api/backend/requirements.txt text eol=lf
