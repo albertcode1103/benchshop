@@ -4,6 +4,7 @@ import json
 import uuid
 from typing import Any, Dict, List, Optional
 
+from .catalog_order import captured_rank, sort_value
 from .catalog_refactor_repository import CatalogValidationError
 from .account_errors import AccountError
 from .database import get_connection
@@ -127,14 +128,9 @@ def _decode(row: Any, language: str = "zh") -> Optional[Dict[str, Any]]:
     item["image_path"] = snapshot.get("image_path")
     item["price_cny"] = int(snapshot.get("price_cny") or 0)
     item["price_usd"] = int(snapshot.get("price_usd") or 0)
-    live_sort_order = item.get("catalog_sort_order")
-    live_category_sort_order = item.get("catalog_category_sort_order")
-    item["catalog_category_sort_order"] = int(
-        live_category_sort_order if live_category_sort_order is not None else snapshot.get("category_sort_order", 2147483647)
-    )
-    item["catalog_sort_order"] = int(
-        live_sort_order if live_sort_order is not None else snapshot.get("sort_order", 2147483647)
-    )
+    for field in ("category_sort_order", "sort_order"):
+        live = item.get("catalog_" + field)
+        item["catalog_" + field] = sort_value(live if live is not None else captured_rank(snapshot, field))
     return item
 
 

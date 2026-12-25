@@ -1,6 +1,14 @@
 """Recover display metadata from immutable business snapshots, never live catalog."""
 import json
 
+from .catalog_order import captured_rank
+
+
+def _missing_field(item, key):
+    if key in ("category_sort_order", "sort_order"):
+        return captured_rank(item, key) is None
+    return item.get(key) in (None, "")
+
 
 def recover_category_metadata(items, entries, language="zh"):
     metadata = {}
@@ -12,7 +20,7 @@ def recover_category_metadata(items, entries, language="zh"):
             option_id = snapshot.get("option_id")
             if option_id:
                 key = (entry["item_type"], option_id)
-                value = (snapshot.get("category_sort_order"), snapshot.get("sort_order"), snapshot.get("sort_name"))
+                value = (captured_rank(snapshot, "category_sort_order"), captured_rank(snapshot, "sort_order"), snapshot.get("sort_name"))
                 if key in catalog_metadata and catalog_metadata[key] != value:
                     catalog_metadata[key] = None
                 else:
@@ -23,15 +31,15 @@ def recover_category_metadata(items, entries, language="zh"):
         snapshot = entry.get("snapshot") or {}
         product_id = (snapshot.get("product") or {}).get("id")
         for category_index, category in enumerate(snapshot.get("categories") or []):
-            for option_index, option in enumerate(category.get("options") or []):
+            for option in category.get("options") or []:
                 label = category.get("name") or ""
                 if language == "en" and snapshot.get("language", "zh") != "en":
                     label = category.get("name_en") or ""
                 metadata[(sequence, product_id, option.get("id"))] = {
                     "category_id": category.get("id") or "",
                     "category_name": label,
-                    "category_sort_order": -1 if category.get("id") in ("power", "voltage") else category.get("sort_order", category_index),
-                    "sort_order": option.get("sort_order", option_index),
+                    "category_sort_order": -1 if category.get("id") in ("power", "voltage") else captured_rank(category, "sort_order", category_index),
+                    "sort_order": captured_rank(option, "sort_order"),
                 }
     products = {item.get("device_sequence"): item.get("source_id") for item in items if item.get("kind") == "product"}
     result = []
@@ -41,13 +49,13 @@ def recover_category_metadata(items, entries, language="zh"):
             candidate = catalog_metadata.get((item["kind"], item.get("source_id")))
             if candidate:
                 for key, value in zip(("category_sort_order", "sort_order", "sort_name"), candidate):
-                    if item.get(key) in (None, "") and value is not None:
+                    if _missing_field(item, key) and value is not None:
                         item[key] = value
         if item.get("kind") in ("option", "surcharge"):
             candidate = metadata.get((item.get("device_sequence"), products.get(item.get("device_sequence")), item.get("source_id")))
             if candidate and (not item.get("category_id") or item["category_id"] == candidate["category_id"]):
                 for key, value in candidate.items():
-                    if item.get(key) in (None, ""):
+                    if _missing_field(item, key) and value is not None:
                         item[key] = value
         result.append(item)
     return result

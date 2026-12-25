@@ -47,7 +47,7 @@ def wait_ready(url, process):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--suite", choices=("quote", "customer", "customer-history", "journey", "delivery", "matrix", "compat", "catalog", "kit", "kit-recovery", "seed-catalog", "direct-quote", "session"), default="quote")
+    parser.add_argument("--suite", choices=("quote", "customer", "customer-history", "journey", "delivery", "matrix", "compat", "catalog", "workbench", "kit", "kit-recovery", "seed-catalog", "direct-quote", "source-removal", "session"), default="quote")
     parser.add_argument("--legacy-web", type=Path, help="Verified 0033 web files, required for compat")
     args = parser.parse_args()
     if args.suite == 'compat' and not args.legacy_web:
@@ -73,25 +73,25 @@ def main():
         password = "IsolatedBrowser123"
         users = {name: create_user(f"browser-{name}@example.invalid", None, password, "sales", "Browser " + name)
                  for name in ("a", "b")}
-        if args.suite in ("customer", "journey", "delivery", "matrix", "compat", "catalog", "kit", "direct-quote", "session"):
+        if args.suite in ("customer", "journey", "delivery", "matrix", "compat", "catalog", "workbench", "kit", "direct-quote", "source-removal", "session"):
             users["customer"] = create_user("registered@example.invalid", None, password, "customer", "Registered Customer")
-        if args.suite == "direct-quote":
+        if args.suite in ("direct-quote", "source-removal"):
             from browser_direct_quote_fixtures import seed_direct_catalog
             seed_direct_catalog()
-        if args.suite in ("journey", "compat", "catalog", "kit"):
+        if args.suite in ("journey", "compat", "catalog", "workbench", "kit"):
             from backend.database import get_connection
             from backend.catalog_cart_repository import save_catalog_item
             users["admin"] = create_user("admin@example.invalid", None, password, "admin", "Synthetic Admin")
             with get_connection() as db:
                 db.execute("INSERT INTO categories(id,name,catalog_type) VALUES ('journey-tools','Journey tools','tools')")
                 db.execute("INSERT INTO options(id,category_id,code,name,name_en,price) VALUES ('journey-tool','journey-tools','JOURNEY','Journey tool','Journey tool',20)")
-                if args.suite == "catalog":
+                if args.suite in ("catalog", "workbench"):
                     db.execute("INSERT INTO options(id,category_id,code,name,name_en,price) VALUES ('journey-tool-2','journey-tools','JOURNEY-2','Second tool','Second tool',20)")
                     db.execute("INSERT INTO categories(id,name,catalog_type) VALUES ('journey-accessories','Journey accessories','accessories')")
                     db.execute("INSERT INTO options(id,category_id,code,name,name_en,price) VALUES ('journey-accessory','journey-accessories','ACC-1','Accessory','Accessory',20)")
-            if args.suite not in ("catalog", "kit"):
+            if args.suite not in ("catalog", "workbench", "kit"):
                 save_catalog_item(users["customer"]["id"], "journey-tool", 2)
-        if args.suite in ("catalog", "kit"):
+        if args.suite in ("catalog", "workbench", "kit"):
             from backend.catalog_refactor_repository import save_product_editor
             with get_connection() as db:
                 db.execute("INSERT INTO products(id,name,name_en,title_name,title_name_en,enabled,version,translation_status) VALUES ('catalog-device','TEST','TEST','合成设备','Synthetic Device',1,1,'reviewed')")
@@ -110,16 +110,41 @@ def main():
                     db.execute("INSERT INTO options(id,category_id,code,name,name_en,price,price_usd,enabled) VALUES ('kit-second','kit-second-category','KIT-2','其他套件','Other kit',50,8,1)")
                     db.execute("INSERT INTO product_options(product_id,option_id,mapping_id,enabled) VALUES ('catalog-device','kit-second','kit-second-mapping',1)")
         quotes = {}
-        seed_names = () if args.suite in ("matrix", "direct-quote") else ("conflict", "committed", "uncommitted", "edited", "inflight", "account")
+        seed_names = () if args.suite in ("matrix", "direct-quote", "source-removal") else ("conflict", "committed", "uncommitted", "edited", "inflight", "account")
+        if args.suite == "workbench":
+            from backend.audit_repository import write_audit
+            seed_names = tuple(f"Sample {i}" for i in range(45))
+            with get_connection() as db:
+                db.execute("UPDATE categories SET parent_id='catalog-tools' WHERE id='journey-tools'")
+                db.execute("UPDATE categories SET parent_id='catalog-accessories' WHERE id='journey-accessories'")
+                db.execute("UPDATE options SET name='合成工具' WHERE id='journey-tool-2'")
+                db.execute("INSERT INTO categories(id,parent_id,name,catalog_type) VALUES ('extras','catalog-optional','选配','optional')")
+                db.execute("INSERT INTO options(id,category_id,code,name,name_en) VALUES ('extra','extras','OPTION-1','选配一','Option one')")
+                for i in range(41):
+                    key = f"workbench-{i:02}"
+                    db.execute("INSERT INTO users(id,role,display_name,email) VALUES (?,'customer',?,?)",
+                               (key, key, 'long-contact-' * 5 + key + '@example.invalid'))
+                    db.execute("""INSERT INTO commerce_shares(id,code,created_by,expires_at,active,created_at)
+                                  VALUES (?,?,?,'2099-01-01',1,'2026-01-01')""", (key, str(700000 + i), key))
+                    db.execute("""INSERT INTO customer_inquiries(id,inquiry_number,created_by,source_type,status,
+                                  idempotency_key,item_count,created_at,updated_at)
+                                  VALUES (?,?,?,'cart','new',?,1,'2026-01-01','2026-01-01')""",
+                               (key, 'BTI-' + key, key, key))
+                for i in range(205):
+                    write_audit(users["admin"]["id"], "update", "product", str(i),
+                                {"path": f"/api/v1/admin/products/example-long-product-id-{i}/editor", "status": 200}, db=db)
         for name in seed_names:
             seed_item = {"kind": "standalone_kit", "line_id": "test-kit", "source_id": "synthetic-kit", "device_key": "synthetic-device", "device_label": "Synthetic Device", "category_id": "synthetic-category", "category_name": "Synthetic kits", "code": "TEST-KIT", "name": "Synthetic kit", "quantity": 2, "price": 20} if args.suite == 'kit-recovery' else {"kind": "tool", "line_id": "test-tool", "code": "TEST", "name": "Synthetic tool", "quantity": 2, "price": 20}
-            quotes[name] = save_quote(None, users["a"]["id"], "Browser " + name,
+            quotes[name] = save_quote(None, users["admin" if args.suite == "workbench" else "a"]["id"], "Browser " + name,
                 [seed_item],
                 40, customer_name="Synthetic customer", customer_email="synthetic@example.invalid", customer_mode="manual")
         if args.suite == "matrix":
             from browser_mixed_fixtures import seed_mixed_quotes
             quotes = seed_mixed_quotes(users, data / "uploads")
         fixture = {"users": users, "quotes": quotes, "password": password, "kit_recovery": args.suite == 'kit-recovery'}
+        if args.suite == "source-removal":
+            from browser_direct_quote_fixtures import seed_removal_sources
+            fixture["sources"], check_sources = seed_removal_sources(users["customer"]["id"])
         if args.suite == "delivery":
             fixture["delivery_only"] = True
         if args.suite == "customer-history":
@@ -148,10 +173,14 @@ def main():
             wait_ready(f"http://127.0.0.1:{api_port}/api/v1/ready", processes[0])
             wait_ready(f"http://127.0.0.1:{site_port}/admin/", processes[1])
             with (output / "browser.log").open("w", encoding="utf-8") as log:
-                script = {"quote": "browser_quote_recovery_real.cjs", "kit-recovery": "browser_quote_recovery_real.cjs", "customer": "browser_customer_security_real.cjs", "customer-history": "browser_customer_history_real.cjs", "journey": "browser_commerce_journey_real.cjs", "delivery": "browser_commerce_journey_real.cjs", "matrix": "browser_mobile_mixed_real.cjs", "compat": "browser_legacy_transition_real.cjs", "catalog": "browser_catalog_real.cjs", "kit": "browser_standalone_kit_real.cjs", "seed-catalog": "browser_seed_catalog_real.cjs", "direct-quote": "browser_direct_quote_real.cjs", "session": "browser_session_real.cjs"}[args.suite]
+                script = {"quote": "browser_quote_recovery_real.cjs", "kit-recovery": "browser_quote_recovery_real.cjs", "customer": "browser_customer_security_real.cjs", "customer-history": "browser_customer_history_real.cjs", "journey": "browser_commerce_journey_real.cjs", "delivery": "browser_commerce_journey_real.cjs", "matrix": "browser_mobile_mixed_real.cjs", "compat": "browser_legacy_transition_real.cjs", "catalog": "browser_catalog_real.cjs", "workbench": "browser_workbench_real.cjs", "kit": "browser_standalone_kit_real.cjs", "seed-catalog": "browser_seed_catalog_real.cjs", "source-removal": "browser_source_removal.cjs", "direct-quote": "browser_direct_quote_real.cjs", "session": "browser_session_real.cjs"}[args.suite]
                 run = subprocess.run(["node", "tests/" + script], cwd=ROOT, env=env,
                                      stdout=log, stderr=subprocess.STDOUT, timeout=480 if args.suite == "matrix" else 240, creationflags=flags)
             result = run.returncode
+            if result == 0 and args.suite == "source-removal":
+                result = 1
+                check_sources()
+                result = 0
             if result == 0 and args.suite == "direct-quote":
                 from browser_direct_quote_fixtures import verify_customer_pdfs
                 result = 1

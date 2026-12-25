@@ -80,7 +80,8 @@ class DashboardTests(unittest.TestCase):
                 db.execute("INSERT INTO commerce_shares(id,code,created_by,expires_at,active,view_count,created_at) VALUES (?,?,'customer',?,?,3,'2026-09-13 00:00:00')", (f's{n}', f'10000{n}', expires, active))
             db.execute("INSERT INTO config_shares(id,config_id,code,created_by,expires_at,view_count,created_at) VALUES ('legacy','config','200000','customer','2026-09-14',2,'2026-09-13 00:00:00')")
             for kind in ('optional', 'tools', 'accessories'):
-                db.execute('INSERT INTO categories(id,name,catalog_type) VALUES (?,?,?)', ('test-'+kind, kind, kind))
+                db.execute('INSERT INTO categories(id,name,catalog_type,parent_id) VALUES (?,?,?,?)',
+                           ('test-'+kind, kind, kind, 'catalog-'+kind))
                 for n in range(2):
                     db.execute('INSERT INTO options(id,category_id,code,name,enabled) VALUES (?,?,?,?,?)', (kind+str(n), 'test-'+kind, kind+str(n), kind, n))
 
@@ -152,6 +153,49 @@ class DashboardTests(unittest.TestCase):
             self.assertEqual(scoped['distribution']['inquiries']['working'], rows['total'])
         for item in a['catalog']:
             self.assertEqual((1, 2), (item['enabled'], item['total']))
+
+    def test_catalog_counts_follow_visible_tree(self):
+        def tools():
+            return next(row for row in dashboard({'id': 'admin', 'role': 'admin'})['catalog']
+                        if row['view'] == 'tool-catalog')
+
+        with database.get_connection() as db:
+            db.execute("INSERT INTO categories(id,name,catalog_type) VALUES ('detached','Old','tools')")
+            for key, category in [('old', 'detached'), ('root', 'catalog-tools'), ('deleted', 'test-tools')]:
+                db.execute("INSERT INTO options(id,category_id,code,name) VALUES (?,?,?,?)", (key, category, key, key))
+            db.execute("UPDATE options SET deleted_at=CURRENT_TIMESTAMP WHERE id='deleted'")
+        try:
+            row = tools()
+            self.assertEqual((row['enabled'], row['total'], row['unassigned']), (1, 2, 2))
+            with database.get_connection() as db:
+                db.execute("UPDATE categories SET enabled=0 WHERE id='catalog-tools'")
+            self.assertEqual(tools()['enabled'], 0)
+        finally:
+            with database.get_connection() as db:
+                db.execute("UPDATE categories SET enabled=1 WHERE id='catalog-tools'")
+                db.execute("DELETE FROM options WHERE id IN ('old','root','deleted')")
+                db.execute("DELETE FROM categories WHERE id='detached'")
+
+    def test_audit_pagination_keeps_tied_rows_stable_across_new_writes(self):
+        client = TestClient(app)
+        previous = app.dependency_overrides.copy()
+        self.addCleanup(lambda: (app.dependency_overrides.clear(), app.dependency_overrides.update(previous)))
+        app.dependency_overrides[current_user] = lambda: {'id': 'admin', 'role': 'admin'}
+        url = '/api/v1/admin/audit-logs'
+        with database.get_connection() as db:
+            db.executemany("""INSERT INTO audit_logs(id,user_id,action,entity_type,created_at)
+                              VALUES (?,'admin','test','product','2099-01-01 00:00:00')""",
+                           [(str(i),) for i in range(205)])
+        first = client.get(url).json()
+        self.assertEqual(len(first['items']), 200)
+        with database.get_connection() as db:
+            db.execute("""INSERT INTO audit_logs(id,user_id,action,entity_type,created_at)
+                          VALUES ('new','admin','test','product','2099-01-01 00:00:00')""")
+        last = client.get(url, params={'before': first['next_cursor']}).json()
+        self.assertEqual([row['id'] for row in first['items'] + last['items']][:205],
+                         [str(i) for i in reversed(range(205))])
+        self.assertEqual(client.get(url + '?before=unknown').status_code, 400)
+        self.assertEqual(client.get(url + '?limit=201').status_code, 422)
 
     def test_api_auth_validation_and_read_only(self):
         client = TestClient(app)

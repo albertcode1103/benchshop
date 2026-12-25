@@ -7,7 +7,7 @@ from datetime import timedelta
 from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple
 
 from .catalog_cart_repository import _catalog_snapshot, get_saved_catalog_item
-from .catalog_order import catalog_code_key
+from .catalog_order import captured_rank, catalog_item_key
 from .catalog_refactor_repository import CatalogValidationError
 from .config_repository import _new_config_document_code, build_snapshot, get_saved_config, get_share as get_legacy_share
 from .repository import get_public_product_snapshot
@@ -375,14 +375,15 @@ def _canonical_cart_order(item: Dict[str, Any]) -> Tuple[Any, ...]:
     rank = ITEM_TYPE_ORDER.get(item_type, 99)
     if item_type == "device_config":
         return (rank, str(item.get("created_at") or ""), str(item.get("source_id") or ""))
-    return (
-        rank,
-        str(((item.get('payload') or {}).get('zh') or {}).get('product_id') or '') if item_type == 'standalone_kit' else '',
-        int(item.get("catalog_category_sort_order", 2147483647)),
-        int(item.get("catalog_sort_order", 2147483647)),
-        catalog_code_key(((item.get("payload") or {}).get("zh") or {}).get("code") or ""),
-        catalog_code_key(((item.get("payload") or {}).get("zh") or {}).get("sort_name") or item.get("display_name") or ""),
-    )
+    snapshot = (item.get("payload") or {}).get("zh") or {}
+    model = str(snapshot.get("product_id") or "") if item_type == "standalone_kit" else ""
+    fields = {
+        "category_sort_order": captured_rank(snapshot, "category_sort_order", item.get("catalog_category_sort_order")),
+        "sort_order": captured_rank(snapshot, "sort_order", item.get("catalog_sort_order")),
+        "code": snapshot.get("code"),
+        "sort_name": snapshot.get("sort_name") or snapshot.get("name") or item.get("display_name"),
+    }
+    return (rank, model, *catalog_item_key(fields))
 
 
 def _load_share_item(item_type: str, source_id: str, user_id: str) -> Dict[str, Any]:
@@ -968,7 +969,7 @@ def search_all_shares(
     with get_connection() as db:
         total = db.execute("SELECT COUNT(*) FROM ({}) combined {}".format(union, where), params).fetchone()[0]
         rows = db.execute(
-            "SELECT * FROM ({}) combined {} ORDER BY created_at DESC LIMIT ? OFFSET ?".format(union, where),
+            "SELECT * FROM ({}) combined {} ORDER BY created_at DESC, id LIMIT ? OFFSET ?".format(union, where),
             params + [safe_page_size, (safe_page - 1) * safe_page_size],
         ).fetchall()
         legacy_metrics = db.execute(

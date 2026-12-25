@@ -162,6 +162,26 @@ async function checkDetailStyle(drawer) {
     const page = await context.newPage();
     page.on('pageerror', error => errors.push(error.message));
     await page.goto(base+'/admin/#quotes');
+    const captured = await page.evaluate(() => {
+      const card = document.createElement('div');
+      card.innerHTML = renderCommerceDeviceCard({snapshot:{product:{name:'Device'}, categories:[
+        {id:'power',name:'Supply',options:[{name:'Invalid power',quantity:0},{name:'Valid power'}]},
+        {id:'kits',name:'Kits',options:[{code:'OPT-10',sort_order:0},{code:'OPT-2',sort_order:0}]}
+      ]}}, 1);
+      return {
+        power: card.querySelector('.share-basic-list').textContent,
+        items: [...card.querySelectorAll('li')].map(row => row.textContent),
+        ranked: canonicalCommerceItems([
+          {kind:'tool',code:'A',category_sort_order:5,catalog_category_sort_order:0},
+          {kind:'tool',code:'B',category_sort_order:0,catalog_category_sort_order:4}
+        ]).map(row => row.code)
+      };
+    });
+    assert.match(captured.power, /Valid power/);
+    assert.doesNotMatch(captured.power, /Invalid power/);
+    assert.equal(captured.items.length, 2);
+    assert.match(captured.items[0], /OPT-2/);
+    assert.deepEqual(captured.ranked, ['B','A']);
     try {
       await page.locator('#quotes-table .business-row-actions [data-view-quote]').click({timeout:6000});
     } catch (error) {

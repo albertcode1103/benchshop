@@ -7,15 +7,16 @@ import sqlite3
 import uuid
 import hashlib
 from contextlib import nullcontext
+from decimal import Decimal, InvalidOperation
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional, Sequence
 
 from .database import get_connection
-from .catalog_order import catalog_code_key
+from .catalog_order import quote_item_key
 from .commerce_repository import stored_share_is_empty
 from .security import to_iso, utc_now
 from .quote_categories import recover_quote_categories
-from .quote_lines import DEVICE_PREFIX, line_price, positive_integer, quote_device_links, visible_quote_lines
+from .quote_lines import DECIMAL_NUMBER, DEVICE_PREFIX, line_price, positive_integer, quote_device_links, visible_quote_lines
 from .pricing_service import catalog_quote_amount, round_money
 from .account_errors import AccountError
 from .audit_repository import write_audit
@@ -37,6 +38,23 @@ QUOTE_ITEM_FIELDS = frozenset({
 })
 
 
+def _quote_unit_price(value, index):
+    # Check the original input before float conversion can turn a tiny value into zero.
+    try:
+        if isinstance(value, bool) or (isinstance(value, str) and not DECIMAL_NUMBER.fullmatch(value.strip())):
+            raise ValueError
+        exact = Decimal(str(value))
+        price = float(exact)
+    except (ValueError, InvalidOperation, OverflowError):
+        raise ValueError("第 {} 条报价单价格式不正确".format(index)) from None
+    if not math.isfinite(price) or exact < 0:
+        raise ValueError("第 {} 条报价单价必须为非负数字".format(index))
+    rounded = round_money(price)
+    if exact and rounded == 0:
+        raise ValueError("第 {} 条报价单价舍入后为零，请核对金额。如需零价，请明确填写 0".format(index))
+    return price, rounded
+
+
 def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_order: bool = True,
                            preserve_order: bool = False, source_quote: bool = False) -> List[Dict[str, Any]]:
     if not isinstance(items, list) or not items:
@@ -50,7 +68,6 @@ def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_or
             raise ValueError("第 {} 条报价项目格式不正确".format(index))
         try:
             quantity_value = float(item.get("quantity", 1))
-            price = float(item.get("price", 0))
         except (TypeError, ValueError, OverflowError):
             raise ValueError("第 {} 条报价的数量或单价格式不正确".format(index))
         if (isinstance(item.get("quantity"), bool) or not math.isfinite(quantity_value)
@@ -62,8 +79,7 @@ def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_or
             raise ValueError("第 {} 条报价数量至少为 1".format(index))
         if quantity > QUOTE_QUANTITY_LIMIT:
             raise ValueError("第 {} 条报价数量不能超过 {}".format(index, QUOTE_QUANTITY_LIMIT))
-        if not math.isfinite(price) or price < 0:
-            raise ValueError("第 {} 条报价单价必须为非负数字".format(index))
+        price, rounded_price = _quote_unit_price(item.get("price", 0), index)
         normalized_item = {key: value for key, value in item.items() if key in QUOTE_ITEM_FIELDS}
         if 'color_code' in normalized_item:
             color_code = normalized_item['color_code']
@@ -82,7 +98,7 @@ def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_or
             if not pending and item.get("price_currency", currency) != currency:
                 raise ValueError("请按当前币种重新核对自定义项目单价")
             normalized.append(dict(kind=kind, line_id=line_id, name=name.strip(), quantity=quantity,
-                                   price=round_money(price), quoted_price=round_money(price),
+                                   price=rounded_price, quoted_price=rounded_price,
                                    price_currency=currency, price_pending=pending, price_overridden=True))
             continue
         availability = str(normalized_item.get("availability") or "active").strip().lower()
@@ -115,16 +131,16 @@ def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_or
         normalized_item["line_id"] = line_id
         normalized_item["availability"] = availability
         normalized_item["quantity"] = quantity
-        normalized_item["price"] = round_money(price)
-        if kind in ('standalone_kit', 'tool', 'accessory'):
-            if mark_catalog_order:
-                normalized_item['catalog_order_version'] = 1
+        normalized_item["price"] = rounded_price
+        # Device-only quotes also need an order marker when sent.
+        if mark_catalog_order and kind in ("option", "surcharge", "standalone_kit", "tool", "accessory"):
+            normalized_item["catalog_order_version"] = 1
         normalized_item["reference_price"] = (None if normalized_item.get("catalog_price_snapshot") and reference_price is None
                                               else round_money(clean_reference_price))
         normalized_item['price_pending'] = quote_price_pending(normalized_item, missing_price='price' not in item, source_quote=source_quote)
         if normalized_item['price_pending'] or price != 0 or normalized_item.get("zero_price_confirmed") is not True:
             normalized_item.pop("zero_price_confirmed", None)
-        normalized_item["quoted_price"] = round_money(price)
+        normalized_item["quoted_price"] = rounded_price
         automatic_price = 0 if normalized_item.get("auto_price_role") == "free" and normalized_item.get("auto_price_group") else clean_reference_price
         normalized_item["price_overridden"] = not normalized_item["price_pending"] and (
             bool(normalized_item.get("price_overridden") or normalized_item.get("zero_price_confirmed"))
@@ -152,36 +168,7 @@ def _normalize_quote_items(items: Any, currency: str = "CNY", *, mark_catalog_or
 
 
 def _canonical_quote_items(items: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
-    """Keep device groups stable, then tools and accessories in catalog order."""
-    def item_type(item: Dict[str, Any]) -> str:
-        kind = str(item.get("kind") or "")
-        if kind == "tool":
-            return "tool"
-        if kind == "standalone_kit":
-            return "standalone_kit"
-        if kind == "accessory":
-            return "accessory"
-        return "device_config"
-
-    def safe_order(value: Any) -> int:
-        try:
-            return int(value)
-        except (TypeError, ValueError, OverflowError):
-            return 2147483647
-
-    custom = [item for item in items if item.get("kind") == "custom"]
-    indexed = [(index, item) for index, item in enumerate(items) if item.get("kind") != "custom"]
-    ranks = {"device_config": 0, "standalone_kit": 1, "tool": 2, "accessory": 3}
-    indexed.sort(key=lambda pair: (
-        ranks[item_type(pair[1])],
-        str(pair[1].get('device_key') or '') if item_type(pair[1]) == 'standalone_kit' else '',
-        safe_order(pair[1].get("device_sequence")) if item_type(pair[1]) == "device_config" else safe_order(pair[1].get("category_sort_order", pair[1].get("catalog_category_sort_order"))),
-        0 if pair[1].get("kind") == "product" else 1 if item_type(pair[1]) == "device_config" else safe_order(pair[1].get("sort_order", pair[1].get("catalog_sort_order"))),
-        safe_order(pair[1].get("category_sort_order", pair[1].get("catalog_category_sort_order"))) if item_type(pair[1]) == "device_config" else catalog_code_key(pair[1].get("code")),
-        safe_order(pair[1].get("sort_order", pair[1].get("catalog_sort_order"))) if item_type(pair[1]) == "device_config" else catalog_code_key(pair[1].get("sort_name") or pair[1].get("name")),
-        pair[0],
-    ))
-    return [item for _, item in indexed] + custom
+    return sorted(items, key=quote_item_key)
 
 
 def _optional_text(value: Any, limit: int = 200) -> str:
@@ -1167,9 +1154,14 @@ def deliver_quote(
                 raise ValueError("Quote archived")
             if expected_version is None or int(current["version"] or 1) != int(expected_version) or quote["version"] != current["version"]:
                 raise ValueError("Quote version conflict")
-            if any(quote_price_pending(item)
-                   for _, item, _, _ in visible_quote_lines(quote.get("items") or [])):
-                raise ValueError("Quote prices pending")
+            # Legacy rows can survive read-time normalization for inspection.
+            for index, item, _, _ in visible_quote_lines(quote.get("items") or []):
+                try:
+                    _quote_unit_price(item.get("price", item.get("quoted_price")), index + 1)
+                except ValueError as error:
+                    raise ValueError("Quote prices pending") from error
+                if quote_price_pending(item):
+                    raise ValueError("Quote prices pending")
             profile_id = quote.get("customer_profile_id")
             profile = db.execute("SELECT linked_user_id,owner_id,archived_at FROM customer_profiles WHERE id=?",
                                  (profile_id,)).fetchone() if profile_id else None

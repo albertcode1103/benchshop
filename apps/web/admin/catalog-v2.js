@@ -36,7 +36,9 @@
   }
   function optionalCategories(catalog) {
     const root = catalog.find((item) => item.id === ROOT_IDS.optional);
-    return root?.children || [];
+    if (!root) return [];
+    const children = (root.children || []).filter(child => child.catalog_type === "optional");
+    return children.length ? children : [root];
   }
 
   function textColorOptions(value) {
@@ -384,7 +386,15 @@
         return `<div class="mapping-option ${!option.enabled ? "disabled" : ""}"><label class="mapping-option-select"><input type="checkbox" value="${escapeHtml(option.id)}" aria-label="${escapeHtml(`选择 ${option.code} ${name}`)}" ${editor.selected.has(option.id) ? "checked" : ""} ${option.enabled ? "" : "disabled"}><span class="mapping-option-copy"><small class="mapping-option-code" translate="no">${escapeHtml(option.code)}</small><strong>${escapeHtml(name)}</strong>${note ? `<b class="mapping-special-note">${escapeHtml(note)}</b>` : ""}</span></label><button type="button" class="button button-quiet mapping-note-button" data-edit-mapping-note="${escapeHtml(option.id)}">标注</button></div>`;
       }).join("")}</div></section>`;
     }).join("");
-    $("#mapping-editor").innerHTML = groups || `<div class="editor-empty">${lang === "en" ? "No matching configurations" : "没有符合条件的可选配置"}</div>`;
+    const text = (zh, en) => lang === "en" ? en : zh;
+    const hasOptions = editor.categories.some(category => category.options?.length);
+    let empty = text("没有符合条件的可选配置，请调整搜索或筛选。", "No matching configurations. Change the search or filter.");
+    if (!hasOptions) empty = text("配置目录暂无可选项目，请检查分类和项目归属。", "No options in this catalog. Check categories and item assignments.");
+    else if (!query && editor.filter === "selected" && !editor.selected.size) empty = text("这台设备尚未绑定配置，请切换到全部选择。", "No configurations assigned. Select All to add options.");
+    const inactive = hasOptions && !editor.categories.some(category =>
+      category.enabled !== false && category.options.some(option => option.enabled));
+    const notice = inactive ? `<div class="editor-empty editor-empty-warning">${text("当前分类或项目均已停用，请检查配置目录。", "All categories or options are disabled. Check the catalog.")}</div>` : "";
+    $("#mapping-editor").innerHTML = notice + (groups || `<div class="editor-empty">${empty}</div>`);
     $$('[data-mapping-filter]').forEach((button) => {
       const selected = button.dataset.mappingFilter === editor.filter;
       button.classList.toggle("active", selected);
@@ -761,7 +771,7 @@
   }
 
   function catalogRoots() {
-    return state.configCatalog.filter((root) => ROOT_IDS[root.catalog_type] === root.id);
+    return state.configCatalog.filter(root => !root.parent_id && ROOT_IDS[root.catalog_type] === root.id);
   }
 
   function catalogLeaves() {
@@ -775,7 +785,7 @@
   function currentCatalogRootId() {
     const urlValue = new URL(window.location.href).searchParams.get("catalog");
     const requested = state.catalogRootId || urlValue;
-    return catalogRoots().some((root) => root.id === requested) ? requested : ROOT_IDS.optional;
+    return Object.values(ROOT_IDS).includes(requested) ? requested : ROOT_IDS.optional;
   }
 
   function catalogInformationNote(item = {}) {
@@ -785,7 +795,7 @@
   function renderCatalogItems(category) {
     const items = category.options || [];
     if (!items.length) return '<div class="catalog-empty">该分类暂未添加配置项目。</div>';
-    return `<div class="config-catalog-table table-wrap" tabindex="0" role="region" aria-label="${escapeHtml(category.name || category.name_en || '产品列表')}，可左右滚动"><table class="catalog-v2-table">
+    return `<div class="config-catalog-table table-wrap" tabindex="0" role="region" aria-label="${escapeHtml(category.name || category.name_en || '产品列表')}"><table class="catalog-v2-table">
       <colgroup><col class="catalog-col-code"><col class="catalog-col-name"><col class="catalog-col-image"><col class="catalog-col-price"><col class="catalog-col-status"><col class="catalog-col-actions"></colgroup>
       <thead><tr><th>编号</th><th>产品名称</th><th>图片</th><th>参考价格</th><th>状态</th><th class="align-right">操作</th></tr></thead>
       <tbody>${items.map((item, itemIndex) => `<tr>
@@ -860,7 +870,7 @@
           <div><h3>${bilingualName(category.name, category.name_en)}</h3></div>
         </button>
         <div class="catalog-group-actions">
-          <span>${category.options?.length || 0} 项</span>
+          <span>${category.options?.length || 0} 项${category.enabled === false ? " · 分类停用" : ""}</span>
           <button class="button button-secondary" type="button" data-add-catalog-item="${escapeHtml(category.id)}">添加项目</button>
           ${root ? "" : `<details class="catalog-more"><summary>更多</summary><div><button class="text-button" type="button" data-edit-catalog-category="${escapeHtml(category.id)}">编辑分类</button><button class="text-button danger-text" type="button" data-delete-catalog-category="${escapeHtml(category.id)}">删除分类</button></div></details>`}
         </div>
@@ -893,10 +903,11 @@
     const roots = catalogRoots();
     const activeId = currentCatalogRootId();
     state.catalogRootId = activeId;
-    const active = roots.find((root) => root.id === activeId);
+    const root = roots.find(item => item.id === activeId);
+    const active = root && { ...root, children: (root.children || []).filter(child => child.catalog_type === root.catalog_type) };
     $("#catalog-home-image-action").hidden = !active || !["tools", "accessories"].includes(active.catalog_type);
     if (!active) {
-      target.innerHTML = '<div class="empty">配置目录尚未完成数据迁移。</div>';
+      target.innerHTML = '<div class="empty">当前目录缺少标准根分类，请检查分类归属。</div>';
       return;
     }
     if (["tools", "accessories"].includes(active.catalog_type) && active.children?.length) {
@@ -1263,7 +1274,7 @@
   window.openConfigOptionEditor = function openConfigOptionEditorV2(item) { return openCatalogItemEditor(item); };
 
   function selectCatalogRoot(rootId, focus = false) {
-    if (!catalogRoots().some((root) => root.id === rootId)) return;
+    if (!Object.values(ROOT_IDS).includes(rootId)) return;
     const changed = state.catalogRootId !== rootId;
     state.catalogRootId = rootId;
     const url = new URL(window.location.href);

@@ -7,10 +7,14 @@ ECS 是正式业务环境，NAS 8080 是可写的调试副本。NAS 每日汇总
 从可信归档 `benchshop-0040-app-20261208-source.tar.gz` 恢复外部依赖。先核对整包 SHA-256 为 `82db8b9ea87d7017ebf27df811933c37ce09fcea0f614aa254e0d8033004d220`，不符则停止。在空的暂存目录执行以下命令，再将输出按相对路径放入候选构建上下文，避免覆盖开发源码。
 
 ```sh
-tar --wildcards -xzf "$ARCHIVE" 'security/apks/libcrypto3-3.5.9-r1.apk' 'security/apks/libssl3-3.5.9-r1.apk' 'wheels/*.whl'
+tar --wildcards -xzf "$ARCHIVE" 'wheels/*.whl'
 ```
 
-`ARCHIVE` 为已核验归档的绝对路径，命令使用 GNU tar。确认 32 个 wheel 和 2 个 APK 与归档逐字节一致。Web 构建会再次校验两个 APK，API 按自身清单下载并校验 SHA-256。Git 不包含这些外部依赖。下次升级时同时复核镜像摘要、包清单与 `tests/test_deployment_dependency_constraints.py`，在隔离环境重建和扫描。
+`ARCHIVE` 为已核验归档的绝对路径，命令使用 GNU tar。确认 32 个 wheel 与归档逐字节一致。旧归档里的 OpenSSL 包仅供还原历史版本。
+
+ISS-2026-184 的 r1 镜像以各自原镜像的完整 ID 为父层。NAS 私有目录 `/vol1/1000/Docker/benchshop-ecs-backup/preflight-0040-app-20261224-r1/` 中的 `frozen.sha256` 和四个构建 tar 固定了 Dockerfile、父层、包 URL 和 SHA-256。复建前核对交接证据和原镜像 ID，使用无网络构建及新标签，禁止覆盖旧标签。部署时只使用对应已验收的镜像归档。
+
+后续从源码构建时，从 Alpine 3.24 main/x86_64 获取 Web Dockerfile 指定的 6 个包，或从已验证的 Web r1 构建 tar 中仅提取 `*.apk` 至空的 `security/apks/`。核对签名及每包摘要。API 按自身清单下载并核验。Git 不包含外部依赖。更新时同步核对 `tests/test_deployment_dependency_constraints.py`。从源码全量重建须独立复扫和联演，不沿用 r1 增量镜像的验证结果。
 
 | 目的 | 从这里开始 |
 | --- | --- |

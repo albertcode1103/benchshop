@@ -89,7 +89,12 @@ def test_handoff_does_not_take_quote_explicitly_addressed_to_another_customer():
         assert db.execute("SELECT COUNT(*) FROM quote_deliveries WHERE quote_id=?", (quote["id"],)).fetchone()[0] == 0
 
 
-def test_legacy_quote_visible_to_transferred_customer_cannot_be_edited_by_former_owner():
+def test_legacy_quote_visible_to_transferred_customer_cannot_be_edited_by_former_owner(tmp_path, monkeypatch):
+    from backend import database, database_upgrade
+
+    # This legacy fixture inserts a non-catalog product. Keep it out of shared seed counts.
+    monkeypatch.setattr(database, "DATABASE_PATH", tmp_path / "handoff.db")
+    monkeypatch.setattr(database_upgrade, "DATABASE_PATH", tmp_path / "handoff.db")
     initialize_database()
     admin = create_user("legacy-handoff-admin@example.com", None, "a-strong-password", role="admin")["id"]
     first = create_user("legacy-handoff-first@example.com", None, "a-strong-password", role="sales")["id"]

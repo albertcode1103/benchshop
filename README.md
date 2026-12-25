@@ -54,7 +54,8 @@ flowchart LR
 | 登录与会话 | [认证路由](services/api/backend/auth_routes.py) | 前台和工作台固定 24 小时，刷新不续期，断网恢复保留未保存内容 |
 | 设备与目录 | [工作台目录](apps/web/admin/catalog-v2.js) · [后台路由](services/api/backend/admin_routes.py) | 设备适用性、双语可见性、冷加载及保存重开 |
 | 询价与交付 | [询价仓储](services/api/backend/inquiry_repository.py) · [报价仓储](services/api/backend/quote_repository.py) | 本次联系方式与绑定账号分开，改稿不覆盖已发送快照 |
-| PDF 与排序 | [PDF 服务](services/api/backend/pdf_service.py) · [聚合规范](docs/commerce-content-aggregation-standard.md) | 对同版本比对设备归属、顺序、币种、分页和历史快照 |
+| 数量与设备归属 | [报价行规则](services/api/backend/quote_lines.py) · [聚合规范](docs/commerce-content-aggregation-standard.md) | 区分缺失与无效数量，核对同型号多台设备及从属配置 |
+| PDF 与排序 | [目录排序](services/api/backend/catalog_order.py) · [PDF 服务](services/api/backend/pdf_service.py) · [跨入口回归](tests/test_commerce_catalog_order.py) | 同一快照核对工作台、转报价、中英文导出的顺序、币种和分页，保留历史送达版本 |
 | 环境与发布 | [部署说明](deploy/README.md) · [执行规则](docs/project-execution-rules.md) | 分别核对源码、构建输入、实际镜像和数据库修订，保留配套回退证据 |
 
 `apps/web` 和 `services/api/backend` 是应用源码，`tests` 存回归用例，`deploy` 管构建与部署工具，`ecs` 存受控交接材料。`output`、`outputs` 存本机生成物，`wheels` 和 `security/apks` 是外部构建输入。历史材料从[归档目录](docs/archive/README.md)查询。

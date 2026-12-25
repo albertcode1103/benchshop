@@ -2,13 +2,15 @@ from backend.commerce_repository import _canonical_cart_order
 from backend.inquiry_repository import inquiry_quote_items
 from backend.pdf_service import _canonical_entries, _quote_item_sort
 from backend.quote_repository import _canonical_quote_items
+from backend.quote_repository import _normalize_quote_items
+from backend.inquiry_repository import share_quote_items
 from backend.quote_categories import recover_category_metadata
 from backend.pdf_service import commerce_bundle_pdf, quote_pdf
 from io import BytesIO
 from pypdf import PdfReader
 from backend.database import get_connection
 from backend.seed import seed
-from backend.catalog_cart_repository import save_catalog_item
+from backend.catalog_cart_repository import _decode, save_catalog_item
 from backend.commerce_repository import create_commerce_share, get_commerce_share
 from backend.inquiry_repository import create_cart_inquiry
 from backend.quote_repository import save_quote
@@ -39,6 +41,69 @@ def test_catalog_order_survives_inquiry_quote_and_pdf():
         document = quote_pdf({"id": "order", "quote_number": "BTQ-20261111-0001", "title": "Order", "currency": "CNY", "language": language, "items": quote})
         text = "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(document)).pages)
         assert text.index("T-2") < text.index("T-10") < text.index("T-1\n")
+
+
+def _text(pdf):
+    return "\n".join(page.extract_text() or "" for page in PdfReader(BytesIO(pdf)).pages)
+
+
+def test_document_quantities_match_quote_conversion_and_skip_invalid_device_children():
+    entries = [
+        {"item_type": "device_config", "snapshot": {"product": {"id": "BADMODEL"}, "quantity": 0,
+         "categories": [{"id": "test", "options": [{"code": "BADCHILD"}]}]}},
+        {"item_type": "device_config", "snapshot": {"product": {"id": "GOODMODEL"}, "categories": [
+            {"id": "power", "options": [{"name": "BADPOWER", "quantity": None}, {"name": "GOODPOWER"}]},
+            {"id": "test", "options": [{"code": "BADOPTION", "quantity": 1.9}]}]}},
+        {"item_type": "standalone_kit", "snapshot": {"code": "BADKIT", "quantity": False}},
+        {"item_type": "tool", "snapshot": {"code": "GOODTOOL", "option_id": "t", "quantity": "2.0"}},
+    ] + [{"item_type": "accessory", "quantity": value, "snapshot": {"code": f"BAD{i}", "quantity": 2}}
+         for i, value in enumerate([None, True, "", "1.5", -1, 0, "1e10000"])]
+    for lang in ("zh", "en"):
+        for rows in (share_quote_items({"items": entries}, "USD", lang),
+                     inquiry_quote_items({"items": entries}, "USD", lang)):
+            assert [r["quantity"] for r in rows] == [1, 1, 2]
+        for kind in ("configuration", "inquiry"):
+            text = _text(commerce_bundle_pdf(entries, {}, lang, document_kind=kind))
+            assert "BAD" not in text
+            assert "GOODPOWER" in text and "GOODTOOL" in text
+
+
+def test_equal_rank_device_options_keep_natural_order_through_new_delivery():
+    options = [{"id": code, "code": code, "name": code, "sort_order": 0, "price": 15}
+               for code in ("OPT-10", "OPT-2")]
+    entries = [{"item_type": "device_config", "snapshot": {"product": {"id": "device"},
+                "categories": [{"id": "opt", "name": "Options", "options": options}]}}]
+    for lang in ("zh", "en"):
+        rows = _normalize_quote_items(inquiry_quote_items({"items": entries}, language=lang))
+        assert [r["code"] for r in rows[1:]] == ["OPT-2", "OPT-10"]
+        for kind in ("configuration", "inquiry"):
+            text = _text(commerce_bundle_pdf(entries, {}, lang, document_kind=kind))
+            assert text.index("OPT-2") < text.index("OPT-10")
+        for status in ("draft", "sent"):
+            text = _text(quote_pdf({"language": lang, "currency": "CNY", "items": rows,
+                                    "quote_number": "BTQ-20261215-0001", "lifecycle_status": status}))
+            assert text.index("OPT-2") < text.index("OPT-10")
+
+
+def test_missing_and_legacy_ranks_survive_conversion_and_reopening():
+    options = [{"id": code, "code": code, "name": code} for code in ("OPT-10", "OPT-2")]
+    entries = [{"item_type": "device_config", "snapshot": {"product": {"id": "d"},
+                "categories": [{"id": "opt", "options": options}]}}]
+    for code, rank in (("T-2", 5), ("T-10", 0)):
+        entries.append({"item_type": "tool", "snapshot": {"option_id": code, "name": code,
+                        "code": code, "sort_order": None, "catalog_sort_order": rank}})
+    old = {"snapshot_json": '{"sort_order": null, "catalog_sort_order": 7, "category_sort_order": null}'}
+    assert _decode(old)["catalog_sort_order"] == 7
+    assert _decode(dict(old, catalog_sort_order=0))["catalog_sort_order"] == 0
+    loaded = [{"item_type": "tool", "catalog_sort_order": None, "payload": {"zh": row["snapshot"]}}
+              for row in entries[1:]]
+    assert [item["payload"]["zh"]["code"] for item in sorted(loaded, key=_canonical_cart_order)] == ["T-10", "T-2"]
+    for convert in (inquiry_quote_items, share_quote_items):
+        rows = _normalize_quote_items(convert({"items": entries}, "CNY", "zh"))
+        assert [r["code"] for r in rows[1:]] == ["OPT-2", "OPT-10", "T-10", "T-2"]
+        recovered = recover_category_metadata(rows, entries)
+        assert _canonical_quote_items(recovered) == rows
+        assert _quote_item_sort(recovered) == rows
 
 
 def test_tools_precede_accessories_regardless_of_input():

@@ -45,10 +45,11 @@ async function customer(browser, width) {
     const profileQuotes = section(page, "报价");
     await profileQuotes.locator("li").nth(29).waitFor();
     const moved = width === 1440 ? "30" : "31";
-    const token = await page.evaluate(() => sessionStorage.getItem("boten_admin_token"));
-    const changed = await page.request.post(new URL("/api/v1/staff/quotes/"+moved+"/archive", origin).href,
-      {headers:{Authorization:"Bearer "+token}, data:{version:1}});
-    assert.equal(changed.status(), 200);
+    const status = await page.evaluate(async id => (await fetch("/api/v1/staff/quotes/"+id+"/archive", {
+      method: "POST", headers: {"Content-Type":"application/json","X-BenchShop-Session":"staff"},
+      body: JSON.stringify({version:1})
+    })).status, moved);
+    assert.equal(status, 200);
     await more(profileQuotes, 54);
     const ids = await profileQuotes.locator('[data-customer-action="quote"]').evaluateAll(buttons =>
       buttons.map(button => button.dataset.customerId));

@@ -1,0 +1,71 @@
+# Use explicitly with -f compose.ecs.yml; never merge the legacy override.
+services:
+  api:
+    image: ${BENCHSHOP_API_IMAGE:?Set the verified API image digest}
+    pull_policy: never
+    entrypoint: ["/app/deploy/api-entrypoint.sh"]
+    user: "1000:1000"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1536m
+    cpus: 2.0
+    pids_limit: 256
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    restart: unless-stopped
+    env_file:
+      - deploy/.env
+    environment:
+      BOTEN_ENV: production
+      BOTEN_DATABASE_PATH: /data/boten.db
+      BOTEN_UPLOAD_DIR: /data/uploads/catalog
+      BOTEN_WECHAT_WEB_ENABLED: "0"
+    volumes:
+      - type: bind
+        source: ${BOTEN_DATA_DIR:?Set the verified data directory}
+        target: /data
+        bind:
+          create_host_path: false
+    expose:
+      - "8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/api/v1/ready', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 20s
+  web:
+    image: ${BENCHSHOP_WEB_IMAGE:?Set the verified Web image digest}
+    pull_policy: never
+    user: "1000:1001"
+    entrypoint: ["nginx"]
+    command: ["-c", "/benchshop-nginx.conf", "-g", "daemon off;"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    read_only: true
+    tmpfs:
+      - /tmp:rw,nosuid,nodev,noexec,size=32m,mode=1777
+    volumes:
+      - type: bind
+        source: ./deploy/ecs-web/nginx.conf
+        target: /benchshop-nginx.conf
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ./deploy/ecs-web/site.conf
+        target: /benchshop-site.conf
+        read_only: true
+        bind: {create_host_path: false}
+    mem_limit: 256m
+    cpus: 1.0
+    pids_limit: 128
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8081:8080"

@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 from .account_errors import AccountError
 from .account_validation import PHONE_RE, normalize_email, normalize_phone, validate_display_name
+from .catalog_order import captured_rank
 from .catalog_refactor_repository import CatalogValidationError
 from .commerce_repository import VISIBLE_ITEM_QUANTITY_SQL, _canonical_cart_order, _load_share_item, _normalize_refs
 from .config_repository import build_snapshot
@@ -18,7 +19,7 @@ from .database import get_connection
 from .dashboard_rules import INQUIRY_BUSINESS_SQL, INQUIRY_STAGE_SQL, INQUIRY_STAGES, beijing_day, inquiry_queue_clause, utc_now
 from .document_availability import DocumentAvailability
 from .phone_countries import get_country
-from .quote_lines import positive_integer, share_quote_quantity
+from .quote_lines import entry_quantity, positive_integer, share_quote_quantity
 
 
 INQUIRY_STATES = {"new", "assigned", "contacted", "quoted", "closed", "cancelled"}
@@ -565,7 +566,7 @@ def list_staff_inquiries(
         if value:
             filters += f" AND {beijing_day('i.created_at')} {operator} date(?)"
             params += (value,)
-    order = "julianday(COALESCE(NULLIF(i.updated_at,''),i.created_at)), i.id" if queue != "all" else "CASE i.status WHEN 'new' THEN 0 WHEN 'assigned' THEN 1 ELSE 2 END, i.created_at DESC"
+    order = "julianday(COALESCE(NULLIF(i.updated_at,''),i.created_at)), i.id" if queue != "all" else "CASE i.status WHEN 'new' THEN 0 WHEN 'assigned' THEN 1 ELSE 2 END, i.created_at DESC, i.id"
     with get_connection() as db:
         total = int(db.execute("SELECT COUNT(*) " + filters, params).fetchone()[0])
         rows = db.execute(
@@ -724,8 +725,9 @@ def _source_quote_items(entries, currency, language, *, from_share):
             continue
         item_type = str(entry.get("item_type") or "device_config")
         availability = str(entry.get("availability") or ("active" if from_share else "snapshot_only"))
-        raw_quantity = entry.get("quantity", snapshot.get("quantity", 1))
-        quantity = share_quote_quantity(item_type, snapshot, raw_quantity) if from_share else positive_integer(raw_quantity)
+        quantity = entry_quantity(entry)
+        if from_share:
+            quantity = share_quote_quantity(item_type, snapshot, quantity)
         if not quantity:
             continue
         reference = entry.get("reference_price") or {}
@@ -737,8 +739,9 @@ def _source_quote_items(entries, currency, language, *, from_share):
                 'device_key': snapshot.get('product_id'), 'device_label': snapshot.get('product_model') or '',
                 'name': snapshot.get('name') or entry.get('display_name') or '', 'code': snapshot.get('code') or '',
                 'category_id': snapshot.get('category_id') or '', 'category_name': snapshot.get('category_name') or '',
-                'category_name_en': snapshot.get('category_name_en') or '', 'category_sort_order': snapshot.get('category_sort_order', 2147483647),
-                'sort_order': snapshot.get('sort_order', 2147483647), 'image_path': snapshot.get('image_path') or '',
+                'category_name_en': snapshot.get('category_name_en') or '', 'category_sort_order': captured_rank(snapshot, 'category_sort_order', 2147483647),
+                'sort_order': captured_rank(snapshot, 'sort_order', 2147483647),
+                'sort_name': snapshot.get('sort_name') or '', 'image_path': snapshot.get('image_path') or '',
                 'quantity': quantity, 'price': selected_price, 'price_cny': price_cny, 'price_usd': price_usd,
                 'price_pending': not float(selected_price),
                 'reference_price': selected_price, 'availability': availability,
@@ -764,8 +767,8 @@ def _source_quote_items(entries, currency, language, *, from_share):
                 "category_id": snapshot.get("category_id") or "",
                 "category_name": snapshot.get("category_name") or "",
                 "category_name_en": snapshot.get("category_name_en") or "",
-                "category_sort_order": snapshot.get("category_sort_order"),
-                "sort_order": snapshot.get("sort_order"),
+                "category_sort_order": captured_rank(snapshot, "category_sort_order"),
+                "sort_order": captured_rank(snapshot, "sort_order"),
                 "image_path": snapshot.get("image_path") or "",
                 "quantity": quantity,
                 "price": quoted_price,
@@ -825,7 +828,7 @@ def _source_quote_items(entries, currency, language, *, from_share):
         })
         for category_index, category in enumerate(snapshot.get("categories") or []):
             category_id = str(category.get("id") or "").strip().lower()
-            for option_index, option in enumerate(category.get("options") or []):
+            for option in category.get("options") or []:
                 option_quantity = positive_integer(option.get("quantity", 1))
                 if not option_quantity:
                     continue
@@ -847,8 +850,9 @@ def _source_quote_items(entries, currency, language, *, from_share):
                     "reference_price": selected_price, "category_id": category_id,
                     "category_name": category.get("name") or "",
                     "category_name_en": category.get("name_en") or "",
-                    "category_sort_order": -1 if is_power else category.get("sort_order", category_index),
-                    "sort_order": option.get("sort_order", option_index),
+                    "category_sort_order": -1 if is_power else captured_rank(category, "sort_order", category_index),
+                    "sort_order": captured_rank(option, "sort_order"),
+                    "sort_name": option.get("sort_name") or "",
                     "locked": is_power, "configuration_role": "base_power" if is_power else "optional",
                     "availability": availability,
                     "captured_availability": entry.get("captured_availability") or availability,

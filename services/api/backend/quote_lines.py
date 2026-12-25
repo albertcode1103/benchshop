@@ -18,6 +18,14 @@ def positive_integer(value):
     return int(number) if 0 < number <= 2**53 - 1 and number.is_integer() else 0
 
 
+def entry_quantity(entry):
+    """Use an explicit row value even if invalid. Only missing values fall back."""
+    if "quantity" in entry:
+        return positive_integer(entry["quantity"])
+    snapshot = entry.get("snapshot")
+    return positive_integer(snapshot.get("quantity", 1) if isinstance(snapshot, dict) else 1)
+
+
 def share_quote_quantity(item_type, snapshot, quantity):
     if not isinstance(snapshot, dict) or item_type not in ("device_config", "standalone_kit", "tool", "accessory"):
         return 0

@@ -159,7 +159,7 @@ def list_users(
     if enabled is not None:
         clauses.append("enabled = ?")
         parameters.append(int(enabled))
-    sql = "SELECT {} FROM users WHERE {} ORDER BY created_at DESC".format(PUBLIC_USER_FIELDS, " AND ".join(clauses))
+    sql = "SELECT {} FROM users WHERE {} ORDER BY created_at DESC, id".format(PUBLIC_USER_FIELDS, " AND ".join(clauses))
     if limit is not None:
         sql += " LIMIT ? OFFSET ?"
         parameters.extend([limit, max(offset, 0)])
