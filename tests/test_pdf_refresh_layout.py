@@ -38,6 +38,34 @@ def image_catalog(tmp_path, monkeypatch):
     db.close()
 
 
+@pytest.mark.parametrize("language, priced", [("zh", True), ("en", False)])
+def test_illustrated_row_height_is_independent_of_image_shape(language, priced):
+    cache = {}
+    items = []
+    for i, size in enumerate([(150, 100), (80, 160), (100, 100), (400, 60), None]):
+        path = f"tb/{i}.png"
+        if size:
+            content = BytesIO()
+            Image.new("RGB", size, "blue").save(content, format="PNG")
+            cache[path] = (content.getvalue(), *size)
+        items.append(dict(image_path=path, name="Adapter " * (22 if i == 1 else 1), quantity=1, price=2))
+    table, total = pdf_service._item_table("Test", items, pdf_service._styles(), language,
+        "USD", priced, grand_total=10, layout="illustrated", image_cache=cache)
+    table.wrap(500, 800)
+    mm = pdf_service.mm
+    assert table._rowHeights[2:7] == [18 * mm] * 5
+    assert table._rowHeights[1] < 18 * mm
+    if priced:
+        assert total == 10 and table._rowHeights[-1] < 18 * mm
+    assert cache[items[-1]["image_path"]] is None
+    for item in items[:-1]:
+        _, width, height = cache[item["image_path"]]
+        image = pdf_service._pdf_thumbnail(item, cache, pdf_service._styles())
+        assert image.wrap(100, 100)[1] == 12 * mm
+        assert image.drawHeight == pytest.approx(min(12, 22 * height / width) * mm)
+        assert image.drawWidth / image.drawHeight == pytest.approx(width / height)
+
+
 def sample_quote():
     return {"quote_number": "BTQ-20261116-0001", "language": "en", "currency": "CNY", "items": [
         {"kind": "product", "source_id": "d", "device_key": "first", "device_sequence": 1, "name": "Device", "color_code": "red", "image_path": "tb/old.png", "quantity": 1, "price": 100,
@@ -144,14 +172,16 @@ def test_layout_amounts_and_long_tables(tmp_path, image_catalog, language, layou
     assert title in [line.strip() for line in pages[0].extract_text().splitlines()]
     assert "无价格版" not in text and "Prices omitted" not in text
     assert len(pages) > 1 and "TOOL-039" in text and "Shipping" in text
-    assert text.count("380V") == 1
+    assert text.count("380V") == (2 if price_mode == "priced" else 1)
     assert text.count("设备基础配置" if language == "zh" else "Base Device Configuration") == 1
     assert ("设备基本信息" if language == "zh" else "Basic Device Information") not in text
     assert "Free adapter" in text and "Charged adapter" in text
     if price_mode == "priced":
         assert "200.00" in text
-        assert ("基础供电费用" if language == "zh" else "Base Power Charge") in text
-        assert ("设备基础价格" if language == "zh" else "Device Base Price") in text
+        assert text.count("22KW") == 2
+        assert "Power charge" not in text
+        assert ("基础供电费用" if language == "zh" else "Base Power Charge") not in text
+        assert ("设备基础价格" if language == "zh" else "Device Base Price") not in text
     else:
         assert "CNY" not in text and "200.00" not in text
         assert ("单价" if language == "zh" else "Unit Price") not in text
@@ -160,6 +190,24 @@ def test_layout_amounts_and_long_tables(tmp_path, image_catalog, language, layou
         page_text = page.extract_text()
         if "TOOL-" in page_text:
             assert ("编号" if language == "zh" else "Part No.") in page_text
+
+
+@pytest.mark.parametrize("language,motor,power", [
+    ("en", "22KW SERVO MOTOR", "CONVERTER 220V-3PHASE"),
+    ("zh", "22KW 伺服电机", "内置变频 220V-3相电"),
+])
+def test_priced_device_names_and_blank_power_pn(language, motor, power):
+    product = dict(sample_quote()["items"][0], code="BOTEN CR1016", price=158000,
+                   device_specifications=[{"key": "motor", "value": motor}, {"key": "voltage", "value": power}])
+    supply = dict(kind="surcharge", category_id="voltage", code="HIDDEN-PN", id="internal",
+                  name="Power charge", parent_device_key="first", quantity=1, price=3800)
+    quote = dict(sample_quote(), language=language, items=[product, supply])
+    before = deepcopy(quote)
+    text = " ".join(PdfReader(BytesIO(pdf_service.quote_pdf(quote))).pages[0].extract_text().split())
+    assert f"1 BOTEN CR1016 {motor} 1 CNY 158,000.00 CNY 158,000.00" in text
+    assert f"2 {power} 1 CNY 3,800.00 CNY 3,800.00" in text
+    assert "CNY 161,800.00" in text and "HIDDEN-PN" not in text
+    assert quote == before
 
 
 def test_device_basics_keeps_quote_quantity_and_legacy_power_without_price():

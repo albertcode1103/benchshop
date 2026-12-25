@@ -3,6 +3,7 @@
 from datetime import timedelta, timezone
 
 from .database import get_connection
+from .catalog_refactor_repository import CATALOG_ROOTS
 from .dashboard_rules import INQUIRY_STAGE_SQL, beijing_day, inquiry_queue_clause, utc_now
 
 
@@ -100,11 +101,29 @@ def dashboard(user, days=30):
         }
         products = db.execute('SELECT COUNT(*), COALESCE(SUM(enabled=1),0) FROM products').fetchone()
         result['catalog'] = [{'view': 'products', 'label': '设备', 'total': products[0], 'enabled': products[1]}]
-        for kind, label, view in [('optional', '配置', 'config-catalog'), ('tools', '工具', 'tool-catalog'), ('accessories', '附件', 'accessory-catalog')]:
-            row = db.execute("""SELECT COUNT(*), COALESCE(SUM(o.enabled=1 AND c.enabled=1),0)
-                FROM options o JOIN categories c ON c.id=o.category_id
-                WHERE o.deleted_at IS NULL AND c.catalog_type=?""", (kind,)).fetchone()
-            result['catalog'].append({'view': view, 'label': label, 'total': row[0], 'enabled': row[1]})
+        labels = {'optional': ('配置', 'config-catalog'), 'tools': ('工具', 'tool-catalog'),
+                  'accessories': ('附件', 'accessory-catalog')}
+        for root, kind in CATALOG_ROOTS.items():
+            label, view = labels[kind]
+            # The workbench shows direct children, or the root itself for a flat catalog.
+            row = db.execute("""
+                WITH entries AS (
+                    SELECT o.enabled AND c.enabled AND r.enabled AS enabled,
+                           r.id IS NOT NULL AND (
+                               c.parent_id = r.id OR
+                               (c.id = r.id AND NOT EXISTS (
+                                   SELECT 1 FROM categories child
+                                   WHERE child.parent_id = r.id AND child.catalog_type = r.catalog_type
+                               ))
+                           ) AS visible
+                    FROM options o JOIN categories c ON c.id = o.category_id
+                    LEFT JOIN categories r ON r.id = ? AND r.parent_id IS NULL AND r.catalog_type = c.catalog_type
+                    WHERE o.deleted_at IS NULL AND c.catalog_type = ?
+                )
+                SELECT COUNT(*) FILTER (WHERE visible), COUNT(*) FILTER (WHERE visible AND enabled), COUNT(*)
+                FROM entries""", (root, kind)).fetchone()
+            result['catalog'].append({'view': view, 'label': label, 'total': row[0],
+                                      'enabled': row[1], 'unassigned': row[2] - row[0]})
         if admin:
             accounts = db.execute("""SELECT COALESCE(SUM(role='customer'),0), COALESCE(SUM(role IN ('sales','admin')),0)
                 FROM users WHERE deleted_at IS NULL""").fetchone()

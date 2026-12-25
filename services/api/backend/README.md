@@ -33,7 +33,7 @@ $env:BOTEN_WECHAT_WEB_ENABLED = "0"
 
 ## 数据库、健康检查与文件
 
-- [统一升级入口](database_upgrade.py) 在本机新库可初始化。已有库先查项目核心表和 Alembic 修订，跨版本升级先做迁移前备份，最后检查完整性与外键。缺表、缺版本或版本未知时先核对源库及备份。容器入口使用 `--require-existing`。0039 开发节点的迁移头为 `20261118_0039`。[迁移源码](migrations/versions)
+- [统一升级入口](database_upgrade.py) 在本机新库可初始化。已有库先查项目核心表和 Alembic 修订，跨版本升级先做迁移前备份，最后检查完整性与外键。缺表、缺版本或版本未知时先核对源库及备份。容器入口使用 `--require-existing`。当前源码迁移头为 [`20261122_0040`](migrations/versions/20261122_0040_catalog_home_images.py)，实际运行修订须独立核验。[迁移源码](migrations/versions)
 - `GET /api/v1/health` 用于检查进程响应。`GET /api/v1/ready` 以只读连接查迁移版本和产品表；失败时外部返回 503，内部记录阶段、SQLite 错误码和耗时。两项须分别观察。[诊断实现](readiness.py)
 - `BOTEN_DATABASE_PATH`、`BOTEN_UPLOAD_DIR` 分别指向 SQLite 和目录上传。备份恢复须同时考虑图片引用。[维护命令](database_maintenance.py) 的 `check`、`backup` 和 `restore` 处理数据库文件；恢复先在临时副本升级并核验，通过后才替换目标。生产停写、双端备份和回退按[发布规则](../../../docs/project-execution-rules.md)执行。
 - `BOTEN_CORS_ORIGINS` 配置明确来源。浏览器的同源入口由 [runtime-config.js](../../../apps/web/js/runtime-config.js) 提供。目录由 API 返回，`data.js` 供初次导入使用。

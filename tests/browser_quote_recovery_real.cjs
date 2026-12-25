@@ -160,6 +160,7 @@ async function scenario(name, work) {
   });
   await scenario('uncommitted-request-refresh-replay', async ({ context, page }) => {
     await openQuote(page, 'uncommitted');
+    await page.setViewportSize({width: 393, height: 844});
     const payload = await dropSave(page, false);
     await save(page, 'Retry original request'); await failed(page);
     assert.equal((await readQuote(context, 'uncommitted')).quote.version, 1);
@@ -212,6 +213,8 @@ async function scenario(name, work) {
     assert.equal(result.quote.version, 3); assert.equal(result.history.revisions.length, 3);
   });
   await scenario('logout-other-account-return-recovery', async ({ context, page }) => {
+    // The first save has no reference catalog. Recovery must ignore only its derived availability.
+    await page.route('**/staff/reference-prices', route => route.abort());
     await openQuote(page, 'account'); await dropSave(page, true);
     await save(page, 'Account A pending'); await failed(page);
     await closeDraft(page); await page.locator('#logout-button').click();
@@ -221,7 +224,12 @@ async function scenario(name, work) {
     assert.equal((await pending(page))[0].key, 'boten_quote_pending:' + fixture.users.a.id);
     assert.equal(await page.locator(`[data-edit-quote="${fixture.quotes.account.id}"]`).count(), 0);
     await page.locator('#logout-button').click(); await page.locator('#login-page').waitFor({ state: 'visible' });
+    await page.unroute('**/staff/reference-prices');
     await login(page, 'a'); await editor(page).waitFor();
+    await page.waitForFunction(() => {
+      const items = JSON.parse(document.querySelector('[name=quote_items_state]').value);
+      return ['snapshot_only', 'missing'].includes(items[0].availability);
+    });
     assert.equal(await title(page).inputValue(), 'Account A pending');
     await save(page); await saved(page);
     const result = await readQuote(context, 'account');

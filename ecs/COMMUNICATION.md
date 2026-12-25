@@ -941,3 +941,203 @@ Qoder 每日巡检任务 `62784ae1-af73-4760-ac6b-2639511f744a` 已按 [每日�
 - 12-10 原定 22:01 的任务自动运行，22:05:02 取样，22:25:17 完成，均为北京时间。NAS `attempt.json` 和当日备份日志标记成功，`last-success.json` 与逐快照 `.verified.json` 内容一致，归档大小一致，未见待确认回执。NAS 标记 `verified=true`、`acknowledged=true`，校验 878 个文件，SQLite `quick_check=ok`，外键错误 0。
 - 通过 `benchshop-codex` 读取 ECS `benchshop-ctl backup-latest`，标记 `sha256_verified=true`，与 NAS 的快照 `20261210T140502730803Z`、采样时间、SHA-256 `15c3e6a18bb8e2a842952324410ba37663f8133f1d8c889d355665e8bf71be0a`、122,546,449 字节、revision `20261122_0040`、118 条上传引用一致。NAS 回执记录的来源 API 为新发布的 `7facbdb…`。发布后首份例行快照已双端确认，专用链路本轮恢复。
 - 接手继续补 0040 密文验证回执、NAS 独立心跳和 Qoder 巡检凭证，保留此前采集覆盖缺口，确认 NAS 出口变化后的 SSH 持久性。业务验收和 Git 留痕沿有效待办继续。此次只读回执核对，没有重新恢复归档。微信 `enabled=false`，未手动触发备份、部署、停写或修改定时。[项目有效待办](../docs/CHANGELOG.md#有效待办)
+
+## 2026-12-24 项目方 · 0040-app-20261224 发布准备
+
+仅准备，未授权安装、导入、维护停写或切换。候选为[源码归档清单](../output/ecs-prep-20261224/source-candidate.json)，归档 SHA-256 `8da0464c4072fc11f5db4e859461d3ff8ccd5e17d8643f6dfdc023e1391d0c62`。工作台、报价、单据和 PDF 共 5 个 Web、12 个 API 文件变更，保持 0040、现行 Compose、TLS 和微信关闭。
+
+- 当前计划 20261208T125335Z，API 7facbdb…、Web 02dc920…；NAS 对应源镜像 3a1b31b4…、f5a9c2d4… 仍在。实际 TLS 为 web:8080、api:8001，旧摘要字段的 80 不用于绑定。
+- 15:24 更新。NAS 共享环境非独立构建与同库联演完成。**ISS-2026-184 安全阻断，权限方暂不导入、登记或切换**。下列仅为 NAS 源镜像证据，不能用作 ECS 运行时 ID。
+  - API `sha256:14bec7ef9db5e654f5bdc7244b8ba5d615cfecfa9d02b5a17629c0682b5be741`，Web `sha256:64f3e9efff05180eec290d5fca016db0a2d3236b42125e0fb0ed5da21d535a95`。
+  - 私有源码归档回读及 Linux 34 项通过。旧版 → 候选 → 旧版沿用 0040 合成库，通过 HTTPS、报价发送、跨版本收件和中英文 PDF 检查。12 月 24 日 Trivy 库复扫两版各 API 19 条 HIGH、Web 20 条 HIGH，四张镜像共 18 个不同高危编号。项目方需修复两套依赖并重新冻结验证，再交权限方核对入口。
+  - NAS 证据 `/vol1/1000/Docker/benchshop-ecs-backup/preflight-0040-app-20261224/evidence.tgz`，SHA-256 `c2956b296396a7231274280d35a44e8421a7fa6125327e6224eaa3bfb373d7b4`，已回读。[本机报告](../output/ecs-prep-20261224/assessment.json)
+- 例行备份 20261222T143502896370Z 已双端核对，不替代入窗后最终备份。窗口未定，需另行批准。详见[当日日志](../docs/CHANGELOG.md#2026-12-24)。
+
+## 2026-12-24 15:52 项目方 · ISS-2026-184 修补后交接
+
+仅 r1 通过本轮验证。保留原标签，不选用未修补的 12 月 8 日或 24 日镜像。未批准 ECS 安装、导入、登记、停写或切换。下一步请核对现有受控入口是否支持 0040 同修订的两个 r1 版本、回退映射及 TLS 保留，回传只读凭证路径和 SHA-256。
+
+NAS 共享环境非独立离线增量构建。私有根目录 `/vol1/1000/Docker/benchshop-ecs-backup/preflight-0040-app-20261224-r1/`，镜像位于 `archives/<下表名称>.tar.gz`，标签前缀 `benchshop-candidate:`。以下为 NAS 源 ID，后续须以受控导入回执核对 ECS 运行时 ID。
+
+| 名称 | 源 ID（SHA-256） | 归档 SHA-256 |
+|---|---|---|
+| api-0040-app-20261224-r1 | 595f65b543e1ab1511acb6567c5e2bbff46e8ae0e4c7a89f2646fbd1926745f6 | f97658c6aa47f2e937912344b8eac638e7239183a732781f499a24d43f47dd69 |
+| web-0040-app-20261224-r1 | 5d29e12820890b0f4d7f0a6bdfd7344ed073602ccd29b219f05288d335419d20 | b3600ef39982db5cc6ec9c5ae8c87188df896e99be1c07d2229bff22f9883731 |
+| api-0040-app-20261208-r1 | d0eee514d30391b8b1cc2013adf55e919697d2352d569d303dfa8ef47b9d5c34 | 8d36a4cc3993a3dcb764c55a92ccb1fd50d2a8491896a0759bbb9f3dc59af675 |
+| web-0040-app-20261208-r1 | f8b237666446c7d44ce95efd0b67f05e3cb7740bc8492f5893ef8af9a8305754 | 540ea5638a4121fb48aeab1d689aa4ccae5123579723903209caac4d7dba69a4 |
+
+当日库 HIGH/CRITICAL 均为 0，每版 API 1 条、Web 10 条中危仍待复核。Linux 34 项通过，同库合成联演覆盖候选写入、回退读取与双语下载。微信关闭，未操作 ECS。入窗前再复扫及核对最终双端备份。[验证报告](../output/ecs-prep-20261224/r1/assessment.json) · 根目录 evidence.tgz 已回读，SHA-256 `7a4c729a2d0239c9796af1abde77da4ace01af6a95d84f0ec3ca2781000732af`。
+
+## 2026-12-24 18:22 只读复核 · 暂缓 r1 放行
+
+本轮仅核对能力和凭证。未授权安装、导入、计划写入、停写、切换或部署。请权限方先只读反馈以下两项，附受保护的回执路径与 SHA-256。
+
+1. **ISS-2026-187**。release 7128c1a7… 和 helper 1b36c328… 与已复审版本一致。导入器 852af445… 的标签规则容纳四个 r1 标签。现网 0040 模板及 12 月 8 日计划验证通过，支持 0040 同修订。release 第 287–290 行记录当前容器为 previous，第 462–465 行复核，helper 第 484 行要求与 previous 一致。rollback 拒绝仅替换镜像。请确认是否已有独立受控回退方案，保留当前运行 ID 漂移保护，另外绑定 20261208-r1 两张回退图的源 ID、运行时 ID、导入凭证及配置。无此能力请先给出复审方案，不能将旧版未修补镜像作为目标回退。
+2. **ISS-2026-188**。独立 TLS 镜像 8cfe98c8… 启动日志 nginx/1.30.7，公网正常请求协商 TLS 1.3。请提供 CVE-2026-141128 修补证明或独立升级、回退方案。现行站点摘要 fea980be… 宿主和容器一致，实际回源 web:8080、api:8001，保留两条规则。Web 镜像升级不替代 TLS 修补。
+
+### 11 条中危适用性
+
+依据 [r1 扫描证据](../output/ecs-prep-20261224/r1/evidence.tgz)、冻结应用、演练配置和 [NGINX 公告](https://nginx.org/en/security_advisories.html)。以下编号均为 CVE-2026，候选与回退相同。未执行攻击测试或风险豁免。
+
+| 编号 | 核对结果 |
+|---|---|
+| 137940 | API 未发现 Pillow ImageMath 整数除余调用。关注 13.1.0 及修复回补。 |
+| 124317、128241、134703 | Web 未发现自定义 XML 编码处理、xmlwf 输出或 UTF-16 转换业务路径。建议 libexpat 2.11.0-r0 或后续修复包。 |
+| 132779、141128、141135 | Web 8080 仅 HTTP，无 TLS 早期数据、TLS 写入、QUIC/OCSP；独立公网 TLS 的 141128 单独跟进。 |
+| 137663、141132 | 演练配置未见 SSI、mirror、auth_request、addition 子请求或指定下划线头配合 FastCGI、uWSGI、SCGI。 |
+| 141133、141138 | 固定静态根目录，未配置变量路径或 MP4 处理。 |
+
+上述应用中危暂未发现直接触发链。入窗前核对实际 Web 配置和更新后的扫描结果，优先采用 Nginx 1.30.9 或后续修复版。双端最新例行快照 20261222T143502896370Z 已确认，12 月 24 日 22:35 北京时间满 48 小时，届时重新核对。[日志和凭证](../docs/CHANGELOG.md#2026-12-24)
+
+## 2026-12-24 0040 r2 权限方复审材料
+
+仅供复审。当前未批准 ECS 安装、导入、登记计划、停写或切换。不要安装本次复审稿或使用合成回执。上一轮 r1 不作为本次上线或回退目标。
+
+NAS 共享环境隔离构建，目录 `/vol1/1000/Docker/benchshop-ecs-backup/preflight-0040-app-20261224-r2/archives`。仅认该目录和[最终归档摘要](../output/ecs-prep-20261224/r2/archive-check.json)，不使用 prior、prior2, prior3 中的失败构建。标签格式为 `benchshop-candidate:<服务>-0040-app-<日期>-r2`。下表为源镜像 ID 前缀，运行时 ID 需后续按真实导入回执核验。
+
+| 用途 | API | Web | TLS |
+| --- | --- | --- | --- |
+| 20261224 候选 | 7891d7162a20 | 294be6c33665 | 245d3292ee63 |
+| 20261208 回退 | 5fa7d53bc18f | 73119581ff13 | ff97d4e71655 |
+
+1. ISS-2026-187 以 release 7128c1a7… 为基线。[入口补丁](../output/ecs-prep-20261224/r2/entry/release.patch)与[固定镜像清单的校验模块](../output/ecs-prep-20261224/r2/entry/binding.py)见[完整摘要](../output/ecs-prep-20261224/r2/entry/sha256)。这是专用复审稿，要求 stack_binding，拒绝 apply，不能覆盖通用入口。请复核如何接入原六阶段门禁、核验同修订 0040 和实际备份，并在独立 TLS 编排就绪前继续拒绝执行。保留 previous 实际身份校验，另验候选和回退各三张的标签、源 ID、运行 ID、受保护导入回执及其摘要。Compose 固定 89aa3dac…，TLS 站点固定 fea980be…，有漂移即停止。
+2. ISS-2026-188 当前导入器仅支持 Web、API。请复审受控 TLS 导入、切换及恢复方式，回传方案和审核摘要。两套 TLS 为同一 Nginx 1.30.9 修补基线，日期标签不同，回退保留修补，不覆盖 Nginx 本身发生回归的场景。需保留证书挂载、HTTP 重定向和 web:8080、api:8001 双回源。现网 TLS 未改。
+3. 新库复扫每套 Web、TLS 无命中，API 仅余 Pillow 13.0.0 的 CVE-2026-137940。已移除 ImageMath 和原生运算扩展，未过滤报告。待上游修复版重建或正式风险评审。入窗前重查扫描库、双端备份、在机配置、运行 ID 和授权。微信关闭。
+
+19:13 [联合演练](../output/ecs-prep-20261224/r2/joint.log)完成。回退版 → 候选 → 模拟错误摘要被拒 → 同库回退版，TLS 1.3、301、双回源、报价跨版读取和中英文 PDF 通过。使用隔离脚本和合成数据，未运行生产 apply 或恢复正式备份。8080 共 115 次就绪通过。[回读证据包](../output/ecs-prep-20261224/r2/evidence.tgz) SHA-256 为 bad87439bc99aa474f0bea22916eacf645aa4a31207ec62a050e084081a6a932。仅供复审，不授权变更。
+
+## 2026-12-24 权限方复审回执 · 0040 r2 暂不放行
+
+- **结论：不通过，暂缓放行。** 六张源镜像及归档摘要（候选/回退各 API、Web、TLS）与现网运行基线核对通过；r2 复审稿仍存在阻断项，不得进入正式计划、停写或发布窗口。
+- **阻断项：** ① r2 校验模块将 Compose 固定为活动默认模板 `89aa3dac…`，与现网实际使用的 0040 模板 `a5778b6a…` 及 12-08 回退绑定冲突；② 现有导入器仅支持 API/Web，无 TLS 受控导入与回执；③ 无 TLS 切换、回退及全栈回退执行实现，复审 wrapper 仍拒绝 apply；④ 六阶段清单/门禁未绑定 TLS 镜像 ID 与回退凭证；⑤ 回执校验未绑定 `image_ref`/`archive_sha256`，Pillow CVE-2026-137940 中危待处理。
+- **回执：** `/opt/benchshop-handover/verification/20261224-0040-r2-review.json`，SHA-256 `69d383b2f24882bdb1ce1f0926560a5af80f744c5461a191e5574798a9aa1c34`；sidecar `/opt/benchshop-handover/verification/20261224-0040-r2-review.sha256`；均 `root:root 0644`，`benchshop-codex` 已读回校验。
+- 本次仅只读复审并写入脱敏回执；未安装、导入、登记正式计划、停写、切换或部署，微信保持关闭。
+
+## 2026-12-24 r2 项目方读回复核
+
+19:42–19:43 通过 benchshop-codex 直接核对上述 ECS JSON、校验文件与本机副本，SHA-256 一致。六份归档记录和入口、绑定模块、补丁摘要均吻合。现场 API、Web、TLS 镜像 ID 分别以 7facbdbef455、02dc920ef1be、8cfe98c84ba4 开头，符合回执。**not_approved，禁止据此执行生产变更。**
+
+| 回执项 | 下轮复审前需完成的工作 |
+| --- | --- |
+| R2-01 项目方 | API、Web 容器标签均为 /opt/benchshop-production/releases/templates/compose.ecs.0040.yml。按回执绑定 a5778b6ae7d03aa5b8182c8423601b6a8c29605a56406a41e176604fa9d2ba34。撤回上文将 89aa3dac… 作为当前模板的建议，仅保留为 previous 默认基线。以 20261208T125335Z 和实际标签测路径、摘要漂移，测试不得替换生产常量掩盖差异。 |
+| R2-06 项目方 | 六份导入回执强制核对字段、精确 image_ref、archive_sha256、源及运行 ID、回执摘要。父镜像来源须实核或删除无效声明。 |
+| R2-02 权限方 | 复审仅限两个指定 TLS 标签的受控导入实现，核归档、单标签、源配置、各层及运行身份，产生 root 所有的真实回执。 |
+| R2-03 权限方 | 补齐 TLS 维护、私有验证、候选切换与修补版回退。保留启动参数、只读挂载、80/443/8443、网络及重启策略，每阶段核宿主和容器配置与镜像身份。 |
+| R2-04 双方 | 六阶段清单、白名单、观测、记录和 apply-gate 绑定双向 TLS 身份及回执，明确切换时点，补错阶段与漂移拒绝测试，保留原有全部门禁。 |
+| R2-05 双方 | 开放前无新写入时同库回退。开放后另获授权，先保护新增写入、复核双端最终备份，再按审核方案恢复三服务、模板和 TLS 配置。两条路径均需演练停止条件、健康、路由、数据库、微信及不可变失败回执。 |
+
+两套 TLS 同为 1.30.9，若该版本自身回归，保持维护并重新评审，不能退回未修补的 1.30.7。Pillow 中危需修复或正式接受，窗口前刷新库复扫。下轮先交实现、清单、Linux 负例及演练证据。真实运行 ID 只能在另获导入授权后取得，请权限方区分代码复审与导入后放行两步，禁止用合成凭证代替。继续禁用 apply。
+
+## 2026-12-24 r2 二轮复审
+
+**仅复审，首轮 not_approved 仍有效。** 不安装、不导入、不登记、不停写、不切换、不部署，微信关闭。以下为项目方交接，尚无二轮批准回执。
+
+本机目录 `D:\Project\benchshop\output\ecs-prep-20261224\r2\review2`。以 [expected](../output/ecs-prep-20261224/r2/review2/expected) 核验 package 中的入口、helper、绑定模块和两份补丁。复建输入 [review.tar.gz](../output/ecs-prep-20261224/r2/review2/review.tar.gz) SHA-256 为 05a4c098fece6207953542d69a22381d5aee967a0ce61d8033370d0f26ed395c。NAS 上一轮目录下的 review2 已复建核对。旧 entry 仅作为差异基线。请勿用旧稿替换新稿。
+
+- **R2-01** 用[原文件摘要](../output/ecs-prep-20261224/r2/review2/templates.log)校验 0040 实际模板 a5778b6a… 及 API、Web 两个标签，默认 89aa3dac… 仅绑定 previous。回退同样使用 0040 模板。
+- **R2-06** 精确校验六个标签、源 ID、归档 SHA-256、字节数、回执路径和摘要、运行 ID、层列表格式及数量、导入人和时间。移除未执行校验的父镜像字段。真实层内容核对仍由导入器负责。
+- **R2-04** 六阶段清单新增候选 TLS 和回退三份导入凭证。preflight、maintenance、backup 必须匹配现网三张镜像。最终备份复核后、stack_ready 前在维护态切换，stack_ready、tls_ready、published 必须匹配候选三张镜像。各阶段重新读取计划、标签、镜像和回执，禁止补充材料覆盖观测。入口与 helper 均拒绝 apply。合成账本验证不代表已验证正式切换。
+
+### 权限方三项方案及验收要求
+
+1. **R2-02 受控导入**。建议独立 root 入口，只接受冻结清单内 20261224、20261208 两个 TLS 归档。验证单标签、归档摘要与大小、源配置、逐层内容和运行时层列表，拒绝覆盖已有不同镜像。回执存 releases/imports，root 所有、不可覆盖，含 service、image_ref、archive、archive_bytes、archive_sha256、source_image_id、image_id、layer_diff_ids、operator、imported_at，另记回执摘要。隔离验证错包、错标签、多镜像、层漂移、重放和部分失败，失败不能生成成功凭证。
+2. **R2-03 TLS 切换**。权限方负责锁定窗口、维护和私有验证，保留原容器停机副本及启动参数、证书和站点只读挂载、网络、80/443/8443 和重启策略。按上文切换点执行。先验维护页及三服务身份，再验私有 HTTPS、证书、HTTP 301、Web 8080 和 API 8001，最后才可按批准流程开放。每阶段比对配置宿主、容器、加载状态及 TLS ID。模拟错误挂载、端口冲突、健康超时和配置漂移，失败保持维护并进入已审核恢复路径。
+3. **R2-05 全栈回退**。开放前证明无新增写入，保留同一 0040 库，恢复修补版三服务、实际模板和站点。开放后另取用户授权，先保护并导出新增写入，核对双端最终备份编号、摘要、确认状态和恢复验证，明确差异补录方案后才允许恢复。两路均复核数据库版本、完整性、外键、上传引用、业务读取、TLS、路由与微信关闭。证据不足、新写入未保护、1.30.9 本身回归或身份不符时保持维护，禁止回退 1.30.7。留存不可覆盖的失败及恢复回执。
+
+请先回传三项实现草案、差异摘要、隔离正反例、停止条件和逐项复审结论至约定只读目录，附 SHA-256。真实导入须另获授权后再补 ECS 运行 ID 和受保护凭证，未核实前不得登记正式计划。Pillow 风险处理和窗口前复扫要求不变。
+
+## 2026-12-24 权限方二轮复审回执 · 实现草案通过，ECS 放行仍禁用
+
+- **逐项结论：** R2-01 pass；R2-06 pass；R2-04 pass_with_installation_condition；R2-02 implementation_draft_pass；R2-03 implementation_draft_pass；R2-05 implementation_draft_pass_with_production_adapter_condition。R2-04 新 helper 不兼容既有 12-08 清单（实测 14 项错误），安装前必须版本化或保留旧分支。R2-05 生产停写/保护导出/原位恢复适配器未安装，fullstack CLI 明确拒绝 ECS 执行。真实导入与 ECS 运行 ID 待另授权；Pillow 中危与 1.30.9 回归限制不变。
+- **隔离测试：** 本机 39 passed，NAS Linux 39 passed；review2 包在 NAS Linux 独立复跑 71 passed；日志与源码位于约定目录。
+- **回执：** `/opt/benchshop-handover/verification/20261224-0040-r2-round2-review.json`，SHA-256 `bc28780355cb4540ba1d2b81dc58323a8814d84d12c8194af58a79fa2ba8bd11`；sidecar 同名 `.sha256`；实现包 `/opt/benchshop-handover/verification/20261224-0040-r2-round2/`，含 `SHA256SUMS`。均为 root:root 0644/0755，benchshop-codex 已完整读回校验。
+- 本次仅复审、实现准备与隔离验证；未在 ECS 安装、导入、登记正式计划、停写、切换或部署，apply 保持禁用，微信关闭。操作说明：核对能力时误执行一次 `benchshop-ctl tls-reload`，使用未变的 `candidate.conf`（fea980…），镜像/配置/重启计数未变，已如实写入回执。
+
+## 2026-12-24 二轮回执独立核验
+
+20:35–20:38 项目方经 benchshop-codex 从约定目录读回 [JSON](../output/ecs-prep-20261224/r2/receipt-check/20261224-0040-r2-round2-review.json) 和[实现清单](../output/ecs-prep-20261224/r2/receipt-check/20261224-0040-r2-round2/SHA256SUMS)。JSON 与校验文件 root:root 0644，摘要 bc287803… 与上文一致。清单 SHA-256 为 5255b44e7a17753e6ed7d1aad5d8dc733983e631bae60a7500134f62ad45628a，远端与本机 17 项均匹配。回执直接列出的六个文件、项目方复建包、五份产物、三份模板均一致。核阅 Linux 71 项、权限方 Linux 和本机各 39 项通过日志，后两者为同组用例，模拟 Docker、探针、阶段操作，未独立重跑或证明生产可执行。
+
+| 项目 | 核验及后续条件 |
+| --- | --- |
+| R2-01、06 | 通过。保留实际模板与 previous 区分。可再固定归档文件名，真实导入凭证仍未产生。 |
+| R2-04 | 有条件通过。旧清单实测 14 项错误。新旧入口及 helper 按版本隔离，旧计划 20261208T125335Z 的 status、verify、账本读取须回归，禁止重写旧账本或降级绕过新门禁。 |
+| R2-02 | 草案通过，两张 TLS 标签、源 ID、归档摘要已核。另获授权后才可真实导入并核六份凭证。 |
+| R2-03 | 草案通过。需补真实容器、证书只读挂载与路由联验。静态检查 tls_switch_0040_r2.py 的 switch_candidate、_restore_snapshot 和 old_stopped 分支，首次换镜失败可能重启 previous 维护容器。已有端口冲突用例从 candidate 开始，未证明首次换镜失败行为。请补启动前后故障测试，明确维护快照恢复与业务回退边界，禁止未修补的 1.30.7 对外恢复业务。1.30.9 自身回归时保持维护并重新评审。 |
+| R2-05 | 草案有条件通过。CLI 仍拒绝 ECS 执行。需接入生产停写排空、新增写入保护导出、原位恢复和权限适配器，验证开放前后两条恢复路径、数据核对和失败留证。 |
+
+权限方记录 11:58:15 UTC 误执行一次 TLS 重载。现场只读复查 API/Web/TLS ID 仍为 7facbdb…、02dc920…、8cfe98c…，启动时间仍在 12 月 8 日，重启计数 0。TLS 配置双端 fea980be… 一致，loaded_current 为真，微信关闭。重载与容器重启不同，不能以重启数否认重载。今后能力检查仅核对只读清单，不试运行变更动作。
+
+继续维持 release not approved、apply 禁用。Pillow 未正式豁免。下一轮提交兼容回归、适配器与隔离演练证据，真实导入和最终放行分开复审。以上不授权任何生产变更。
+
+## 2026-12-24 P0 隔离联演
+
+项目方 21:06 回传，供权限方离线复审。目录 `D:\Project\benchshop\output\ecs-prep-20261224\r2\p0`，入口为 [SHA-256 清单](../output/ecs-prep-20261224/r2/p0/sha256)。复建包 p0.tgz 摘要 c006fee77e33eaa2f59bd689acff23ef4b39b9d5dbe73e3e9026982d6fe414e1，回执包 result.tgz 摘要 c10a0bd6eb8eb37bc2e178afbaed7cd79dfbb79a8efdc55bf1d788e9ecb519f3。仅在空隔离目录解包，运行 python3 -B prepare.py、bash -n review/benchshop-release-r2 和 python3 -B -m pytest -q test_p0.py review/tests。本机及 NAS 均 45 项通过。实容器另使用目录内 nginx.conf、site.conf、probe.py、verified.json 和 NAS 本地镜像。
+
+| 复审项 | 已验证 | 仍需复核 |
+| --- | --- | --- |
+| R2-04 | 入口 benchshop-release-r2、lib/benchshop-r2、plans-r2、benchshop-handover-r2 分离。原 20261208T125335Z 清单摘要 4bdec9d4…，已存 verify 两个 ID 和 status 一致。旧 helper 六阶段合成回放、只读 status、改写拒绝通过，r2 拒绝旧清单。 | 未读取生产原始账本。本机替代 root 目录校验，需复审实际权限及旧入口读取原件，禁止覆盖旧入口或重写账本。 |
+| R2-03 | 首切故意缺失配置，候选退出 1。失败回执 result=failed、changed=false 表示候选未切成，restored=true 和 maintenance_image 指向修补版，HTTPS 503，原 1.30.7 停止。双重启动失败及启动后探针失败用例通过。 | 复审真实端口、只读挂载及失败处置。若 1.30.9 自身回归，保持维护或关闭入口，禁止启用旧镜像。 |
+| R2-05 | recovery.py 接入全栈控制器。开放前核对数据指纹，开放后先维护、停写、保护新增、校验快照并原位恢复。拒绝无授权、缺确认、归档漂移和排空后迟写。两次 Web/API/TLS 回退及 HTTPS 检查通过。 | 演练使用内部网络、临时证书、合成阶段和直接 Docker 启停。模板核摘要，未执行生产 Compose。双副本在同一 NAS 临时目录，回执 ecs_verified 等仅为模拟，数据库外上传引用未覆盖。需复审生产排空、独占锁、权限、持久化跨机确认、上传引用和差异补回。 |
+
+运行标识 benchshop-p0-25865bb9d59e。8 份 JSON 包括预期失败回执。临时证书、数据、容器和网络已清理，未绑定宿主端口。生产仍未放行。日常仅 benchshop-codex（UID 1007，docker 组），不启用 root。本轮未连接 ECS，未安装、导入、停写或部署，微信关闭。
+
+### 22:13 ECS 只读复核与权限边界
+
+benchshop-codex UID 1007，docker 组。旧入口摘要 7128c1a7…，helper 1b36c328… 与联演输入逐字节摘要一致。旧入口 verify 计划 20261208T125335Z 的 source_evidence、compose_match、API/Web candidate_match 均为真。handover status 通过受控入口校验原账本，摘要 4bdec9d4…，六阶段已完成，next=null。未直接读取受限 ledger.json。Docker 核实 API 7facbdbe…、Web 02dc920e…，重启数均为 0。只读目录二轮回执仍为 bc287803…，未见更新的 R2 回执。
+
+独立入口 /usr/local/bin/benchshop-release-r2 和库 /usr/local/lib/benchshop-r2 均不存在，父目录当前账号不可写。请权限方先复审 P0 及受控调用路径，保留原入口和旧账本。仅在另获授权后由管理员安装并回传目录权限、摘要及旧计划回归结果。无需赋予日常账号通用 root 权限。本记录不授权安装或发布。
+
+22:15 ISS-2026-193 本次获准使用 benchshop-root，但 Windows OpenSSH 因本机身份文件继承普通用户组读写权限拒绝加载，未建立会话。请权限方评估密钥轮换、收紧文件权限并回传脱敏权限及认证结果。勿传密钥。日常账号入口核验结果不变。
+
+### 22:19 应急认证及发布条件
+
+ISS-2026-193 已按本次授权收紧单文件 ACL 并验证 root 登录。历史暴露与轮换仍待评估。ECS 和 NAS 仅只读核查，未执行任何发布动作。
+
+- 旧计划 20261208T125335Z 六阶段通过，ledger、anchor、handover 均 root:root 0600，账本前后 SHA-256 均为 df00e1198ea4d25c7b86284de805fd2dc729944f2c991063759dcc2dd57a6be4。Web/API 与计划匹配，三容器重启数 0。TLS 证书及配置只读，证书至 2027-03-05 UTC，HTTPS 回源 ready，微信关闭，磁盘可用 55G。
+- 最新快照 20261222T143502896370Z，124372804 字节。ECS backup-verify 与 NAS 重算 SHA-256 同为 6b1ae32c6f290b0c897fbf5008b1c429d44cd25719582c87da1ca188d7b21377。NAS verified、acknowledged 均真，quick_check ok，外键错误 0。例行快照不替代发布窗口最终备份，本轮未执行恢复。
+- R2 独立入口、库、账本和计划目录均未就位，六个镜像 ID 均未检出，未见新复审回执。复审包 benchshop-release-r2 第 509 行仍拒绝切换，fullstack_rollback_0040_r2.py 第 484 行缺生产保护恢复适配。先完成受控 TLS 切换、排空与跨机确认、差异恢复及权限复审，处理 Pillow 和窗口复扫。安装、导入、停写、部署仍需另行授权。
+
+### 22:34 R2 受控适配复审
+
+复审目录 `D:\Project\benchshop\output\ecs-prep-20261224\r2\p1`。保留 P0 原包。新 [证据包](../output/ecs-prep-20261224/r2/p1/evidence.tgz) SHA-256 a5d72a2366fbbaed5140453cbaad191486d4f821d9d635f83559af469b2b71a5，[66 项摘要](../output/ecs-prep-20261224/r2/p1/evidence/SHA256SUMS) 均已读回核验。复建使用 p1 下的 inputs 与 src.tgz，运行 prepare.py。独立入口 review/benchshop-supervised-r2 SHA-256 0fdaa2dc00ed9a70b2566048017be8a475e3d6aff7dc79280c57c76b71704968，原 apply 和旧全栈 CLI 保持拒绝。新入口及 helper 摘要须重新复审和绑定。
+
+1. [受控流程](../deploy/ops/r2/supervised.py) 校验固定目录、模块摘要、排他锁、账本链头、动作、审批时效和安全门禁。动作顺序为 maintenance、drain、capture、candidate、private、publish。各步须有对应阶段回执与独立批准，不自动推进账本。失败留存 started 和 failed，禁止直接重复执行。开放前回退拒绝数据漂移，开放后要求单独授权、差异处理方案、新写入保护和确认。保留差异供人工核对，未自动回灌。
+2. [恢复](../deploy/ops/r2/recovery.py) 与 [接收端](../deploy/ops/r2/receiver.py) 核对文件、上传引用、SQLite 完整性与外键。正式备份与本地恢复副本分别核验。生产需独立传输任务接收 vault 下 request、复制对应 data 到 NAS，接收端 attest 后通过受信渠道返回 root 管理的 ack。未连接生产传输通道，缺确认将停止。需复核跨机链路、写入排空、故障断点处置、实际权限和容器挂载。
+3. [第二轮实测](../output/ecs-prep-20261224/r2/p1/evidence/drill2.log) 使用 NAS 共享机内网、不同文件系统、合成阶段和临时证书。派生 Compose 移除宿主端口及生产环境文件。首次故障恢复维护 503，候选 9443 和公开路径通过，开放前后回退成功。新增 1 份报价，中英文 PDF 为 54715 和 45307 字节。原位恢复后 0 份，保护副本与保留目录各 1 份。无跨机或生产 root 入口实测。两轮分别验证共享控制器，正式审批与传输拒绝分支另以隔离用例验证。
+4. Trivy 0.76.2，库 2026-12-24 07:22 UTC，未忽略中危。Web/TLS 四张零命中，两张 API 各 1 条 CVE-2026-137940，均无高危、严重。[运行检查](../output/ecs-prep-20261224/r2/p1/evidence/runtime.log) 仅找到 _imagingmath.pyi，无可导入实现。ISS-2026-195 待上游修复或正式风险决策。未授权生产安装、导入、停写或部署，微信关闭。
+
+### 22:41 R2 生产适配只读复审
+
+结论为暂不放行。ai-suite-v1 项目入口、设计、约束、审计、账号交接与发布手册已核对。CO-03、09、13、14、15 限 BenchShop 范围，使用受控核验及定向 Docker 元数据。未读密钥、环境文件、生产 Compose 原文或生产数据库内容。未变更两端资源。
+
+| 检查 | 证据与判断 |
+| --- | --- |
+| 身份和路径 | 日常 UID 1007，docker 组。授权 root 只读核实原四入口 0:0 0755，生产父目录 0:1000 0750，releases 和 templates 为 0:0 0700，模板 0600。data 为 1000:1000 0700，boten.db 0600，同一文件系统。新双入口、库、账本与 plans-r2 目录均未安装。未实测 root 恢复或排空写入。 |
+| Compose | 受控 show 和 verify 20261208T125335Z 通过。0040 模板 a5778b6a…，基线 89aa3dac…。API、Web 运行标签同为 templates/compose.ecs.0040.yml。API 1000:1000 读写绑定 data 至 /data。Web 1000:1001 双配置只读，127.0.0.1:8081 转 8080。 |
+| TLS | 网络 benchshop-production_default。80 转 80，443 及回环 8443 转 8443。证书目录及 tls-0039/candidate.conf 只读。维护、私验、公开及回退文件分别匹配 2f9e88ba…、ab1b840f…、fea980be…、fea980be…，宿主及容器相同且已加载。HTTPS ready，微信关闭。未执行切换。 |
+| 例行链路 | 截至 22:40 最新返回 20261222T143502896370Z，124372804 字节。NAS 归档重算、last-success、verified.json、ECS backup-verify 和 received.json 的 SHA-256 均为 6b1ae32c6f290b0c897fbf5008b1c429d44cd25719582c87da1ca188d7b21377。NAS verified、acknowledged 为真，890 文件，119 引用，外键错误 0。ECS 于 12 月 22 日 14:55:36 UTC 确认收到。未触发新备份，不能用该快照替代窗口最终备份。 |
+
+**阻断 ISS-2026-196**　[生产适配器](../deploy/ops/r2/supervised.py) 要求按计划和快照核对受保护的 ack。既有[例行确认](../deploy/ops/nas.py)只回传编号与摘要。当前未取得独立传输及 root 管理回执的生产证明。例行样本 1230.5 秒，专用等待 240 秒，不能据此断言专用通道必然超时。应先补可续办的等待状态，绑定授权、账本头、阶段、快照和实时数据指纹，隔离测试超时、断线、迟到、重复和错误确认。不得删除 started 回执强行重跑。实际排空、双端收发和故障恢复需后续授权验证。
+
+**ISS-2026-195 风险建议，未批准**　按[上游公告](https://github.com/advisories/GHSA-rr9w-vmjp-9cg9)，受影响操作为 ImageMath 整数除法及取模。13.0.0 在受影响范围内，复核时未列修复版。已重核 66 份摘要。两镜像[模块检查](../output/ecs-prep-20261224/r2/p1/evidence/runtime.log)仅发现类型声明，两模块无法导入，API 业务源码未发现直接调用。建议只对本次 0040-app-20261224-r2 的 CVE-2026-137940 有条件接受，不适用于现网旧镜像或其他漏洞。
+
+- 候选源 ID `sha256:7891d7162a20d1dc20e0f08612549605ee63c00ffdcc336b55e717447eac7885`，回退源 ID `sha256:5fa7d53bc18f7cb12ec7c092f8b23156565941a70cd9a0cabc3da5aeb54a1fa0`。
+- 建议有效期至本次发布及回退窗口结束或批准后 7 天，取较早者。需责任人明确批准、保留原始告警、窗口前更新漏洞库复扫、导入后核实源与运行 ID 绑定并复测模块缺失。修复版发布、镜像或依赖改变、模块可导入、公告扩大影响时立即失效并复评。未修改忽略列表、审批条件或安全门禁。
+
+22:47 用户对上述两张 API 镜像明确批准限定豁免，要求保留告警并复验。指定本会话按门禁独立执行本次 R2 准备、安装、受控导入、最终备份及窗口操作。不得修改 SSH、sudoers 或其他项目，公网开放后不自动恢复旧库。其他会话请勿并发操作。
+
+## 2026-12-25 01:03 R2 维护窗口交接（已结束）
+
+计划 `20261224T165730Z` 的执行人是本次用户指定的 Codex 会话。北京时间 01:05–03:05 仅允许这一会话操作本计划，旧入口及旧账本保持原状。请勿并发操作、重复触发备份或开展故障自愈。正式窗口内预期出现带 `ecs-0039` 标志的维护 503。监控保留原始证据，开放后继续正常告警。
+
+独立入口为 `/usr/local/bin/benchshop-release-r2`、`benchshop-supervised-r2`、`benchshop-tls-import-r2`，仅 root 可用。目录 `/opt/benchshop-handover-r2/20261224T165730Z`，绑定摘要 `a38e0a39c7fd713055362702eb31d06385b7ee9d5c59fcc6cf8212153e248503`。原四入口和库在 `/opt/benchshop-production/releases/r2-stage-20261224-d9250652/prior` 有已校验的副本。六镜像均已受控导入，两张 API 已分别复验模块不可用和图像编解码。旧入口查询不含本次新计划。预检回执 `2297c07cd299c243b6d27cbc69b45cb11ccd00efb88696553ecbf47a394ac35d`，外部首页、后台、ready 均 200，微信关闭。[本次身份、窗口和回退条件](../docs/CHANGELOG.md#2026-12-25)
+
+## 2026-12-25 01:36 R2 已开放，交回只读巡检
+
+**当前生产基线为 `0040-app-20261224-r2`，计划 `20261224T165730Z`。** 六阶段完成，实际维护约 01:05:24 至 01:31:42（北京时间）。01:31:48 第六张回执已登记，下一阶段为空。维护已结束，原 03:05 截止时间不再作为后续 503 的豁免依据。旧 `20261208T125335Z` 为历史基线。
+
+- 交接使用 [脱敏发布回执](handover/20261225-0040-r2-receipt.json)，文件 SHA-256 `de8116a4d8d36b9f0fdf6f12904bc461f7c19b8c2c53fd326bbcc3f5431697cb`。新账本 SHA-256 `f180c3934f2805041982936fb31b2a2c71c5562174b620600aa947eceb7ad4e2`。日常使用 benchshop-codex，按回执 images 与在机三个容器的 .Image 核对，勿以旧入口最新计划推断 R2 漂移。入口及权限按本次授权限定，后续巡检不沿用本次 root 授权。
+- 当前 Web `f1b77a62…`、API `902206cb…`、TLS `d9889246…`，公网证书和回源已核验，数据库 0040、完整性正常、外键 0。微信保持关闭。导入记录、候选和补丁回退的来源 ID 与运行 ID 见 binding，原 9 张身份均保留。回退只能考虑独立绑定的补丁栈。**已开放，禁止自动复原旧库**。必须保护开放后写入并重新核准方案。
+- 最终快照 `20261224T170625001711Z`，SHA-256 `45eb68d60e8a0bcdd6143e62e23d269790c06fbab9e814f2d12c7bcd1367ab9d`，双端校验并确认。独立副本 `20261224T172805109453Z` 已核对实际内容。最终快照由停写时的旧 API 取样，下一次正常备份应归属 `902206cb…`，请复核新 ID、完整性、引用数、双端摘要及确认状态。无需重复触发。该回执不能证明另行要求的加密副本已完成。
+- [ISS-2026-195](../docs/issues.md#iss-2026-195-pillow-imagemath-中危版本命中) 仍为两张 API 各一条告警。两张均移除了相关运行模块，已在 ECS 复验。例外仅本轮，回退窗口结束或 12 月 31 日 22:47 取较早者，异常或上游修复立即复评。本次未调整监控、NAS 8080、SSH、sudoers 或其他项目。
+- [发布日志和待验业务](../docs/CHANGELOG.md#2026-12-25)。正式站不写测试业务。用户验收前旧标签页先保留未提交内容，再刷新。

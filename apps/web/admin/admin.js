@@ -16,9 +16,8 @@ const state = { user: null, products: [], users: [], userTotal: 0, userPage: 1, 
 const $ = (selector, root = document) => root.querySelector(selector);
 const $$ = (selector, root = document) => Array.from(root.querySelectorAll(selector));
 let businessDetailDialog = null;
-let shareSearchTimer = null;
-let inquirySearchTimer;
-let quoteSearchTimer;
+const listSearchTimers = new Map();
+const pendingPages = new Map();
 const listRequests = { users: 0, shares: 0, inquiries: 0, quotes: 0, products: 0, configCatalog: 0, audits: 0 };
 let sessionGeneration = 0;
 let viewGeneration = 0;
@@ -31,6 +30,78 @@ async function currentListResponse(key, path) {
   const current = beginListRequest(key);
   try { const result = await api(path); return current() ? result : null; }
   catch (error) { if (current()) throw error; return null; }
+}
+
+function cancelListSearch(prefix) {
+  clearTimeout(listSearchTimers.get(prefix));
+  listSearchTimers.delete(prefix);
+}
+
+function cancelListSearches() {
+  for (const prefix of listSearchTimers.keys()) cancelListSearch(prefix);
+  clearTimeout(customerProfileSearchTimer);
+}
+
+// Keep the displayed query and page intact until the latest request succeeds.
+async function pagedResponse(key, prefix, path, page, term) {
+  const url = new URL(path, location.origin);
+  if (page !== undefined) url.searchParams.set("page", page);
+  if (term !== undefined) {
+    const field = key === "users" ? "q" : "query";
+    if (term) url.searchParams.set(field, term);
+    else url.searchParams.delete(field);
+  }
+  const pending = pendingPages.get(key);
+  if (page !== undefined && pending?.path === url.href && pending.current()) return null;
+  const current = beginListRequest(key);
+  pendingPages.set(key, { path: url.href, current });
+  try {
+    let result = await api(url.pathname + url.search);
+    if (!current()) return null;
+    const last = Math.max(1, Math.ceil(result.total / Number(url.searchParams.get("page_size"))));
+    if (Number(url.searchParams.get("page")) > last) {
+      url.searchParams.set("page", last);
+      result = await api(url.pathname + url.search);
+      if (!current()) return null;
+    }
+    if (term !== undefined) state[prefix + "Query"] = term;
+    return result;
+  } catch (error) {
+    if (current()) throw error;
+    return null;
+  } finally {
+    if (pendingPages.get(key)?.current === current) pendingPages.delete(key);
+  }
+}
+
+function listSearchField(prefix) {
+  return $(prefix === "user" ? "#user-search" : "#" + prefix + "-query");
+}
+
+function bindPagedSearch(key, prefix, load) {
+  const field = listSearchField(prefix);
+  function request(delta = 0) {
+    cancelListSearch(prefix);
+    const term = field.value.trim();
+    // A pager click during typing belongs to the old results, not the new query.
+    const paging = delta && term === state[prefix + "Query"];
+    const page = paging ? state[prefix + "Page"] + delta : 1;
+    if (paging && (page < 1 || (page - 1) * state[prefix + "PageSize"] >= state[prefix + "Total"])) return;
+    load(page, term).catch(error => showToast(error.message, "error"));
+  }
+  field.addEventListener("input", () => {
+    ++listRequests[key];
+    cancelListSearch(prefix);
+    listSearchTimers.set(prefix, setTimeout(request, prefix === "user" ? 300 : 350));
+  });
+  $("#" + prefix + "-filter-form").addEventListener("submit", event => {
+    event.preventDefault();
+    request();
+  });
+  for (const [action, delta] of [["prev", -1], ["next", 1]]) {
+    $("#" + prefix + "-page-" + action).addEventListener("click", () => request(delta));
+  }
+  return request;
 }
 
 function closeTableActionMenus(except = null) {
@@ -576,7 +647,8 @@ function clearBusinessFilter(view, key, summary) {
   } else if (view === "quotes" && key === "source") {
     state.quoteSource = null;
   } else return;
-  clearTimeout({ shares: shareSearchTimer, inquiries: inquirySearchTimer, quotes: quoteSearchTimer }[view]);
+  cancelListSearch(prefix);
+  state[prefix + "Query"] = listSearchField(prefix).value.trim();
   state[prefix + "Page"] = 1;
   syncBusinessFilterUrl();
   (summary.querySelector("button") || $(`#${prefix}-query`))?.focus({ preventScroll: true });
@@ -595,8 +667,8 @@ function quoteListPath() {
   return `${STAFF_QUOTE_API}?${query}`;
 }
 
-async function loadUsers() {
-  const response = await currentListResponse("users", userListPath());
+async function loadUsers(page, term) {
+  const response = await pagedResponse("users", "user", userListPath(), page, term);
   if (!response) return;
   state.users = response.items || [];
   state.userTotal = Number(response.total || 0);
@@ -612,8 +684,8 @@ function shareListPath() {
   return `/api/v1/staff/shares?${query}`;
 }
 
-async function loadShares() {
-  const response = await currentListResponse("shares", shareListPath());
+async function loadShares(page, term) {
+  const response = await pagedResponse("shares", "share", shareListPath(), page, term);
   if (!response) return;
   state.shares = response.items || [];
   state.shareTotal = Number(response.total || 0);
@@ -633,8 +705,8 @@ function inquiryListPath() {
   return `${STAFF_INQUIRY_API}?${query}`;
 }
 
-async function loadInquiries() {
-  const response = await currentListResponse("inquiries", inquiryListPath());
+async function loadInquiries(page, term) {
+  const response = await pagedResponse("inquiries", "inquiry", inquiryListPath(), page, term);
   if (!response) return;
   state.inquiries = response.items || [];
   state.inquiryTotal = Number(response.total || 0);
@@ -703,12 +775,7 @@ async function loadData() {
       renderConfigCatalog(state.configCatalog);
       restoreCollapsedCategories();
     }],
-    audits: ["#audit-table", 5, async () => {
-      const result = await currentListResponse("audits", "/api/v1/admin/audit-logs");
-      if (!result) return;
-      state.audits = result.items || [];
-      renderAudits();
-    }],
+    audits: ["#audit-table", 5, () => loadAudits([])],
   };
   if (!loaders[key]) return;
   const [selector, columns, load] = loaders[key];
@@ -719,6 +786,10 @@ async function loadData() {
     if (target) target.innerHTML = columns
       ? `<tr><td colspan="${columns}" class="empty">${message}</td></tr>`
       : `<div class="empty">${message}</div>`;
+  }
+  if (key === "audits") {
+    $("#audit-page-prev").disabled = $("#audit-page-next").disabled = true;
+    $("#audit-page-summary").textContent = "按时间倒序，每页最多 50 条";
   }
   status("正在加载…");
   try {
@@ -1045,16 +1116,16 @@ function renderUsers() {
   $("#user-page-next").disabled = state.userPage >= pages;
 }
 
-const customerProfileList = { page: 1, loadedPage: 1, pageSize: 20, total: 0, loading: false, loaded: false, error: "", request: 0 };
+const customerProfileList = { page: 1, retryPage: null, pageSize: 20, total: 0, loading: false, loaded: false, error: "", request: 0 };
 let customerProfileSearchTimer;
-async function loadCustomerProfiles() {
+async function loadCustomerProfiles(page = customerProfileList.page) {
   const request = ++customerProfileList.request;
-  if (activeAdminView === "customer-profiles") syncCustomerWorkspaceUrl();
+  customerProfileList.retryPage = null;
   customerProfileList.loading = true;
   customerProfileList.error = "";
   renderCustomerProfiles();
   try {
-    const query = new URLSearchParams({query: state.customerProfileQuery, page: customerProfileList.page, page_size: customerProfileList.pageSize});
+    const query = new URLSearchParams({query: state.customerProfileQuery, page, page_size: customerProfileList.pageSize});
     if (typeof customerWorkspace !== "undefined") {
       query.set("scope", customerWorkspace.scope);
       query.set("ownership", customerWorkspace.ownership);
@@ -1062,13 +1133,17 @@ async function loadCustomerProfiles() {
     const result = await api(`${CUSTOMER_WORKSPACE_API}?${query}`);
     if (request !== customerProfileList.request) return;
     const lastPage = Math.max(1, Math.ceil(result.total / customerProfileList.pageSize));
-    if (customerProfileList.page > lastPage) { customerProfileList.page = lastPage; return loadCustomerProfiles(); }
+    if (page > lastPage) return loadCustomerProfiles(lastPage);
     state.customerProfiles = result.items;
     customerProfileList.total = result.total;
-    customerProfileList.loadedPage = customerProfileList.page;
+    customerProfileList.page = page;
     customerProfileList.loaded = true;
+    if (activeAdminView === "customer-profiles") syncCustomerWorkspaceUrl();
   } catch (error) {
-    if (request === customerProfileList.request) customerProfileList.error = error.message;
+    if (request === customerProfileList.request) {
+      customerProfileList.retryPage = page;
+      customerProfileList.error = error.message;
+    }
   } finally {
     if (request === customerProfileList.request) { customerProfileList.loading = false; renderCustomerProfiles(); }
   }
@@ -1085,13 +1160,13 @@ function renderCustomerProfiles() {
     return `<tr><td><strong>${escapeHtml(profile.display_name || "未命名客户")}</strong>${state.user?.role === "admin" ? `<small class="business-cell-meta">所属：${escapeHtml(profile.owner_name || "待分配")}</small>` : ""}</td><td>${renderCustomerLines(profile.display_name, profile.email, profile.phone, true)}${profile.address ? `<small class="business-cell-meta">${escapeHtml(profile.address)}</small>` : ""}</td><td>${linked}</td><td>${escapeHtml(formatDate(profile.updated_at))}</td><td class="align-right"><span class="table-actions"><button class="table-action" data-edit-customer-profile="${escapeHtml(profile.id)}">编辑</button><details class="table-actions-menu"><summary aria-label="更多客户资料操作">更多</summary><div><button class="table-action" data-customer-profile-history="${escapeHtml(profile.id)}">修改记录</button></div></details></span></td></tr>`;
   }).join("") || `<tr><td colspan="5" class="empty">${customerProfileList.loading ? "正在加载…" : customerProfileList.error ? "客户资料未加载，请重试" : "暂无匹配客户资料"}</td></tr>`;
   const pages = Math.max(1, Math.ceil(customerProfileList.total / customerProfileList.pageSize));
-  const { error, loading, loaded, page, loadedPage } = customerProfileList;
+  const { error, loading, loaded, page } = customerProfileList;
   target.closest("table").setAttribute("aria-busy", String(loading));
   $("#customer-profile-status").textContent = error
     ? `${loaded ? "客户列表更新失败，保留上次结果。" : "客户列表加载失败。"} ${error}`
     : loading ? "正在加载客户列表…" : "";
   $("#customer-profile-retry").hidden = !customerProfileList.error;
-  $("#customer-profile-page-info").textContent = loaded ? `共 ${customerProfileList.total} 条 · 第 ${loadedPage}/${pages} 页` : "";
+  $("#customer-profile-page-info").textContent = loaded ? `共 ${customerProfileList.total} 条 · 第 ${page}/${pages} 页` : "";
   $("#customer-profile-prev").disabled = loading || Boolean(error) || page <= 1;
   $("#customer-profile-next").disabled = loading || Boolean(error) || page >= pages;
 }
@@ -1244,8 +1319,8 @@ function setQuotePage(result) {
   state.quotePage = Number(result?.page || 1);
 }
 
-async function loadQuotes() {
-  const result = await currentListResponse("quotes", quoteListPath());
+async function loadQuotes(page, term) {
+  const result = await pagedResponse("quotes", "quote", quoteListPath(), page, term);
   if (!result) return;
   setQuotePage(result);
   renderQuotes();
@@ -1350,7 +1425,7 @@ function quoteDetailSections(quote, totalLabel = "总计", compareWith = null) {
   const deviceSections = devices.filter(device => detailQuantity(device.item)).sort((a,b) => a.number - b.number).map(({item, options, number, model}) => {
     // Old quotes can have a captured category sequence without numeric category ranks.
     const categories = detailCategories(options.filter(line => !isBaseQuoteLine(line)));
-    const categoryRank = group => group.items[0].category_sort_order ?? group.items[0].catalog_category_sort_order ?? Number.MAX_SAFE_INTEGER;
+    const categoryRank = group => detailCatalogRank(group.items[0], "category_sort_order");
     categories.sort((a, b) => categoryRank(a) - categoryRank(b));
     for (const group of categories) group.items.sort(compareDetailCatalogItems);
     const parameters = (Array.isArray(item.device_specifications) ? item.device_specifications : []).filter(entry => entry?.value)
@@ -1425,9 +1500,13 @@ function readPendingQuoteOperation() {
   try { const op = JSON.parse(sessionStorage.getItem(pendingQuoteStorageKey()) || "null"); return op?.payload?.idempotency_key ? op : null; }
   catch (_) { return null; }
 }
+// Availability is refreshed from the catalog. Never mutate the stored replay body.
+function editableQuoteItems(items) {
+  return items.map(({ availability, ...item }) => item);
+}
 function quotePayloadContent(payload) {
   const { quote_id, version, idempotency_key, ...content } = payload;
-  return JSON.stringify(content);
+  return JSON.stringify({ ...content, items: editableQuoteItems(content.items) });
 }
 async function saveQuoteWithRecovery(payload, onRecovered = () => {}, onPending = () => {}) {
   const userId = state.user?.id;
@@ -1490,7 +1569,7 @@ function quoteEditorSnapshot(form) {
   const fields = Object.fromEntries(new FormData(form));
   // Catalog availability refreshes asynchronously, and add controls do not save until a row is added.
   for (const name of ["quote_add_kind", "quote_add_device", "quote_add_source"]) delete fields[name];
-  fields.quote_items_state = JSON.parse(fields.quote_items_state || "[]").map(({ availability, ...item }) => item);
+  fields.quote_items_state = editableQuoteItems(JSON.parse(fields.quote_items_state || "[]"));
   return JSON.stringify(fields);
 }
 async function confirmQuoteDiscard(dialog) {
@@ -1580,11 +1659,20 @@ function catalogIdentityHtml(code, name, fallback = "未命名项目") {
   return `<span class="catalog-item-identity">${normalizedCode ? `<small>${escapeHtml(normalizedCode)}</small>` : ""}<strong>${escapeHtml(cleanName || fallback)}</strong></span>`;
 }
 
+function detailCatalogRank(item, key) {
+  // Envelope sort_order is the document position, not the captured catalog rank.
+  const source = item.snapshot || item;
+  const value = [source[key], source["catalog_" + key], item["catalog_" + key]]
+    .find(v => v !== undefined && v !== null && v !== "");
+  if (typeof value === "string" && !/^[+-]?[0-9]+(?:\.0+)?$/.test(value.trim())) return 2147483647;
+  const rank = typeof value === "string" ? Number(value) : value;
+  return Number.isInteger(rank) && rank >= -2147483648 && rank <= 2147483647 ? rank : 2147483647;
+}
+
 function compareDetailCatalogItems(left, right) {
-  const categoryOrder = item => item.catalog_category_sort_order ?? item.snapshot?.category_sort_order ?? item.category_sort_order ?? Number.MAX_SAFE_INTEGER;
-  const itemOrder = item => item.catalog_sort_order ?? item.snapshot?.sort_order ?? item.sort_order ?? Number.MAX_SAFE_INTEGER;
   const byText = window.compareCatalogSortText;
-  return categoryOrder(left) - categoryOrder(right) || itemOrder(left) - itemOrder(right)
+  return detailCatalogRank(left, "category_sort_order") - detailCatalogRank(right, "category_sort_order")
+    || detailCatalogRank(left, "sort_order") - detailCatalogRank(right, "sort_order")
     || byText(left.code || left.snapshot?.code, right.code || right.snapshot?.code)
     || byText(left.sort_name || left.snapshot?.sort_name || left.name || left.snapshot?.name, right.sort_name || right.snapshot?.sort_name || right.name || right.snapshot?.name);
 }
@@ -1596,7 +1684,7 @@ function canonicalCommerceItems(items = []) {
     if (typeOrder[leftType] !== typeOrder[rightType]) return typeOrder[leftType] - typeOrder[rightType];
     if (leftType === "device_config" || leftType === "custom") return left.index - right.index;
     if (leftType === 'standalone_kit') {
-      const model = item => String(item.device_key || item.snapshot?.product_id || '');
+      const model = item => String(item.device_key || item.snapshot?.product_id || item.device_label || item.device || '');
       const difference = model(left.item).localeCompare(model(right.item));
       if (difference) return difference;
     }
@@ -2016,12 +2104,28 @@ async function exportInquiryPdf(button) {
   finally { pdfExportPending = false; }
 }
 
+let auditCursors = [];
+let nextAuditCursor = null;
+async function loadAudits(cursors) {
+  const query = new URLSearchParams({ limit: 50 });
+  if (cursors.length) query.set("before", cursors.at(-1));
+  const result = await currentListResponse("audits", "/api/v1/admin/audit-logs?" + query);
+  if (!result) return;
+  state.audits = result.items || [];
+  auditCursors = cursors;
+  nextAuditCursor = result.next_cursor;
+  renderAudits();
+  $("#audit-page-summary").textContent = `第 ${cursors.length + 1} 页 · 本页 ${state.audits.length} 条${nextAuditCursor ? " · 还有更早记录" : " · 已到末页"}`;
+  $("#audit-page-prev").disabled = !cursors.length;
+  $("#audit-page-next").disabled = !nextAuditCursor;
+}
+
 function renderAudits() {
   const target = $("#audit-table"); if (!target) return;
   target.innerHTML = state.audits.map((item) => {
     const actor = item.display_name || item.email || item.phone || "已删除账号";
     const path = item.details?.path || `${item.entity_type}/${item.entity_id || ""}`;
-    return `<tr><td>${escapeHtml(formatDateTime(item.created_at))}</td><td><strong>${escapeHtml(actor)}</strong><br><small>${escapeHtml(roleLabel(item.role || ""))}</small></td><td><span class="badge">${escapeHtml(item.action)}</span></td><td>${escapeHtml(path)}</td><td>${escapeHtml(item.details?.status || "成功")}</td></tr>`;
+    return `<tr><td>${escapeHtml(formatDateTime(item.created_at))}</td><td><strong>${escapeHtml(actor)}</strong><br><small>${item.role ? "当前角色 · " + escapeHtml(roleLabel(item.role)) : "角色未记录"}</small></td><td><span class="badge">${escapeHtml(item.action)}</span></td><td>${escapeHtml(path)}</td><td>${escapeHtml(item.details?.status ?? "未记录")}</td></tr>`;
   }).join("") || '<tr><td colspan="5" class="empty">暂无操作记录</td></tr>';
 }
 
@@ -2047,6 +2151,9 @@ function switchView(view, updateHistory = true, discardConfirmed = false) {
   }
   const changed = previousView !== view;
   if (changed) {
+    cancelListSearches();
+    const prefix = previousView === "users" ? "user" : businessFilterViews[previousView];
+    if (prefix) listSearchField(prefix).value = state[prefix + "Query"];
     const previousList = adminListKey(previousView);
     if (Object.hasOwn(listRequests, previousList)) ++listRequests[previousList];
     if (previousView === "customer-profiles") {
@@ -2861,12 +2968,15 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       const typeRank = { device_config: 0, standalone_kit: 1, tool: 2, accessory: 3, custom: 4 };
       if (typeA !== typeB) return typeRank[typeA] - typeRank[typeB];
       if (typeA === "custom") return a.index - b.index;
-      if (typeA !== "device_config") return (typeA === 'standalone_kit' ? String(a.item.device_key || '').localeCompare(String(b.item.device_key || '')) : 0) || order(a.item, "category_sort_order") - order(b.item, "category_sort_order") || order(a.item, "sort_order") - order(b.item, "sort_order") || window.compareCatalogSortText(a.item.code, b.item.code) || window.compareCatalogSortText(a.item.sort_name || a.item.name, b.item.sort_name || b.item.name) || a.index - b.index;
+      if (typeA !== "device_config") {
+        const model = item => String(item.device_key || item.device_label || item.device || "");
+        const byModel = typeA === "standalone_kit" ? model(a.item).localeCompare(model(b.item)) : 0;
+        return byModel || compareDetailCatalogItems(a.item, b.item) || a.index - b.index;
+      }
       const baseRank = item => item.kind === "product" ? 0 : isLockedQuoteLine(item) ? 1 : 2;
       return order(a.item, "device_sequence") - order(b.item, "device_sequence")
         || baseRank(a.item) - baseRank(b.item)
-        || order(a.item, "category_sort_order") - order(b.item, "category_sort_order")
-        || order(a.item, "sort_order") - order(b.item, "sort_order")
+        || compareDetailCatalogItems(a.item, b.item)
         || a.index - b.index;
     });
     normalizedItems.splice(0, normalizedItems.length, ...ranked.map(entry => entry.item));
@@ -3428,6 +3538,30 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       });
     } catch (error) { setQuoteError(error.message || "添加项目失败"); }
   });
+  const removeQuoteDevice = async device => {
+    const key = device.device_key;
+    if (!key || !normalizedItems.includes(device)) return false;
+    const group = normalizedItems.filter(item => item === device ||
+      (["option", "surcharge"].includes(item.kind) && item.parent_device_key === key));
+    const count = group.length - 1;
+    if (!await confirmAction(copy("移除设备", "Remove device"), copy(
+      `移除设备 ${device.device_sequence} · ${device.code} 及其 ${count} 条配置或费用明细？仅影响当前报价，保存后生效。`,
+      `Remove device ${device.device_sequence} · ${device.code} and its ${count} associated lines? Only this quote changes when saved.`), copy("移除设备", "Remove device"))) return false;
+    const remaining = normalizedItems.filter(item => !group.includes(item));
+    normalizedItems.splice(0, normalizedItems.length, ...remaining);
+    const positions = new Map(productLines().map((p, index) => [p.device_key, index + 1]));
+    normalizedItems.forEach(item => {
+      const position = positions.get(item.kind === "product" ? item.device_key : item.parent_device_key);
+      if (position) {
+        item.device_sequence = position;
+        item.device_label = deviceLabelAtSequence(item.device_label, position);
+      }
+    });
+    refreshDirectItems();
+    updateAddSelectors();
+    return true;
+  };
+  const focusQuoteAdd = () => $("[data-add-quote-products], [name=quote_add_kind]", dialog)?.focus({preventScroll:true});
   const editDeviceBasics = async (deviceKey) => {
     syncQuoteItemsFromInputs();
     const product = productLines().find(item => item.device_key === deviceKey);
@@ -3447,10 +3581,15 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       const selected = options.find(option => option.id === value || option.code === value || option.name === value);
       return `<label><span>${escapeHtml(label)}</span><select name="${escapeHtml(field)}" ${required ? "required" : ""}><option value="">${value && !selected ? "原配置已不在目录，请重新选择" : "请选择"}</option>${options.map(option => `<option value="${escapeHtml(option.id || option.code)}" ${selected === option ? "selected" : ""}>${escapeHtml(option.name || option.code)}</option>`).join("")}</select></label>`;
     };
-    formDialog.innerHTML = `<form class="share-dialog-card quote-device-basics-card"><header><div><span class="eyebrow">DEVICE</span><h2>修改设备基础配置</h2><p>${escapeHtml(product.device_label || product.code || product.name || "设备")}</p></div><button class="icon-button" type="button" data-close-basics aria-label="关闭">×</button></header><div class="quote-device-basics-fields">${selectField("color", "外观颜色", colors, currentValue("color"), true)}${groups.map(group => selectField(group.type, group.name, group.options, group.type === "power" ? powerLine?.source_id || currentValue("voltage") || currentValue("power") : currentValue(group.type), group.required || Boolean(currentValue(group.type === "power" ? "voltage" : group.type)))).join("")}</div><p class="quote-device-basics-feedback" role="alert" hidden></p><footer><button class="button button-secondary" type="button" data-close-basics>取消</button><button class="button button-primary" type="submit">应用</button></footer></form>`;
+    formDialog.innerHTML = `<form class="share-dialog-card quote-device-basics-card"><header><div><span class="eyebrow">DEVICE</span><h2>修改设备基础配置</h2><p>${escapeHtml(product.device_label || product.code || product.name || "设备")}</p></div><button class="icon-button" type="button" data-close-basics aria-label="关闭">×</button></header><div class="quote-device-basics-fields">${selectField("color", "外观颜色", colors, currentValue("color"), true)}${groups.map(group => selectField(group.type, group.name, group.options, group.type === "power" ? powerLine?.source_id || currentValue("voltage") || currentValue("power") : currentValue(group.type), group.required || Boolean(currentValue(group.type === "power" ? "voltage" : group.type)))).join("")}</div><p class="quote-device-basics-feedback" role="alert" hidden></p><footer><button class="button button-danger" type="button" data-remove-basics>${copy("从报价中移除", "Remove from quote")}</button><button class="button button-secondary" type="button" data-close-basics>取消</button><button class="button button-primary" type="submit">应用</button></footer></form>`;
     document.body.appendChild(formDialog);
     let pending = false;
     const close = () => { if (!pending) formDialog.close(); };
+    formDialog.querySelector("[data-remove-basics]").addEventListener("click", async () => {
+      if (pending || !await removeQuoteDevice(product)) return;
+      formDialog.close();
+      focusQuoteAdd();
+    });
     formDialog.querySelectorAll("[data-close-basics]").forEach(button => button.addEventListener("click", close));
     formDialog.addEventListener("cancel", event => { if (pending) event.preventDefault(); });
     formDialog.addEventListener("close", () => formDialog.remove(), { once: true });
@@ -3533,6 +3672,10 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
       const group = normalizedItems.filter(item => item.kind === "product" ? item.device_key === key : item.parent_device_key === key);
       const device = group.find(item => item.kind === "product");
       if (!device) return;
+      if (deviceButton.hasAttribute("data-remove-quote-device")) {
+        if (await removeQuoteDevice(device)) focusQuoteAdd();
+        return;
+      }
       if (deviceButton.hasAttribute("data-copy-quote-device")) {
         if (normalizedItems.length + group.length > 1000) { setQuoteError("报价最多支持 1000 行。"); return; }
         const nextKey = `device-${quoteDraftKey()}`, nextSequence = Math.max(...productLines().map(p => p.device_sequence)) + 1;
@@ -3549,21 +3692,6 @@ async function openQuoteEditor({ quoteId = null, quoteVersion = null, configId =
           }
           normalizedItems.push(line);
         }
-      } else {
-        const count = group.length - 1;
-        if (!await confirmAction(copy("移除设备", "Remove device"), copy(
-          `移除设备 ${device.device_sequence} · ${device.code} 及其 ${count} 条配置或费用明细？`,
-          `Remove device ${device.device_sequence} · ${device.code} and its ${count} associated lines?`), copy("移除设备", "Remove device"))) return;
-        const remaining = normalizedItems.filter(item => !group.includes(item));
-        normalizedItems.splice(0, normalizedItems.length, ...remaining);
-        const positions = new Map(productLines().map((p, index) => [p.device_key, index + 1]));
-        normalizedItems.forEach(item => {
-          const position = positions.get(item.kind === "product" ? item.device_key : item.parent_device_key);
-          if (position) {
-            item.device_sequence = position;
-            item.device_label = deviceLabelAtSequence(item.device_label, position);
-          }
-        });
       }
       refreshDirectItems();
       $("[data-add-quote-products]", dialog).focus({preventScroll:true});
@@ -3761,7 +3889,7 @@ function renderCommerceDeviceCard(entry, index, availabilityNote = "") {
   const snapshot = entry.snapshot || {};
   const categoryList = (snapshot.categories || []).map(category => ({
     ...category, options: (category.options || []).filter(option => detailQuantity(option)).sort(compareDetailCatalogItems),
-  })).sort((a, b) => (a.sort_order ?? Number.MAX_SAFE_INTEGER) - (b.sort_order ?? Number.MAX_SAFE_INTEGER));
+  })).sort((a, b) => detailCatalogRank(a, "sort_order") - detailCatalogRank(b, "sort_order"));
   const isConfiguredValue = (value) => {
     const normalized = String(value || "").trim().toLocaleLowerCase();
     return Boolean(normalized) && !["未配置", "未选择", "无", "none", "not configured", "not selected", "n/a", "—", "-"].includes(normalized);
@@ -3770,7 +3898,7 @@ function renderCommerceDeviceCard(entry, index, availabilityNote = "") {
     const category = categoryList.find((item) => item.id === id);
     return category?.options?.map((option) => String(option.name || "").trim()).filter(isConfiguredValue).join(" / ") || "";
   };
-  const categories = categoryList.filter((category) => !["motor", "voltage", "channel"].includes(category.id) && category.options?.length).map((category) => {
+  const categories = categoryList.filter((category) => !["motor", "voltage", "power", "channel"].includes(category.id) && category.options?.length).map((category) => {
     const options = category.options.map((option) => {
       const description = plainDescription(option.description);
       return `<li>${catalogIdentityHtml(option.code, option.name, "未命名配置")}${description ? `<span>${escapeHtml(description)}</span>` : ""}</li>`;
@@ -3782,7 +3910,7 @@ function renderCommerceDeviceCard(entry, index, availabilityNote = "") {
     ["名称", snapshot.product?.title_name || ""],
     ["颜色", snapshot.color?.label || snapshot.color?.code || ""],
     ["电机", singleValue("motor")],
-    ["电源", singleValue("voltage")],
+    ["电源", singleValue("voltage") || singleValue("power")],
     ["通道", singleValue("channel")]
   ].filter(([, value]) => isConfiguredValue(value)).map(([label, value]) => `<div><span>${label}</span><strong>${escapeHtml(value)}</strong></div>`).join("");
   return `<article class="share-detail-group share-device-card">
@@ -3830,7 +3958,7 @@ function staffSharePreview(code) {
 async function openSourceQuoteList(type, id, code) {
   if (!id) throw new Error("缺少来源记录，无法选择报价。");
   closeBusinessDetail();
-  clearTimeout(quoteSearchTimer);
+  cancelListSearch("quote");
   Object.assign(state, {quoteSource:{type, id, code}, quoteQuery:"", quoteStatus:"all", quotePage:1, quoteCreatedFrom:"", quoteCreatedTo:""});
   $("#quote-filter-form").reset();
   syncBusinessFilterUrl();
@@ -3920,6 +4048,7 @@ async function logout(event) {
 
 function resetAdminSession(message = "") {
   const editor = $(".quote-editor-dialog[open]");
+  cancelListSearches();
   ++sessionGeneration;
   ++viewGeneration;
   activeAdminView = "";
@@ -3932,7 +4061,7 @@ function resetAdminSession(message = "") {
     state[key] = [];
     $(selector)?.replaceChildren();
   }
-  Object.assign(customerProfileList, { total: 0, loaded: false, loading: false, error: "" });
+  Object.assign(customerProfileList, { page: 1, retryPage: null, total: 0, loaded: false, loading: false, error: "" });
   if (editor) { editor.close(); editor.remove(); }
   closeBusinessDetail();
   $$("dialog[open]").forEach(dialog => dialog.close());
@@ -3967,8 +4096,21 @@ function closeAdminSessionDialog() {
   $("#login-identifier").readOnly = false;
 }
 
-function openSidebar() { $("#sidebar").classList.add("open"); $("#sidebar-backdrop").hidden = false; }
-function closeSidebar() { $("#sidebar").classList.remove("open"); $("#sidebar-backdrop").hidden = true; }
+function openSidebar() {
+  // The mobile slide-in can take longer than the search debounce.
+  if (activeAdminView === "users") cancelListSearch("user");
+  $("#sidebar").classList.add("open");
+  $("#sidebar-backdrop").hidden = false;
+}
+function closeSidebar() {
+  const wasOpen = $("#sidebar").classList.contains("open");
+  $("#sidebar").classList.remove("open");
+  $("#sidebar-backdrop").hidden = true;
+  const input = $("#user-search");
+  if (wasOpen && activeAdminView === "users" && input.value.trim() !== state.userQuery) {
+    input.dispatchEvent(new Event("input"));
+  }
+}
 function setSidebarCollapsed(collapsed, persist = true) {
   const app = $("#admin-app");
   const toggle = $("#sidebar-collapse-toggle");
@@ -4032,7 +4174,6 @@ function bindEvents() {
   $("#admin-session-dialog").addEventListener("cancel", event => event.preventDefault());
   $("#sidebar-collapse-toggle")?.addEventListener("click", () => setSidebarCollapsed(!$("#admin-app").classList.contains("sidebar-collapsed")));
   $$(".nav-item").forEach((item) => item.addEventListener("click", () => switchView(item.dataset.view)));
-  $$('[data-go]').forEach((item) => item.addEventListener("click", () => switchView(item.dataset.go)));
   if ($("#primary-action")) $("#primary-action").addEventListener("click", () => openUserEditor());
   $("#add-user-button").addEventListener("click", () => openUserEditor());
   $("#add-customer-profile")?.addEventListener("click", () => openCustomerProfileEditor());
@@ -4046,27 +4187,30 @@ function bindEvents() {
     event.preventDefault(); clearTimeout(customerProfileSearchTimer); searchCustomerProfiles();
   });
   $("#customer-profile-reset")?.addEventListener("click", () => void switchCustomerWorkspace());
-  $("#customer-profile-prev").addEventListener("click", () => { customerProfileList.page--; void loadCustomerProfiles(); });
-  $("#customer-profile-next").addEventListener("click", () => { customerProfileList.page++; void loadCustomerProfiles(); });
+  function requestCustomerPage(page) {
+    clearTimeout(customerProfileSearchTimer);
+    if ($("#customer-profile-query").value.trim() !== state.customerProfileQuery) {
+      searchCustomerProfiles();
+    } else {
+      void loadCustomerProfiles(page);
+    }
+  }
+  $("#customer-profile-prev").addEventListener("click", () => requestCustomerPage(customerProfileList.page - 1));
+  $("#customer-profile-next").addEventListener("click", () => requestCustomerPage(customerProfileList.page + 1));
   $("#customer-profile-retry").addEventListener("click", () => {
     $("#customer-profile-query").focus({ preventScroll: true });
-    void loadCustomerProfiles();
+    requestCustomerPage(customerProfileList.retryPage ?? customerProfileList.page);
   });
   $("#user-role-filter")?.addEventListener("click", (event) => {
     const button = event.target.closest("[data-user-role]");
     if (!button) return;
     state.userRoleFilter = button.dataset.userRole;
-    state.userPage = 1;
     $$("[data-user-role]", $("#user-role-filter")).forEach((item) => { const active = item === button; item.classList.toggle("active", active); item.setAttribute("aria-pressed", String(active)); });
-    loadUsers().catch((failure) => showToast(failure.message, "error"));
+    applyUserFilters();
   });
-  let userSearchTimer;
-  $("#user-search")?.addEventListener("input", (event) => { ++listRequests.users; clearTimeout(userSearchTimer); userSearchTimer = setTimeout(() => { state.userQuery = event.target.value.trim(); state.userPage = 1; loadUsers().catch((failure) => showToast(failure.message, "error")); }, 300); });
-  $("#user-filter-form")?.addEventListener("submit", (event) => { event.preventDefault(); clearTimeout(userSearchTimer); state.userQuery = $("#user-search").value.trim(); state.userPage = 1; loadUsers().catch((failure) => showToast(failure.message, "error")); });
-  $("#user-status-filter")?.addEventListener("change", (event) => { state.userStatusFilter = event.target.value; state.userPage = 1; loadUsers().catch((failure) => showToast(failure.message, "error")); });
-  $("#user-archived-filter")?.addEventListener("change", (event) => { state.userArchivedFilter = event.target.checked; state.userPage = 1; loadUsers().catch((failure) => showToast(failure.message, "error")); });
-  $("#user-page-prev")?.addEventListener("click", () => { if (state.userPage > 1) { state.userPage -= 1; loadUsers().catch((failure) => showToast(failure.message, "error")); } });
-  $("#user-page-next")?.addEventListener("click", () => { if (state.userPage * state.userPageSize < state.userTotal) { state.userPage += 1; loadUsers().catch((failure) => showToast(failure.message, "error")); } });
+  const applyUserFilters = bindPagedSearch("users", "user", loadUsers);
+  $("#user-status-filter")?.addEventListener("change", event => { state.userStatusFilter = event.target.value; applyUserFilters(); });
+  $("#user-archived-filter")?.addEventListener("change", event => { state.userArchivedFilter = event.target.checked; applyUserFilters(); });
   $("#user-form").addEventListener("submit", createUser);
   $("#user-role-form").addEventListener("submit", submitRole);
   $("#user-password-form").addEventListener("submit", submitPassword);
@@ -4097,90 +4241,55 @@ function bindEvents() {
   });
   $("#code-search")?.addEventListener("submit", searchShare);
   $("#clear-share-result")?.addEventListener("click", clearShareResult);
-  $("#share-filter-form")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    clearTimeout(shareSearchTimer);
-    state.shareQuery = $("#share-query").value.trim(); state.shareStatus = $("#share-status-filter").value;
-    state.shareProduct = "";
-    state.sharePage = 1; loadShares().catch((failure) => showToast(failure.message, "error"));
-  });
+  const applyShareFilters = bindPagedSearch("shares", "share", loadShares);
   $("#share-filter-reset")?.addEventListener("click", () => {
-    clearTimeout(shareSearchTimer);
-    $("#share-filter-form").reset(); state.shareQuery = ""; state.shareStatus = "active"; state.shareProduct = ""; state.shareCreatedFrom = ""; state.shareCreatedTo = ""; state.sharePage = 1;
-    loadShares().catch((failure) => showToast(failure.message, "error"));
-  });
-  $("#share-query")?.addEventListener("input", () => {
-    ++listRequests.shares;
-    clearTimeout(shareSearchTimer);
-    const generation = viewGeneration;
-    state.shareQuery = $("#share-query").value.trim();
-    state.sharePage = 1;
-    shareSearchTimer = setTimeout(() => {
-      if (generation === viewGeneration) loadShares().catch((failure) => showToast(failure.message, "error"));
-    }, 350);
+    $("#share-filter-form").reset();
+    state.shareStatus = "active";
+    state.shareProduct = state.shareCreatedFrom = state.shareCreatedTo = "";
+    applyShareFilters();
   });
   $("#share-status-filter")?.addEventListener("change", () => {
     state.shareStatus = $("#share-status-filter").value;
-    state.sharePage = 1;
-    loadShares().catch((failure) => showToast(failure.message, "error"));
+    applyShareFilters();
   });
-  $("#share-page-prev")?.addEventListener("click", () => { if (state.sharePage > 1) { state.sharePage -= 1; loadShares().catch((failure) => showToast(failure.message, "error")); } });
-  $("#share-page-next")?.addEventListener("click", () => { if (state.sharePage * state.sharePageSize < state.shareTotal) { state.sharePage += 1; loadShares().catch((failure) => showToast(failure.message, "error")); } });
-  $("#inquiry-filter-form")?.addEventListener("submit", (event) => { event.preventDefault(); clearTimeout(inquirySearchTimer); state.inquiryQuery = $("#inquiry-query").value.trim(); state.inquiryPage = 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); });
+  const applyInquiryFilters = bindPagedSearch("inquiries", "inquiry", loadInquiries);
   $("#inquiry-filter-reset")?.addEventListener("click", () => {
-    clearTimeout(inquirySearchTimer);
-    state.inquiryScope = state.inquiryCreatedFrom = state.inquiryCreatedTo = ""; $("#inquiry-filter-form").reset(); state.inquiryQuery = ""; state.inquiryStatus = "all"; state.inquiryQueue = "all"; state.inquiryPage = 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); });
-  $("#inquiry-query")?.addEventListener("input", () => {
-    ++listRequests.inquiries;
-    clearTimeout(inquirySearchTimer);
-    const generation = viewGeneration;
-    state.inquiryQuery = $("#inquiry-query").value.trim();
-    state.inquiryPage = 1;
-    inquirySearchTimer = setTimeout(() => {
-      if (generation === viewGeneration) loadInquiries().catch((failure) => showToast(failure.message, "error"));
-    }, 350);
+    $("#inquiry-filter-form").reset();
+    state.inquiryScope = state.inquiryCreatedFrom = state.inquiryCreatedTo = "";
+    state.inquiryStatus = state.inquiryQueue = "all";
+    applyInquiryFilters();
   });
   $("#inquiry-status-filter").addEventListener("change", event => {
-    clearTimeout(inquirySearchTimer);
     const value = event.target.value;
     const isStatus = Object.hasOwn(inquiryStageLabels, value) || value.startsWith("business_");
     if (!value.startsWith("business_")) event.target.querySelector("[data-legacy-status]")?.remove();
     state.inquiryStatus = isStatus ? value : "all";
     state.inquiryQueue = isStatus ? "all" : value;
-    state.inquiryQuery = $("#inquiry-query").value.trim();
-    state.inquiryPage = 1;
-    syncBusinessFilterUrl();
-    loadInquiries().catch(failure => showToast(failure.message, "error"));
+    applyInquiryFilters();
   });
-  $("#inquiry-page-prev")?.addEventListener("click", () => { if (state.inquiryPage > 1) { state.inquiryPage -= 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); } });
-  $("#inquiry-page-next")?.addEventListener("click", () => { if (state.inquiryPage * state.inquiryPageSize < state.inquiryTotal) { state.inquiryPage += 1; loadInquiries().catch((failure) => showToast(failure.message, "error")); } });
-  const applyQuoteFilters = () => {
-    clearTimeout(quoteSearchTimer);
-    state.quoteQuery = $("#quote-query").value.trim();
+  const applyQuoteFilters = bindPagedSearch("quotes", "quote", loadQuotes);
+  $("#quote-status-filter")?.addEventListener("change", () => {
     state.quoteStatus = $("#quote-status-filter").value;
-    state.quotePage = 1;
-    loadQuotes().catch(failure => showToast(failure.message, "error"));
-  };
-  $("#quote-filter-form")?.addEventListener("submit", (event) => { event.preventDefault(); applyQuoteFilters(); });
-  $("#quote-query")?.addEventListener("input", () => {
-    ++listRequests.quotes;
-    clearTimeout(quoteSearchTimer);
-    const generation = viewGeneration;
-    state.quoteQuery = $("#quote-query").value.trim();
-    state.quotePage = 1;
-    quoteSearchTimer = setTimeout(() => {
-      if (generation === viewGeneration) loadQuotes().catch((failure) => showToast(failure.message, "error"));
-    }, 350);
+    applyQuoteFilters();
   });
-  $("#quote-status-filter")?.addEventListener("change", applyQuoteFilters);
-  $("#quote-filter-reset")?.addEventListener("click", () => { clearTimeout(quoteSearchTimer); $("#quote-filter-form").reset(); state.quoteSource = null; state.quoteQuery = ""; state.quoteStatus = "all"; state.quotePage = 1; state.quoteCreatedFrom = state.quoteCreatedTo = ""; syncBusinessFilterUrl(); loadQuotes().catch((failure) => showToast(failure.message, "error")); });
+  $("#quote-filter-reset")?.addEventListener("click", () => {
+    $("#quote-filter-form").reset();
+    state.quoteSource = null;
+    state.quoteStatus = "all";
+    state.quoteCreatedFrom = state.quoteCreatedTo = "";
+    applyQuoteFilters();
+  });
   $("#new-quote-button")?.addEventListener("click", () => {
     openQuoteEditor({ title: "", items: [], sourceType: "direct" })
       .catch(error => showToast(error.message, "error"));
   });
-  $("#quote-page-prev").addEventListener("click", () => { state.quotePage--; loadQuotes().catch(failure => showToast(failure.message, "error")); });
-  $("#quote-page-next").addEventListener("click", () => { state.quotePage++; loadQuotes().catch(failure => showToast(failure.message, "error")); });
   $("#refresh-audit")?.addEventListener("click", loadData);
+  $("#audit-page-prev").addEventListener("click", () => {
+    if (auditCursors.length) loadAudits(auditCursors.slice(0, -1)).catch(error => showToast(error.message, "error"));
+  });
+  $("#audit-page-next").addEventListener("click", () => {
+    if (nextAuditCursor) loadAudits([...auditCursors, nextAuditCursor]).catch(error => showToast(error.message, "error"));
+  });
   addLanguageToggles(); addProductButton();
   $("#menu-button").addEventListener("click", openSidebar);
   $("#sidebar-backdrop").addEventListener("click", closeSidebar);

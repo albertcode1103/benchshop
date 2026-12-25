@@ -47,3 +47,4 @@ desktop.ini
 
 # Verified disposable API build wheels (hash lock is tracked under deploy/)
 /wheels/
+/security/apks/*.apk

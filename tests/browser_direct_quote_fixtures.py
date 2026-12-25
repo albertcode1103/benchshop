@@ -67,11 +67,9 @@ def verify_customer_pdfs(output):
             document_code = case["quoteNumber"].replace("BTQ-", "QUOTA-BOTEN", 1)
             assert document_code in text and "registered@example.invalid" in text, filename
             assert "11 kW" in first and "22 kW" not in first and "22 kW" in second and "11 kW" not in second
-            base_name = "设备基础价格" if lang == "zh" else "Device Base Price"
-            power_name = "基础供电费用" if lang == "zh" else "Base Power Charge"
-            for group, price in ((first, "1,000.00"), (second, "1,600.00")):
-                assert f"RQ-24 {base_name} 1 CNY {price} CNY {price}" in group, (filename, group)
-                assert f"{power_name} 1 CNY 30.00 CNY 30.00" in group, (filename, group)
+            for group, motor, price in ((first, "11 kW", "1,000.00"), (second, "22 kW", "1,600.00")):
+                assert f"RQ-24 {motor} 1 CNY {price} CNY {price}" in group, (filename, group)
+                assert "2 380 V 1 CNY 30.00 CNY 30.00" in group, (filename, group)
             assert "KIT-RQ" not in second and "RQ-24" in independent
             assert text.count("KIT-RQ") == 2
             assert all(text.count(code) == 1 for code in ("TOOL-RQ", "GAUGE-RQ", "ACC-RQ"))
@@ -88,3 +86,38 @@ def verify_customer_pdfs(output):
             checks.append(dict(file=filename, pages=len(pages), quote=case["quoteNumber"],
                                headings=headings, total_cny=3250, passed=True))
     (output / "pdf-checks.json").write_text(json.dumps(checks, ensure_ascii=False, indent=2), encoding="utf-8")
+
+
+def seed_removal_sources(uid):
+    from backend.config_repository import build_snapshot, save_config
+    from backend.catalog_cart_repository import save_catalog_item
+    from backend.commerce_repository import create_commerce_share, get_commerce_share
+    from backend.inquiry_repository import create_cart_inquiry, get_customer_inquiry
+
+    refs = []
+    for kw in (11, 22):
+        snap = build_snapshot("rq-bench", "rq-green", {
+            "motor": f"rq-motor-{kw}", "voltage": "rq-power", "rq-kits": ["rq-kit"]})
+        row = save_config(uid, f"Device {kw}", "rq-bench", snap)
+        refs.append(dict(item_type="device_config", id=row["id"]))
+    refs.append(dict(item_type="tool", id=save_catalog_item(uid, "rq-tool", 2)["id"]))
+    sources = {}
+    for width in (1440, 393):
+        share = create_commerce_share(refs, uid, note=f"share {width}")
+        inquiry = create_cart_inquiry(uid, "zh", f"contact {width}", f"removal-{width}",
+                                      contact=dict(phone_country="US", display_name="QA", phone="2025550186"))
+        sources[width] = dict(code=share["code"], id=inquiry["id"], number=inquiry["inquiry_number"])
+
+    def snapshots():
+        return [[(i["item_type"], i.get("quantity"), i["snapshot"]) for i in doc["items"]]
+                for src in sources.values() for doc in (
+                    get_commerce_share(src["code"], "zh", increment_view=False),
+                    get_customer_inquiry(src["id"], uid))]
+
+    before = snapshots()
+    assert all(len(items) == 3 for items in before)
+
+    def check_sources():
+        assert snapshots() == before, "Original share or inquiry changed"
+
+    return sources, check_sources

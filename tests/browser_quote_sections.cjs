@@ -7,7 +7,7 @@ const {chromium} = require('playwright');
   const browser = await chromium.launch({channel:'msedge', headless:true});
   const context = await browser.newContext();
   const errors = [], writes = [];
-  const root = process.cwd();
+  const root = path.resolve(__dirname, '../apps/web');
   fs.mkdirSync('tmp/quote-sections', {recursive:true});
   await context.addInitScript(() => sessionStorage.setItem('boten_admin_token','fixture'));
   await context.route('**/*', route => {
@@ -27,6 +27,20 @@ const {chromium} = require('playwright');
   try {
     await page.goto('http://quote.test/admin/#quotes');
     await page.waitForLoadState('networkidle');
+    const codes = await page.evaluate(() => {
+      const items = [
+        {code:'BTC-10', sort_order:10},
+        {code:'BTC-3', sort_order:'2.0'},
+        {code:'BTC-2', sort_order:'', catalog_sort_order:2},
+        {code:'BTC-1', sort_order:0, category_sort_order:'3.0'},
+        {code:'BTC-4', sort_order:null},
+      ].map(item => ({kind:'tool', name:'Tool', quantity:1, price:1.25, catalog_category_sort_order:2, ...item}));
+      const section = document.createElement('div');
+      section.innerHTML = quoteDetailSections({items});
+      return Array.from(section.querySelectorAll('.catalog-item-identity small'), node => node.textContent);
+    });
+    assert.deepEqual(codes, ['BTC-2','BTC-3','BTC-10','BTC-4','BTC-1']);
+    console.log('Workbench quote order', codes);
     await page.evaluate(() => {
       const items = [];
       for (let device=1;device<=2;device++) {

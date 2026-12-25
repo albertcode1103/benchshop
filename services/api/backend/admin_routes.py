@@ -533,8 +533,12 @@ def users(
 
 
 @router.get("/audit-logs", dependencies=[Depends(require_admin)])
-def audit_logs():
-    return {"items": list_audit_logs()}
+def audit_logs(limit: int = Query(200, ge=1, le=200), before: str = Query("", max_length=100)):
+    try:
+        rows = list_audit_logs(limit + 1, before)
+    except ValueError as error:
+        raise HTTPException(400, "审计分页位置已失效，请刷新记录") from error
+    return {"items": rows[:limit], "next_cursor": rows[limit - 1]["id"] if len(rows) > limit else None}
 
 
 @router.get("/products")

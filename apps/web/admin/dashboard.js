@@ -150,7 +150,7 @@ function renderDashboard() {
   $("#dashboard-customers").innerHTML = Object.entries({mine: "我的客户", unclaimed: "未认领客户", all: "全部注册客户"})
     .filter(([key]) => customers[key] !== undefined)
     .map(([key, label]) => `<button type="button" class="text-button" data-dashboard-customers="${key}">${label} <strong>${formatNumber(customers[key])}</strong></button>`).join("");
-  $("#dashboard-catalog").innerHTML = data.catalog.map(item => `<button class="dashboard-catalog-item" type="button" data-go="${escapeHtml(item.view)}"><span>${escapeHtml(item.label)}目录</span><strong>${item.enabled}<small> / ${item.total}</small></strong><span>启用 / 全部 →</span></button>`).join("");
+  $("#dashboard-catalog").innerHTML = data.catalog.map(item => `<button class="dashboard-catalog-item" type="button" data-go="${escapeHtml(item.view)}"><span>${escapeHtml(item.label)}目录</span><strong>${item.enabled}<small> / ${item.total}</small></strong><span>启用 / 全部 →</span>${item.unassigned ? `<span class="catalog-unassigned">另有 ${item.unassigned} 项未归属</span>` : ""}</button>`).join("");
   $("#dashboard-active-shares").textContent = data.shares.active;
   $("#dashboard-share-views").textContent = data.shares.views;
   const management = state.user.role === "admin" ? data.admin : null;
@@ -202,6 +202,7 @@ function bindDashboardEvents() {
     if (!button) return;
     const action = button.dataset;
     try {
+      if (action.go) return await switchView(action.go);
       if (action.dashboardQueue) return void dashboardNavigate(["followup", "stale", "unassigned"].includes(action.dashboardQueue) ? "inquiries" : "quotes", action.dashboardQueue);
       if (action.dashboardShares) return void dashboardNavigate("shares", action.dashboardShares);
       if (action.dashboardRecent) { dashboardState.recent = action.dashboardRecent; renderDashboard(); }

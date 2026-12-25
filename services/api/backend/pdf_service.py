@@ -2,8 +2,8 @@
 
 import hashlib
 from .pdf_identity import pdf_identity
-from .catalog_order import catalog_code_key
-from .quote_lines import line_price, positive_integer, visible_quote_lines
+from .catalog_order import captured_rank, catalog_item_key, legacy_sort_value, quote_item_key, sort_value as _sort_value
+from .quote_lines import entry_quantity, line_price, positive_integer, visible_quote_lines
 from .account_errors import AccountError
 import logging
 import os
@@ -33,7 +33,7 @@ from reportlab.pdfbase import pdfdoc, pdfmetrics
 from reportlab.pdfbase.cidfonts import UnicodeCIDFont
 from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas as pdf_canvas
-from reportlab.platypus import BaseDocTemplate, Frame, Image as PdfImage, PageTemplate, Paragraph, Spacer, Table, TableStyle
+from reportlab.platypus import BaseDocTemplate, Frame, Image as PdfImage, KeepInFrame, PageTemplate, Paragraph, Spacer, Table, TableStyle
 from PIL import Image as PillowImage, UnidentifiedImageError
 
 from .catalog_identity import normalize_catalog_code, strip_redundant_catalog_code
@@ -102,7 +102,7 @@ PDF_COPY = {
         "note": "备注", "no_note": "无备注", "file_code": "文件编码", "generated": "生成时间",
         "device": "设备", "model": "设备型号", "device_name": "设备名称", "appearance": "外观颜色",
         "motor": "电机配置", "power": "电源配置", "channel": "通道配置",
-        "device_base_config": "设备基础配置", "power_fee": "基础供电费用", "standalone_kits": "单独选购套件", "base_price": "设备基础价格", "basic_configuration": "基础配置", "optional_configuration": "可选配置",
+        "device_base_config": "设备基础配置", "standalone_kits": "单独选购套件", "base_price": "设备基础价格", "basic_configuration": "基础配置", "optional_configuration": "可选配置",
         "tools": "维修工具", "accessories": "设备附件", "other": "其他项目",
         "number": "序号", "item_code": "编号", "item_name": "名称", "quantity": "数量", "unit_price": "单价", "image": "图片",
         "subtotal": "小计", "group_subtotal": "分组小计", "total": "合计", "unavailable": "已失效",
@@ -117,7 +117,7 @@ PDF_COPY = {
         "note": "Note", "no_note": "No note", "file_code": "Document Code", "generated": "Generated",
         "device": "Device", "model": "Model", "device_name": "Device Name", "appearance": "Appearance",
         "motor": "Motor", "power": "Power Supply", "channel": "Channels",
-        "device_base_config": "Base Device Configuration", "power_fee": "Base Power Charge", "standalone_kits": "Test Kits Only", "base_price": "Device Base Price", "basic_configuration": "Basic Configuration", "optional_configuration": "Optional Configuration",
+        "device_base_config": "Base Device Configuration", "standalone_kits": "Test Kits Only", "base_price": "Device Base Price", "basic_configuration": "Basic Configuration", "optional_configuration": "Optional Configuration",
         "tools": "Service Tools", "accessories": "Accessories", "other": "Other Items",
         "number": "No.", "item_code": "Part No.", "item_name": "Name", "quantity": "Qty", "unit_price": "Unit Price", "image": "Image",
         "subtotal": "Subtotal", "group_subtotal": "Group Subtotal", "total": "Total", "unavailable": "Unavailable",
@@ -196,20 +196,6 @@ def _clean(value: Any) -> str:
 def _is_configured(value: Any) -> bool:
     text = _clean(value)
     return bool(text) and text.casefold() not in {"-", "none", "not configured", "unconfigured", "未配置", "无"}
-
-
-def _safe_int(value: Any, fallback: int = 0) -> int:
-    try:
-        return int(float(value))
-    except (TypeError, ValueError):
-        return fallback
-
-
-def _positive_quantity(value: Any, fallback: int = 1) -> int:
-    """Keep legacy missing quantities compatible, but never revive explicit invalid rows."""
-    if value is None or str(value).strip() == "":
-        return fallback
-    return max(0, _safe_int(value, 0))
 
 
 def _safe_money(value: Any) -> float:
@@ -508,29 +494,21 @@ def _display_item_code(item: Dict[str, Any]) -> str:
     return normalize_catalog_code(_clean(item.get("code") or item.get("id"))) or "-"
 
 
-def _sort_value(value: Any) -> int:
-    try:
-        return int(value)
-    except (TypeError, ValueError):
-        return 2147483647
-
-
 def _sorted_categories(snapshot: Dict[str, Any]) -> List[Dict[str, Any]]:
     indexed = list(enumerate(snapshot.get("categories") or []))
-    indexed.sort(key=lambda pair: (_sort_value(pair[1].get("sort_order")), pair[0]))
+    indexed.sort(key=lambda pair: (_sort_value(captured_rank(pair[1], "sort_order")), pair[0]))
     return [category for _, category in indexed]
 
 
 def _sorted_options(category: Dict[str, Any]) -> List[Dict[str, Any]]:
-    indexed = list(enumerate(category.get("options") or []))
-    indexed.sort(key=lambda pair: (_sort_value(pair[1].get("sort_order")), _clean(pair[1].get("code") or pair[1].get("id")), pair[0]))
-    return [option for _, option in indexed]
+    return sorted(category.get("options") or [], key=catalog_item_key)
 
 
 def _selected_single(snapshot: Dict[str, Any], category_id: str) -> str:
     category = next((item for item in snapshot.get("categories") or [] if item.get("id") == category_id), None)
-    option = (category.get("options") or [None])[0] if category else None
-    return _clean((option or {}).get("name") or (option or {}).get("code"))
+    names = [_clean(option.get("name") or option.get("code"))
+             for option in (category or {}).get("options") or [] if entry_quantity(option)]
+    return " / ".join(name for name in names if _is_configured(name))
 
 
 def _section_heading(text: str, styles: Dict[str, ParagraphStyle]) -> Table:
@@ -579,13 +557,30 @@ def _pdf_image_content(reference: str, cache: Dict[str, Any]):
     return cache[reference]
 
 
-def _pdf_thumbnail(item: Dict[str, Any], cache: Dict[str, Any], styles: Dict[str, ParagraphStyle], max_size: float = 20 * mm):
+ILLUSTRATED_ROW_HEIGHT = 18 * mm
+
+
+class _Thumbnail(PdfImage):
+    """Reserve a constant height even when a panoramic image hits the width limit."""
+
+    def __init__(self, content, width, height, slot_height, max_width):
+        scale = min(max_width / width, slot_height / height)
+        super().__init__(BytesIO(content), width=width * scale, height=height * scale)
+        self.slot_height = slot_height
+
+    def wrap(self, availWidth, availHeight):
+        return self.drawWidth, self.slot_height
+
+    def drawOn(self, canv, x, y, _sW=0):
+        super().drawOn(canv, x, y + (self.slot_height - self.drawHeight) / 2, _sW)
+
+
+def _pdf_thumbnail(item: Dict[str, Any], cache: Dict[str, Any], styles: Dict[str, ParagraphStyle], *, slot_height=12 * mm, max_width=22 * mm):
     resolved = _pdf_image_content(item.get("image_path") or item.get("image"), cache)
     if resolved is None:
         return _paragraph("—", styles["body"])
     content, width, height = resolved
-    scale = min(max_size / width, max_size / height)
-    return PdfImage(BytesIO(content), width=width * scale, height=height * scale)
+    return _Thumbnail(content, width, height, slot_height, max_width)
 
 
 def _item_table(title: Optional[str], items: Sequence[Dict[str, Any]], styles: Dict[str, ParagraphStyle], language: str, currency: str = "", include_prices: bool = False, start_index: int = 1, grand_total: Optional[float] = None, primary_group: bool = False, *, layout: str = "text", image_cache: Optional[Dict[str, Any]] = None) -> Tuple[Table, float]:
@@ -606,10 +601,12 @@ def _item_table(title: Optional[str], items: Sequence[Dict[str, Any]], styles: D
         rows.append([_paragraph(title, styles["section" if primary_group else "subsection"], "")] + [""] * (len(headers) - 1))
     rows.append([_paragraph(label, styles["header"], "") for label in headers])
     subtotal = 0.0
-    visible_items = [item for item in items if _positive_quantity(item.get("quantity")) > 0]
+    visible_items = [item for item in items if entry_quantity(item) > 0]
     for offset, item in enumerate(visible_items):
-        quantity = _positive_quantity(item.get("quantity"))
-        row: List[Any] = [_paragraph(start_index + offset, styles["body"]), _paragraph(_display_item_code(item), styles["body"]), _paragraph(_display_item_name(item, language), styles["body"]), _paragraph(quantity, styles["money"])]
+        quantity = entry_quantity(item)
+        code_cell = "" if item.get("configuration_role") == "base_power" else _paragraph(_display_item_code(item), styles["body"])
+        row: List[Any] = [_paragraph(start_index + offset, styles["body"]), code_cell,
+                          _paragraph(_display_item_name(item, language), styles["body"]), _paragraph(quantity, styles["money"])]
         if include_prices:
             price = line_price(item)
             line_total = _money_round(price * quantity)
@@ -618,6 +615,10 @@ def _item_table(title: Optional[str], items: Sequence[Dict[str, Any]], styles: D
             pending_label = 'Pending' if language == 'en' else '待报价'
             row.extend([_paragraph(pending_label if pending else "{} {:,.2f}".format(currency, price), styles["money"]), _paragraph(pending_label if pending else "{} {:,.2f}".format(currency, line_total), styles["money"])])
         if illustrated:
+            # Keep long labels inside the fixed row without clipping their text.
+            for col, cell in enumerate(row):
+                if isinstance(cell, Paragraph) and cell.wrap(widths[col] - 14, ILLUSTRATED_ROW_HEIGHT)[1] > ILLUSTRATED_ROW_HEIGHT - 10:
+                    row[col] = KeepInFrame(widths[col] - 14, ILLUSTRATED_ROW_HEIGHT - 10, [cell], mode="shrink")
             row.append(_pdf_thumbnail(item, image_cache if image_cache is not None else {}, styles))
         rows.append(row)
     if include_prices:
@@ -628,8 +629,20 @@ def _item_table(title: Optional[str], items: Sequence[Dict[str, Any]], styles: D
                 total_row.append("")
             rows.append(total_row)
     has_title = title is not None
-    table = Table(rows, colWidths=widths, repeatRows=2 if has_title else 1, hAlign="LEFT", splitByRow=1)
+    first = 2 if has_title else 1
+    end = first + len(visible_items)
+    heights = [None] * len(rows)
+    if illustrated:
+        heights[first:end] = [ILLUSTRATED_ROW_HEIGHT] * len(visible_items)
+    table = Table(rows, colWidths=widths, rowHeights=heights, repeatRows=first, hAlign="LEFT", splitByRow=1)
     table.setStyle(_table_style(right_columns=right_columns, title_row=has_title))
+    if illustrated and visible_items:
+        table.setStyle(TableStyle([
+            ("VALIGN", (0, first), (-1, end - 1), "MIDDLE"),
+            ("ALIGN", (-1, first), (-1, end - 1), "CENTER"),
+            ("LEFTPADDING", (-1, first), (-1, end - 1), mm),
+            ("RIGHTPADDING", (-1, first), (-1, end - 1), mm),
+        ]))
     if primary_group:
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), BRAND_BLUE),
@@ -665,8 +678,8 @@ def _device_header(product, index, specifications, styles, context):
     model = _clean(product.get("code") or product.get("model"))
     name = _clean(product.get("name"))
     heading = "{} {} - {}".format(copy["device"], index, " - ".join(part for part in (model, name) if part) or "-")
-    fields = [*specifications, (copy["quantity"], _positive_quantity(product.get("quantity")))]
-    image = _pdf_thumbnail(product, context.image_cache, styles, max_size=30 * mm) if context.layout == "illustrated" else None
+    fields = [*specifications, (copy["quantity"], entry_quantity(product))]
+    image = _pdf_thumbnail(product, context.image_cache, styles, slot_height=24 * mm, max_width=35 * mm) if context.layout == "illustrated" else None
     summary = _summary_table(fields, styles, copy["device_base_config"], image=image if isinstance(image, PdfImage) else None)
     return _section_heading(heading, styles), summary
 
@@ -678,7 +691,7 @@ def _device_story(entry: Dict[str, Any], device_index: int, styles: Dict[str, Pa
     product = snapshot.get("product") or {}
     color = snapshot.get("color") or {}
     device = dict(product, code=product.get("name") or product.get("id"), name=product.get("title_name"),
-                  quantity=entry.get("quantity"))
+                  quantity=entry_quantity(entry))
     if context.layout == "illustrated" and _pdf_image_content(color.get("image_path"), context.image_cache):
         device["image_path"] = color["image_path"]
     specifications = [
@@ -691,11 +704,11 @@ def _device_story(entry: Dict[str, Any], device_index: int, styles: Dict[str, Pa
     for category in _sorted_categories(snapshot):
         if category.get("id") in {"motor", "voltage", "power", "channel"}:
             continue
-        options = [option for option in _sorted_options(category) if _positive_quantity(option.get("quantity")) > 0]
+        options = [option for option in _sorted_options(category) if entry_quantity(option) > 0]
         if not options:
             continue
         title = _clean(category.get("name") or category.get("id")) or copy["optional_configuration"]
-        normalized = [dict(option, quantity=_positive_quantity(option.get("quantity"))) for option in options]
+        normalized = [dict(option, quantity=entry_quantity(option)) for option in options]
         table, _ = _item_table(title, normalized, styles, language, layout=context.layout, image_cache=context.image_cache)
         content.extend([table, Spacer(1, 2 * mm)])
     return content
@@ -710,7 +723,8 @@ def _canonical_entries(entries: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]
         snapshot = entry.get("snapshot") or {}
         if item_type == "device_config":
             return (0, _sort_value(entry.get("sort_order", index)), index)
-        return (ranks.get(item_type, 4), _clean(snapshot.get('product_id')) if item_type == 'standalone_kit' else '', _sort_value(snapshot.get("category_sort_order", snapshot.get("catalog_category_sort_order"))), _sort_value(snapshot.get("sort_order", snapshot.get("catalog_sort_order"))), catalog_code_key(snapshot.get("code")), catalog_code_key(snapshot.get("sort_name") or snapshot.get("name")), index)
+        model = _clean(snapshot.get("product_id")) if item_type == "standalone_kit" else ""
+        return (ranks.get(item_type, 4), model, *catalog_item_key(snapshot), index)
     indexed.sort(key=key)
     return [dict(entry) for _, entry in indexed]
 
@@ -723,7 +737,7 @@ def _aggregate_entries(entries: Sequence[Dict[str, Any]], item_type: str) -> Lis
         snapshot = dict(entry.get("snapshot") or {})
         identity = _clean(entry.get("source_id") or snapshot.get("id") or snapshot.get("code") or snapshot.get("name"))
         key = identity.casefold() or uuid.uuid4().hex
-        quantity = _positive_quantity(entry.get("quantity", snapshot.get("quantity")))
+        quantity = entry_quantity(entry)
         if quantity <= 0:
             continue
         if key in aggregated:
@@ -739,25 +753,27 @@ def _commerce_story(entries: Sequence[Dict[str, Any]], context: PdfDocumentConte
     copy = PDF_COPY[context.language]
     story = _intro_story(context, styles)
     canonical = _canonical_entries(entries)
-    devices = [entry for entry in canonical if entry.get("item_type") == "device_config" and _positive_quantity(entry.get("quantity")) > 0]
+    devices = [entry for entry in canonical if entry.get("item_type") == "device_config" and entry_quantity(entry) > 0]
     for index, entry in enumerate(devices, start=1):
         _append_module(story, _device_story(entry, index, styles, context))
-    kits = [entry for entry in canonical if entry.get('item_type') == 'standalone_kit' and _positive_quantity(entry.get('quantity')) > 0]
+    kits = [entry for entry in canonical if entry.get('item_type') == 'standalone_kit' and entry_quantity(entry) > 0]
     groups = {}
     for entry in kits:
         snapshot = dict(entry.get('snapshot') or {})
         key = (snapshot.get('product_id'), snapshot.get('category_id'))
-        snapshot['quantity'] = _positive_quantity(entry.get('quantity'))
+        snapshot['quantity'] = entry_quantity(entry)
         groups.setdefault(key, []).append(snapshot)
     for items in groups.values():
         first = items[0]
         title = ('For {} · {}' if context.language == 'en' else '适用于 {} 机型 · {}').format(_clean(first.get('product_model')), _clean(first.get('category_name')))
         table, _ = _item_table(title, items, styles, context.language, layout=context.layout, image_cache=context.image_cache)
         _append_module(story, [_section_heading(copy["standalone_kits"], styles), table])
+    has_visible_content = bool(devices or kits)
     for item_type, title_key in (("tool", "tools"), ("accessory", "accessories")):
         items = _aggregate_entries(canonical, item_type)
         if not items:
             continue
+        has_visible_content = True
         table, _ = _item_table(copy[title_key], items, styles, context.language, primary_group=True, layout=context.layout, image_cache=context.image_cache)
         _append_module(story, [table])
     unknown = []
@@ -766,7 +782,7 @@ def _commerce_story(entries: Sequence[Dict[str, Any]], context: PdfDocumentConte
             continue
         item = dict(entry.get("snapshot") or {})
         item.setdefault("name", entry.get("display_name") or entry.get("source_id") or copy["other"])
-        item["quantity"] = _positive_quantity(entry.get("quantity"))
+        item["quantity"] = entry_quantity(entry)
         if item["quantity"] <= 0:
             continue
         item["availability"] = "snapshot_only"
@@ -774,8 +790,7 @@ def _commerce_story(entries: Sequence[Dict[str, Any]], context: PdfDocumentConte
     if unknown:
         table, _ = _item_table(copy["other"], unknown, styles, context.language, layout=context.layout, image_cache=context.image_cache)
         _append_module(story, [table])
-    has_visible_content = bool(devices or kits or _aggregate_entries(canonical, "tool") or _aggregate_entries(canonical, "accessory") or unknown)
-    if not has_visible_content:
+    if not has_visible_content and not unknown:
         story.append(_paragraph(copy["empty"], styles["body"]))
     return story
 
@@ -807,40 +822,30 @@ def commerce_bundle_pdf(entries: List[Dict[str, Any]], customer: Dict[str, Any],
 
 
 def _quote_item_sort(items: Sequence[Dict[str, Any]], *, legacy: bool = False) -> List[Dict[str, Any]]:
-    indexed = list(enumerate([
-        dict(item, category_sort_order=item.get("category_sort_order", item.get("catalog_category_sort_order")))
-        for item in items
-    ]))
-    ranks = {"product": 0, "option": 1, "surcharge": 1, "standalone_kit": 1, "tool": 2, "accessory": 3}
-    if legacy:
-        indexed.sort(key=lambda pair: (0 if pair[1].get("kind") in ("product", "option", "surcharge") else ranks.get(_clean(pair[1].get("kind")), 4), _sort_value(pair[1].get("device_sequence")) if pair[1].get("kind") in ("product", "option", "surcharge") else _sort_value(pair[1].get("category_sort_order", pair[1].get("catalog_category_sort_order"))), 0 if pair[1].get("kind") == "product" else 1, _sort_value(pair[1].get("category_sort_order")), _sort_value(pair[1].get("sort_order", pair[1].get("catalog_sort_order"))), _clean(pair[1].get("code")), pair[0]))
-        return [dict(item) for _, item in indexed]
-    def sort_key(pair):
-        index, item = pair
-        kind = _clean(item.get("kind"))
-        attached = kind in ("product", "option", "surcharge")
-        kit_model = _clean(item.get("device_key") or item.get("device_label") or item.get("device"))
-        category_order = _sort_value(item.get("category_sort_order", item.get("catalog_category_sort_order")))
-        return (
-            0 if attached else ranks.get(kind, 4),
-            kit_model if kind == "standalone_kit" else "",
-            _sort_value(item.get("device_sequence")) if attached else category_order,
-            0 if kind == "product" else 1,
-            _sort_value(item.get("category_sort_order")),
-            _sort_value(item.get("sort_order", item.get("catalog_sort_order"))),
-            catalog_code_key(item.get("code")),
-            catalog_code_key(item.get("sort_name") or item.get("name")),
-            index,
-        )
+    if not legacy:
+        return [dict(item) for item in sorted(items, key=quote_item_key)]
+    # Preserve the old comparison for deliveries created before order markers.
+    ranks = {"standalone_kit": 1, "tool": 2, "accessory": 3}
 
-    indexed.sort(key=sort_key)
-    return [dict(item) for _, item in indexed]
+    def legacy_key(item):
+        kind = item.get("kind")
+        attached = kind in ("product", "option", "surcharge")
+        category = legacy_sort_value(item.get("category_sort_order"))
+        return (0 if attached else ranks.get(_clean(kind), 4),
+                legacy_sort_value(item.get("device_sequence")) if attached else category,
+                0 if kind == "product" else 1, category,
+                legacy_sort_value(item.get("sort_order", item.get("catalog_sort_order"))),
+                _clean(item.get("code")))
+
+    rows = [dict(item, category_sort_order=item.get("category_sort_order", item.get("catalog_category_sort_order")))
+            for item in items]
+    return sorted(rows, key=legacy_key)
 
 
 def _aggregate_quote_items(items: Sequence[Dict[str, Any]]) -> List[Dict[str, Any]]:
     aggregated: Dict[Tuple[str, float, bool], Dict[str, Any]] = {}
     for item in items:
-        quantity = _positive_quantity(item.get("quantity"))
+        quantity = entry_quantity(item)
         if quantity <= 0:
             continue
         identity = _clean(item.get("source_id") or item.get("id") or item.get("code") or item.get("name")).casefold()
@@ -910,9 +915,12 @@ def _quote_device_story(group: Dict[str, Any], index: int, styles: Dict[str, Par
     heading, summary = _device_header(product, index, summary_values.values(), styles, context)
     story: List[Any] = [heading, summary]
     if not context.prices_omitted:
-        base_items = [dict(product, name=copy["base_price"]), *power_items]
-        if len(power_items) == 1:
-            base_items[1] = dict(power_items[0], name=copy["power_fee"])
+        motor = summary_values["motor"][1] if "motor" in summary_values else copy["base_price"]
+        base_items = [dict(product, code=product.get("code") or product.get("model"), name=motor)]
+        for item in power_items:
+            # Multiple historical supply lines retain their own names and prices.
+            name = summary_values["voltage"][1] if len(power_items) == 1 and "voltage" in summary_values else item.get("name")
+            base_items.append(dict(item, configuration_role="base_power", code="", id="", name=name or copy["power"]))
         base_table, total = _item_table(
             None, base_items, styles, context.language, context.currency, True,
             grand_total=grand_total if not grouped_options else None,
@@ -950,7 +958,7 @@ def quote_pdf(quote: Dict[str, Any], layout: str = "text", *, price_mode: str = 
     other = [item for item in other if item.get('kind') != 'standalone_kit']
     visible_quote_items = [line for group in devices for line in ([group["product"]] + group["options"])] + kit_items + tools + accessories + custom + other
     computed_total = _money_round(sum(
-        _money_round(line_price(item) * _positive_quantity(item.get("quantity")))
+        _money_round(line_price(item) * entry_quantity(item))
         for item in visible_quote_items
     ))
     declared_total = _safe_money(quote.get("total_price"))

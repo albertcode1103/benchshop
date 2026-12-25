@@ -172,7 +172,7 @@ def verify_restore(destination, allowed_sources=("ECS-formal",)):
             raise ValueError("Unsafe manifest path")
         if sha256(root / name) != expected:
             raise ValueError("File hash mismatch")
-    with sqlite3.connect((root / "boten.db").as_uri() + "?mode=ro", uri=True) as db:
+    with contextlib.closing(sqlite3.connect((root / "boten.db").as_uri() + "?mode=ro", uri=True)) as db:
         if db.execute("pragma quick_check").fetchone()[0] != "ok":
             raise ValueError("Database integrity")
         if db.execute("pragma foreign_key_check").fetchall():

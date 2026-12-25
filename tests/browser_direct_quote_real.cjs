@@ -154,8 +154,14 @@ async function fillQuote(sales, evidence) {
   await confirm.getByText(/2 条配置或费用明细/).waitFor();
   await confirm.getByRole('button', {name: '取消'}).click();
   assert.deepEqual(await state(), copied);
-  await remove.click();
+  await editor.locator('[data-edit-device-basics="' + third.device_key + '"]').click();
+  const editThird = sales.locator('.quote-device-basics-dialog[open]');
+  await editThird.locator('[data-remove-basics]').click();
+  await confirm.getByRole('button', {name: '取消'}).click();
+  assert.deepEqual(await state(), copied);
+  await editThird.locator('[data-remove-basics]').click();
   await confirm.locator('button[value=confirm]').click();
+  await editThird.waitFor({state: 'detached'});
   await remove.waitFor({state: 'detached'});
   assert.deepEqual(compareItems(await state()), identities);
   evidence.cancelAndRemove = {pickerCancelKeptEmpty: true, copiedRows: 3, cancelledRemovalKeptRows: 12, finalRows: 9};

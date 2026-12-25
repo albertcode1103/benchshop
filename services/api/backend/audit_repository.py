@@ -16,19 +16,29 @@ def write_audit(user_id: str, action: str, entity_type: str, entity_id: str = ""
         )
 
 
-def list_audit_logs(limit: int = 200) -> List[Dict[str, Any]]:
+def list_audit_logs(limit: int = 200, before: str = "") -> List[Dict[str, Any]]:
     safe_limit = min(max(int(limit), 1), 500)
     with get_connection() as connection:
+        # Same-second writes are common. Anchor the next page to the last visible event.
+        boundary = ""
+        params = []
+        if before:
+            anchor = connection.execute("SELECT created_at, rowid FROM audit_logs WHERE id=?", (before,)).fetchone()
+            if anchor is None:
+                raise ValueError("Audit cursor expired")
+            boundary = "WHERE (a.created_at, a.rowid) < (?, ?)"
+            params.extend(anchor)
         rows = connection.execute(
-            """
+            f"""
             SELECT a.id, a.user_id, a.action, a.entity_type, a.entity_id,
                    a.details_json, a.created_at, u.display_name, u.email, u.phone, u.role
             FROM audit_logs a
             LEFT JOIN users u ON u.id = a.user_id
+            {boundary}
             ORDER BY a.created_at DESC, a.rowid DESC
             LIMIT ?
             """,
-            (safe_limit,),
+            (*params, safe_limit),
         ).fetchall()
     result = []
     for row in rows:

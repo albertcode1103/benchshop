@@ -44,26 +44,30 @@ async function saveQuote(page) {
   await edit(page).waitFor({ state: 'detached' });
 }
 async function scenario(name, work) {
-  const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
-  context.setDefaultTimeout(10000);
-  await context.route('**/*', route => {
-    if (new URL(route.request().url()).origin === origin) return route.continue();
-    report.externalRequests.push(route.request().url()); return route.abort();
-  });
+  const contexts = [];
   const newPage = async () => {
+    // Each staff identity needs its own cookie jar.
+    const context = await browser.newContext({ viewport: { width: 1440, height: 1000 }, serviceWorkers: 'block' });
+    contexts.push(context);
+    context.setDefaultTimeout(10000);
+    await context.route('**/*', route => {
+      if (new URL(route.request().url()).origin === origin) return route.continue();
+      report.externalRequests.push(route.request().url()); return route.abort();
+    });
     const page = await context.newPage();
     page.on('pageerror', error => report.pageErrors.push(error.message));
     page.on('dialog', dialog => void dialog.accept());
     return page;
   };
   try {
-    await work({ context, page: await newPage(), newPage });
+    const page = await newPage();
+    await work({ context: page.context(), page, newPage });
     report.cases.push({ name, passed: true }); console.log('PASS', name);
   } catch (error) {
     report.cases.push({ name, passed: false, error: String(error) });
-    for (const [index, page] of context.pages().entries()) await page.screenshot({ path: path.join(output, `${name}-${index}.png`), fullPage: true });
+    for (const [index, page] of contexts.flatMap(c => c.pages()).entries()) await page.screenshot({ path: path.join(output, `${name}-${index}.png`), fullPage: true });
     throw error;
-  } finally { await context.close(); }
+  } finally { await Promise.all(contexts.map(c => c.close())); }
 }
 (async () => {
   browser = await chromium.launch({ channel: 'msedge', headless: true });
